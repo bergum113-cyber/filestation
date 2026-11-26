@@ -2298,6 +2298,45 @@ class FSAudioPlayer {
             });
             this._psOnHidden = () => { if (document.hidden) _psNow(); };
             document.addEventListener('visibilitychange', this._psOnHidden);
+            // ★ (2026-11-25) 백그라운드 재생 중 2초마다 잠금화면 표지 다시 걸기.
+            //   [증상] 아이폰(Chrome)에서 음악을 틀고 브라우저의 다른 탭을 쓰다 보면
+            //   잠금화면 표지가 **간헐적으로** 사라진다(소리는 정상, 다음 곡이면 다시 나옴).
+            //   [로그 11-25] 사라진 동안에도 페이지 쪽 metadata 는 그대로였다
+            //   (hasMeta=True·artCount=6·올바른 커버 URL, artwork_lost 0건).
+            //   즉 **iOS 쪽에서만 그림을 버린** 것이라 1초 점검(_checkAndRestoreArtwork)이 알아챌 수 없다.
+            //   [처방] 화면에 안 보일 때(document.hidden)만, 마지막 설정 후 2초가 지나면 잠금화면 정보를
+            //   다시 보내게 한다. 사라졌어도 최대 2초 안에 돌아온다.
+            //   (10:44 첫 판은 30초 → 10:50 펜닐 "30초는 너무 길어 1~2초 안에 돌아와야지" 로 2초)
+            //   [깜빡임 없이 보내는 법] (11:03 펜닐 "정상일때 썸네일이 깜빡이면 안되게")
+            //   WebKit 소스(MediaMetadata.cpp)를 보면 **새 MediaMetadata 를 만들거나 artwork 를 다시 넣으면**
+            //   그림(m_artworkImage)을 비우고 새로 받기 시작하면서 **그림 없는 정보를 먼저 보낸다**
+            //   → 받는 동안 잠금화면이 비어 깜빡인다(08-20 깜빡임의 정체).
+            //   반면 이미 걸린 metadata 의 **제목만 바꾸면** 받아 둔 그림을 그대로 두고 정보만 다시 보낸다.
+            //   그래서 제목 끝에 보이지 않는 글자(U+200B)를 붙였다 뗐다 하며 다시 보내게 한다.
+            //   (같은 값을 넣으면 WebKit 이 무시하므로 바꿔야 한다. 글자는 화면에 안 보임.)
+            //   ※ 실기기 확인 포인트: 잠금화면이 2초마다 깜빡이지 않는지.
+            //   · 타이머가 아니라 timeupdate 에서 돈다 — 백그라운드에서도 계속 오는 것을 로그로 확인(ps_gap 0건).
+            //   · 보이는 상태는 건드리지 않는다(08-20 '매초 재설정 → 깜빡임' 회귀를 피하려고).
+            //   · 그림을 다시 받지 않는다(네트워크 요청 없음).
+            //   · 세션 재획득 복원 전(metadata 가 비어 있는 250ms)에는 하지 않는다 — 복원이 먼저다.
+            //   · 아이폰·아이패드에서만 한다(11:13 재점검) — 증상은 iOS 에서만 났고, 안드로이드·PC 는
+            //     2초마다 알림·미디어 창을 다시 그리게 될 수 있어 368차 전과 똑같이 둔다.
+            a.addEventListener('timeupdate', () => {
+                if (!this._isIOS) return;
+                if (!document.hidden || a.paused) return;
+                if (!('mediaSession' in navigator) || !this._currentMetadata) return;
+                if (this._reacqSeq && this._reacqRestored !== this._reacqSeq) return;
+                if (!navigator.mediaSession.metadata) return;   // 비었으면 1초 점검이 복구한다
+                const _now = Date.now();
+                if (this._msMetaSetAt && _now - this._msMetaSetAt < 2000) return;
+                try {
+                    const _m = navigator.mediaSession.metadata;
+                    const _base = this._currentMetadata.title || '';
+                    _m.title = (_m.title === _base) ? _base + '\u200B' : _base;
+                } catch (e) {}
+                this._msMetaSetAt = _now;
+                this._msLog('hidden_refresh', null, 60000);   // 기록은 1분에 1번만(로그 넘침 방지)
+            });
 
             // ★ (2026-09-17) 탐색이 실제로 반영됐는지 기록 — '요청은 왔는데 되돌아갔다'를 구분한다.
             //   조작할 때만 발생하므로 평소 부하가 없다.
@@ -5749,6 +5788,7 @@ class FSAudioPlayer {
                 && !!navigator.mediaSession.metadata;   // 세션이 비어 있으면 반드시 다시 설정
             if (!_sameMeta) {
                 navigator.mediaSession.metadata = new MediaMetadata(metadataObj);
+                this._msMetaSetAt = Date.now();   // ★ (2026-11-25) 백그라운드 2초 재설정 기준
             }
             // ★ v5.8.1j: 마지막 metadata 저장 (z_music 패턴 — maintenance 복구용)
             this._currentMetadata = metadataObj;
@@ -5836,6 +5876,7 @@ class FSAudioPlayer {
             // 깊은 복사 (참조 공유 방지)
             const meta = JSON.parse(JSON.stringify(this._currentMetadata));
             navigator.mediaSession.metadata = new MediaMetadata(meta);
+            this._msMetaSetAt = Date.now();   // ★ (2026-11-25) 백그라운드 2초 재설정 기준
         } catch(e) {}
     }
 
@@ -12995,7 +13036,7 @@ const App = {
             html += `<div class="dp-preview">`;
             if (canThumb) {
                 const _dpV = this._fsMediaVer({ modified: full.modified || it.modified, size });   // ★ (2026-11-02 10:33, 42차 점검) 정보 창 썸네일에도 버전 값(_fsMediaVer 주석)
-                const url = `api.php?action=thumbnail&storage_id=${encodeURIComponent(sid)}&path=${encodeURIComponent(btoa(unescape(encodeURIComponent(it.path))))}&size=400&enc=b64&tv=2` + (_dpV ? '&v=' + _dpV : '');   // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) &tv= 썸네일 만들기 판(FileManager::THUMB_VER 와 같게 — 서버는 읽지 않음). 주소가 바뀌어 브라우저에 하루 저장된 옛 정사각 썸네일을 쓰지 않음
+                const url = `api.php?action=thumbnail&storage_id=${encodeURIComponent(sid)}&path=${encodeURIComponent(btoa(unescape(encodeURIComponent(it.path))))}&size=400&enc=b64&tv=4` + (_dpV ? '&v=' + _dpV : '');   // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) &tv= 썸네일 만들기 판(FileManager::THUMB_VER 와 같게 — 서버는 읽지 않음). 주소가 바뀌어 브라우저에 하루 저장된 옛 정사각 썸네일을 쓰지 않음
                 html += `<img class="dp-thumb" alt="" src="${esc(url)}" onerror="this.style.display='none';this.nextElementSibling.style.display='';">`
                     + `<span class="dp-icon" style="display:none;">${fsIco('file')}</span>`;
             } else {
@@ -15795,7 +15836,8 @@ const App = {
             return;
         }
         
-        const url = `api.php?action=thumbnail&storage_id=${encodeURIComponent(storageId)}&path=${encodeURIComponent(btoa(unescape(encodeURIComponent(path))))}&size=${this.thumbnailSize || 200}&enc=b64&tv=2` + (el.dataset.thumbV ? '&v=' + encodeURIComponent(el.dataset.thumbV) : '');   // ★ (2026-11-02 10:33, 42차 점검) 버전 값(_fsMediaVer 주석)   // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) &tv= 썸네일 만들기 판(FileManager::THUMB_VER 와 같게, 정보 창 주소와 같음)
+        // ★ (2026-11-25 06:30, 363차 펜닐 "선명해야지") 화면 배율이 높은 기기(폰·고해상도 화면, 1.75 이상)는 400 으로 요청 — 200 을 2~3배로 키워 보여 흐렸음(서버 최대 400)
+        const url = `api.php?action=thumbnail&storage_id=${encodeURIComponent(storageId)}&path=${encodeURIComponent(btoa(unescape(encodeURIComponent(path))))}&size=${(window.devicePixelRatio || 1) >= 1.75 ? Math.max(this.thumbnailSize || 200, 400) : (this.thumbnailSize || 200)}&enc=b64&tv=4` + (el.dataset.thumbV ? '&v=' + encodeURIComponent(el.dataset.thumbV) : '');   // ★ (2026-11-02 10:33, 42차 점검) 버전 값(_fsMediaVer 주석)   // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) &tv= 썸네일 만들기 판(FileManager::THUMB_VER 와 같게, 정보 창 주소와 같음)
         
         const img = new Image();
         img.className = 'thumb-img';

@@ -3304,8 +3304,56 @@ class FileManager {
     
     /** ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) 목록 썸네일 만들기 판 — 2: 자르지 않고 비율 유지(긴 변 = 썸네일 크기). 판이 바뀌면 캐시 이름이 바뀌어
      *  덮어쓰기만으로 새로 만들어지고, 바로 앞 판 캐시(·.fail·.nocover)는 새로 만들 때 지움(thumbnail). 화면 주소의 &tv= (app.js 두 곳)도 같은 값으로 — 종전 1(판 표시 없음)은 가운데 정사각 자르기.
-     *  **앞으로 썸네일 만드는 방식을 고치면 이 값과 app.js 의 tv= 만 올리면 됨**(100차 ShareManager::COVER_VER 와 같은 원칙) */
-    public const THUMB_VER = 2;
+     *  **앞으로 썸네일 만드는 방식을 고치면 이 값과 app.js 의 tv= 만 올리면 됨**(100차 ShareManager::COVER_VER 와 같은 원칙)
+     *  ★ (2026-11-25 06:19, 362차 펜닐 제보 "썸네일이 깨진 느낌 — PC 에서") 3: 축소 방식을 고품질로(그림 1단계 imagecopyresized → imagecopyresampled, 동영상 ffmpeg fast_bilinear → bicubic).
+     *  이미 만들어 둔 판 2 썸네일(깨진 것)이 새로 만들어지게 판을 올림 — 앞 판 캐시는 새로 만들 때 지움(아래 $tbOldPaths, 364차부터 앞의 모든 판)
+     *  ★ (2026-11-25 06:30, 363차 펜닐 "뭉개지고 흐릿하면 안 되지, 선명해야지") 4: 그림 썸네일에 약한 선명하게(줄인 뒤 한 번), 동영상 bicubic → lanczos. app.js 는 화면 배율 높은 기기(폰 등)에 400 으로 요청 */
+    public const THUMB_VER = 4;
+
+    /** ★ (2026-11-25 06:40, 365차 펜닐 "썸네일 캐시 비우기는 안 할 거라 소스 교체만으로 되면 좋지")
+     *  썸네일 판(THUMB_VER)이 바뀐 뒤 첫 썸네일 요청 때, 캐시 폴더(data/thumbcache 바로 아래)의 옛 썸네일을 한 번에 지움.
+     *  종전(364차)엔 화면에 다시 보이는 파일의 옛 썸네일만 하나씩 지워, 다시 안 여는 폴더·지운 파일의 옛 썸네일은 '썸네일 캐시 비우기'를 눌러야 지워졌음.
+     *  - 표시 파일 .thumb_ver 에 '판|시작 시각|run/done' — done 이고 판이 같으면 바로 돌아감(요청마다 작은 파일 하나 읽기)
+     *  - 지우는 것: 이름이 md5(32자).jpg / .jpg.fail / .jpg.nocover 인 것 중 정리 '시작 전'에 만든 것만(정리 중·뒤에 새로 만든 썸네일은 그대로)
+     *  - 안 건드림: 하위 폴더(seek·audio·share_audio·comments), ffmpeg 확인 표시·로그 등 다른 이름
+     *  - 한 요청에서 1초까지만 지우고 나머지는 다음 요청에서 이어서(썸네일 수만 개여도 화면이 멈추지 않게), 동시에 둘이 하지 않게 잠금 */
+    private function thumbPurgeOldVersions(string $dir): void {
+        static $checked = false;
+        if ($checked) return;
+        $checked = true;
+        $mark = $dir . DIRECTORY_SEPARATOR . '.thumb_ver';
+        $cur = @file_get_contents($mark);
+        $start = 0;
+        if (is_string($cur) && preg_match('/^(\d+)\|(\d+)\|(run|done)/', $cur, $m) && (int)$m[1] === self::THUMB_VER) {
+            if ($m[3] === 'done') return;
+            $start = (int)$m[2];
+        }
+        $lock = @fopen($dir . DIRECTORY_SEPARATOR . '.thumb_ver.lock', 'c');
+        if (!$lock) return;
+        if (!flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return; }   // 다른 요청이 정리 중
+        try {
+            if ($start <= 0) {
+                $start = time();
+                if (@file_put_contents($mark, self::THUMB_VER . '|' . $start . '|run', LOCK_EX) === false) return;   // 표시를 못 쓰면 하지 않음
+            }
+            $dh = @opendir($dir);
+            if (!$dh) return;
+            $deadline = microtime(true) + 1.0; $n = 0; $done = true;
+            while (($e = readdir($dh)) !== false) {
+                if (!preg_match('/^[0-9a-f]{32}\.jpg(?:\.fail|\.nocover)?$/', $e)) continue;
+                $p = $dir . DIRECTORY_SEPARATOR . $e;
+                $mt = @filemtime($p);
+                if ($mt === false || $mt >= $start) continue;   // 정리 시작 뒤에 만든 새 판 썸네일은 둠
+                @unlink($p);
+                if ((++$n % 200) === 0 && microtime(true) > $deadline) { $done = false; break; }
+            }
+            closedir($dh);
+            if ($done) @file_put_contents($mark, self::THUMB_VER . '|' . $start . '|done', LOCK_EX);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
 
     // 썸네일 생성/반환
     public function thumbnail(int $storageId, string $relativePath, int $size = 200): void {
@@ -3345,6 +3393,8 @@ class FileManager {
         if (!is_dir($cacheDir) || !is_writable($cacheDir)) {
             // 캐시 디렉토리 생성/쓰기 불가 시 직접 출력 모드로 전환
             // (캐시 없이 매번 생성)
+        } else {
+            $this->thumbPurgeOldVersions($cacheDir);   // ★ (2026-11-25 06:40, 365차 펜닐 "썸네일 캐시 비우기는 안 할 거라 소스 교체만으로 되면 좋지") 판이 바뀐 뒤 옛 썸네일 한 번에 자동 정리(함수 설명)
         }
         
         // 캐시 키 생성 (파일경로 + 수정시간 + 사이즈)
@@ -3356,9 +3406,13 @@ class FileManager {
         // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) 캐시 이름에 만들기 판(THUMB_VER)을 넣음 — 종전 이름이면 비율 유지로 고쳐도 옛 정사각 썸네일이 계속 나갔음(재현).
         //   바로 앞 판 이름(판 2 의 앞 = 판 표시 없는 종전 이름)은 새 판이 아직 없을 때 함께 지움(.fail·.nocover 표시 포함 — 사용자가 따로 캐시를 지울 일 없게)
         $tbPrevPath = $cacheDir . DIRECTORY_SEPARATOR . (self::THUMB_VER > 2 ? md5($cacheKey . '|tv' . (self::THUMB_VER - 1)) : $cacheKey) . '.jpg';
+        // ★ (2026-11-25 06:35, 364차 점검) 바로 앞 판만 지워, 판을 둘 이상 건너뛰어 올린 서버(361차 판 2 → 363차 판 4)는 판 2 캐시가 그대로 남았음(재현: 썸네일 2개 → 4개).
+        //   앞의 모든 판(판 표시 없는 종전 이름 포함)을 지움 — 새 판이 아직 없을 때만, 파일당 몇 번의 지우기 시도라 부담 없음
+        $tbOldPaths = [$cacheDir . DIRECTORY_SEPARATOR . $cacheKey . '.jpg'];
+        for ($tbV = 2; $tbV < self::THUMB_VER; $tbV++) $tbOldPaths[] = $cacheDir . DIRECTORY_SEPARATOR . md5($cacheKey . '|tv' . $tbV) . '.jpg';
         $cacheKey = md5($cacheKey . '|tv' . self::THUMB_VER);
         $cachePath = $cacheDir . DIRECTORY_SEPARATOR . $cacheKey . '.jpg';
-        if (!is_file($cachePath)) { @unlink($tbPrevPath); @unlink($tbPrevPath . '.fail'); @unlink($tbPrevPath . '.nocover'); }   // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) 위 설명
+        if (!is_file($cachePath)) { foreach (array_unique(array_merge([$tbPrevPath], $tbOldPaths)) as $tbOld) { @unlink($tbOld); @unlink($tbOld . '.fail'); @unlink($tbOld . '.nocover'); } }   // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) 위 설명 + 364차 앞의 모든 판
         
         // 캐시된 썸네일이 있으면 바로 반환
         if (is_file($cachePath)) {
@@ -4082,7 +4136,9 @@ class FileManager {
                 $midH = $newH * 2;
                 $mid = imagecreatetruecolor($midW, $midH);
                 imagefilledrectangle($mid, 0, 0, $midW, $midH, imagecolorallocate($mid, 255, 255, 255));   // ★ (2026-11-02 14:38, 44차 점검) 중간 그림도 흰 바탕(투명 → 검정 방지)
-                imagecopyresized($mid, $src, 0, 0, 0, 0, $midW, $midH, $srcW, $srcH);
+                // ★ (2026-11-25 06:19, 362차 펜닐 제보 "썸네일이 깨진 느낌 — PC 에서") 가까운 점만 골라 줄이는 imagecopyresized 가 가는 선·글자·무늬를 깨뜨렸음(4000×3000 → 200: 고품질 축소 대비 PSNR 16.0 → 31.7).
+                //   104차부터 긴 변을 200 으로 줄여(종전엔 짧은 변) 줄이는 배율이 커져 더 눈에 띔. 12MP 기준 약 0.1초 더 걸림(한 번 만들면 캐시)
+                imagecopyresampled($mid, $src, 0, 0, 0, 0, $midW, $midH, $srcW, $srcH);
                 imagedestroy($src);
                 // 2단계: imagecopyresampled로 고품질 최종 리사이즈
                 imagecopyresampled($thumb, $mid, -$offsetX, -$offsetY, 0, 0, $newW, $newH, $midW, $midH);
@@ -4092,6 +4148,8 @@ class FileManager {
                 imagedestroy($src);
             }
             
+            // ★ (2026-11-25 06:30, 363차 펜닐 "뭉개지고 흐릿하면 안 되지, 선명해야지") 줄이면 생기는 흐림을 약하게 되살림(가운데 1.5, 상하좌우 -0.125 — 합 1 이라 밝기 그대로). 실패하면 그냥 저장
+            @imageconvolution($thumb, [[0, -1, 0], [-1, 12, -1], [0, -1, 0]], 8, 0);
             $this->thumbJpegSave($thumb, $cachePath, 75);   // ★ (2026-11-11 20:06, 81차 THB-1 보완) 위와 같음
             imagedestroy($thumb);
         } catch (\Throwable $e) {
@@ -7207,7 +7265,7 @@ class FileManager {
         $fastOpts = '-analyzeduration 1000000 -probesize 1000000 -an -threads 1';
         // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) 자르지 않고 비율 유지 — 긴 변 = min($size, 원본), 다른 변은 비율대로 짝수(-2). 작은 영상은 키우지 않음(그림 썸네일과 같은 규칙).
         //   종전엔 crop='min(iw,ih)':'min(iw,ih)',scale=$size:$size — 가운데 정사각으로 잘라 늘렸음(재현: 1280x720·720x1280·321x241 모두 200x200)
-        $vf = "scale='if(gte(iw,ih),min({$size},iw),-2)':'if(gte(iw,ih),-2,min({$size},ih))':flags=fast_bilinear";
+        $vf = "scale='if(gte(iw,ih),min({$size},iw),-2)':'if(gte(iw,ih),-2,min({$size},ih))':flags=lanczos";   // ★ (2026-11-25 06:30, 363차 펜닐 "뭉개지고 흐릿하면 안 되지, 선명해야지") bicubic → lanczos(조금 더 선명)   // ★ (2026-11-25 06:19, 362차 펜닐 제보 "썸네일이 깨진 느낌 — PC 에서") fast_bilinear 는 크게 줄일 때 점만 골라 줄여 화면이 깨졌음(1920×1080 → 200: PSNR 11.7 → 34.7)
         
         // 여러 시점에서 프레임 추출 후 검은 화면이 아닌 첫 번째를 선택
         $seekPoints = [3, 7, 15, 30, 60, 120];
