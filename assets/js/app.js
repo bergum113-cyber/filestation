@@ -7690,6 +7690,18 @@ const App = {
         });
         // ★ (2026-10-30 14:10, 펜닐 요청) 세부 정보 창 켜고 끄기 · 빈 폴더 안내 단추
         $('#btn-details-pane').on('click', (e) => { e.preventDefault(); this.toggleDetailsPane(); });
+        // ★ (2026-11-30 15:47, 372차, 펜닐 요청) 화면 나누기 — split.php 가 웹하드 두 칸(index.php?fs_pane=1)을 좌우로 띄움.
+        //   칸 안이면 같은 단추가 '한 화면으로'(바깥 창을 index.php 로). 칸 사이 끌어 놓기는 _dnd* (창 사이 끌어 놓기) 그대로.
+        try { this._fsPane = window.top !== window.self && new URLSearchParams(location.search).get('fs_pane') === '1'; } catch (e) { this._fsPane = false; }
+        if (this._fsPane) {
+            document.body.classList.add('fs-pane');
+            $('#btn-split-view').addClass('active').attr('aria-pressed', 'true').attr('title', t('split_view_exit', '한 화면으로'));
+        }
+        $('#btn-split-view').on('click', (e) => {
+            e.preventDefault();
+            if (this._fsPane) { try { window.top.location.href = 'index.php'; } catch (err) { location.href = 'index.php'; } }
+            else location.href = 'split.php';
+        });
         $('#file-list').on('click', '[data-empty-act]', (e) => {
             e.preventDefault(); e.stopPropagation();
             const b = e.target && e.target.closest ? e.target.closest('[data-empty-act]') : null;
@@ -9390,6 +9402,7 @@ const App = {
             //   게시판에 들어오기 전 열어 둔(숨은) 폴더에 조용히 올라갔음 → 그 화면에서는 강조도 업로드도 하지 않음.
             const _boardNoDrop = () => this.boardInlineMode && document.getElementById('board-inline-form')?.style.display === 'none';
             fileArea.addEventListener('dragover', e => {
+                if (this._dndOnDragOver(e)) return;   // ★ (2026-11-30 15:47, 372차) 다른 창에서 끌어온 웹하드 항목(_dndOnDragOver 주석) — 업로드 강조 대신 복사·이동 표시
                 e.preventDefault();
                 if (_boardNoDrop()) return;
                 if (!this.currentPermissions?.can_write) return;
@@ -9402,6 +9415,7 @@ const App = {
             });
             
             fileArea.addEventListener('drop', async e => {
+                if (this._dndIsExternal(e)) { await this._dndOnDrop(e); return; }   // ★ (2026-11-30 15:47, 372차) 다른 창에서 끌어온 웹하드 항목 — 업로드가 아니라 복사·이동
                 e.preventDefault();
                 $('.file-area').removeClass('dragover');
                 
@@ -20947,7 +20961,7 @@ const App = {
     },
     
     // 중복 파일 모달 표시
-    showDuplicateModal(duplicates, allItems, mode, sourceStorageId, destPath, destStorageId) {
+    showDuplicateModal(duplicates, allItems, mode, sourceStorageId, destPath, destStorageId, opts) {   // ★ (2026-11-30 15:47, 372차) opts 는 executePaste 로 그대로 넘김
         const listEl = document.getElementById('duplicate-list');
         listEl.innerHTML = duplicates.map(item => 
             `<div class="duplicate-item">📄 ${this.escapeHtml(item.name)}</div>`
@@ -20978,7 +20992,7 @@ const App = {
                 !duplicates.some(d => d.name === item.name)
             );
             if (nonDuplicates.length > 0) {
-                await this.executePaste(nonDuplicates, mode, sourceStorageId, destPath, 'skip', destStorageId);
+                await this.executePaste(nonDuplicates, mode, sourceStorageId, destPath, 'skip', destStorageId, opts);
             } else {
                 this.toast(tf('dup_skipped_count', '중복 파일 {count}개를 건너뛰었습니다.', {count: duplicates.length}), 'warning');
             }
@@ -20987,20 +21001,20 @@ const App = {
         // 덮어쓰기: 기존 파일을 삭제하고 새 파일로 대체
         newOverwriteBtn.onclick = async () => {
             closeModal();
-            await this.executePaste(allItems, mode, sourceStorageId, destPath, 'overwrite', destStorageId);   // ★ (2026-11-01 17:18, 40차 점검) 확인한 스토리지로(clipboardPaste 주석)
+            await this.executePaste(allItems, mode, sourceStorageId, destPath, 'overwrite', destStorageId, opts);   // ★ (2026-11-01 17:18, 40차 점검) 확인한 스토리지로(clipboardPaste 주석)
         };
         
         // 이름 변경: 기존 파일은 유지, 새 파일에 (2), (3) 등 번호 붙여서 저장
         newRenameBtn.onclick = async () => {
             closeModal();
-            await this.executePaste(allItems, mode, sourceStorageId, destPath, 'rename', destStorageId);
+            await this.executePaste(allItems, mode, sourceStorageId, destPath, 'rename', destStorageId, opts);
         };
         
         this.showModal('modal-duplicate');
     },
     
     // 실제 붙여넣기 실행 (멀티 세션 기반)
-    async executePaste(items, mode, sourceStorageId, destPath, duplicateAction, destStorage) {
+    async executePaste(items, mode, sourceStorageId, destPath, duplicateAction, destStorage, opts) {   // ★ (2026-11-30 15:47, 372차) opts: 창 사이 끌어 놓기용(keepClipboard·onDone) — 붙여넣기는 안 넘겨 종전 그대로
         const _cbAtStart = this.clipboard;   // ★ (2026-10-29 23:42, 24차 점검) 이 작업을 시작할 때의 클립보드(끝난 뒤 비울지 판단용)
         // ★ (2026-11-01 17:18, 40차 점검) clipboardPaste 가 같은 이름 확인한 스토리지(destStorage)가 오면 그것으로 — 없을 때만 지금 스토리지(종전 동작)
         const destStorageId = (destStorage !== undefined && destStorage !== null) ? destStorage : this.currentStorage;
@@ -21035,7 +21049,7 @@ const App = {
         }, (session, job) => {
             // 이동(cut) 완료 시에만 클립보드 비우기 (복사 시에는 유지)
             // ★ (2026-10-29 23:42, 24차 점검) 작업 도중 새로 복사·잘라낸 클립보드는 남김 — 종전엔 이동이 끝나면 그것까지 지워 '클립보드가 비어있습니다'(5회차 재검토)
-            if (transferType === 'move' && session.success > 0 && this.clipboard === _cbAtStart) {
+            if (transferType === 'move' && session.success > 0 && this.clipboard === _cbAtStart && !(opts && opts.keepClipboard)) {   // ★ (2026-11-30 15:47, 372차) 끌어 놓기는 클립보드와 무관
                 // ★ (2026-11-13 09:21, 110차 BULK-6) 일부 실패면 실패한 항목(서버 errors 의 '이름: 이유')만 클립보드에 남김 — 종전엔 통째로 비워 잠긴 파일 등 남은 항목을 다시 붙일 수 없었음(재현). 전부 성공이면 종전처럼 비움
                 const _errs = (session.failed > 0 && job && job.progress && Array.isArray(job.progress.errors)) ? job.progress.errors.map(String) : [];
                 const _sent = new Set(items.map(it => it.path));
@@ -21079,6 +21093,7 @@ const App = {
             if (destStorageId !== sourceStorageId) {
                 this.loadStorageQuotaMini(destStorageId);
             }
+            if (opts && typeof opts.onDone === 'function') { try { opts.onDone(session); } catch (e) {} }   // ★ (2026-11-30 15:47, 372차) 끌어 온 창에 알림
         });
     },
     
@@ -39399,6 +39414,7 @@ const App = {
         // 이전 리스너 정리 (중복 방지)
         if (fileList._ddBound) return;
         fileList._ddBound = true;
+        this._dndChannel();   // ★ (2026-11-30 15:47, 372차) 다른 창 끌어 놓기가 끝나면 이 창 목록도 새로 읽게(_dndChannel 주석)
         
         // 이벤트 위임: file-list에 1번만 바인딩
         fileList.addEventListener('dragstart', e => {
@@ -39416,8 +39432,13 @@ const App = {
             
             item.classList.add('dragging');
             this._ddInternal = true;   // ★ (2026-10-29 23:24, 24차 점검) 화면 안에서 시작한 끌기 표시(밖에서 끌어온 파일과 구분)
+            // ★ (2026-11-30 20:55, 374차) 끌기 끝 신호를 끌던 항목에도 직접 건다 — 끄는 도중 목록이 다시 그려지면(작업 완료·다른 창 알림 등)
+            //   항목이 문서에서 떨어져 dragend 가 #file-list 까지 올라오지 않아 _ddInternal·draggedItems 가 남았고,
+            //   그 뒤 바탕화면 파일을 폴더 위에 놓으면 **예전에 끌던 파일이 그 폴더로 옮겨졌음**(실제 마우스로 재현). 떨어진 항목에도 dragend 는 옴
+            item.addEventListener('dragend', () => this._ddReset(), { once: true });
+            this._dndPutPayload(e.dataTransfer);   // ★ (2026-11-30 15:47, 372차) 다른 창(화면 나누기 칸 포함)으로 끌어 놓을 수 있게 출처 정보를 실음
             
-            if (this.isMobileDevice()) {
+            if (this.isMobileDevice() && !this._fsPane) {   // ★ (2026-11-30 15:47, 372차) 화면 나누기 칸은 좁아 '모바일'로 판정되지만 PC 마우스 끌기라 끌리는 모양을 그대로 보여 줌
                 const emptyImg = new Image();
                 emptyImg.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
                 e.dataTransfer.setDragImage(emptyImg, 0, 0);
@@ -39427,9 +39448,7 @@ const App = {
         fileList.addEventListener('dragend', e => {
             const item = e.target.closest('.file-item');
             if (item) item.classList.remove('dragging');
-            fileList.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
-            this._ddInternal = false;   // ★ (2026-10-29 23:24, 24차 점검) 끌기가 끝나면 끌던 항목도 비움
-            this.draggedItems = [];
+            this._ddReset();   // ★ (2026-11-30 20:55, 374차) 정리는 _ddReset 한곳에서(끌던 항목에 건 dragend 와 같이 씀)
         });
         
         fileList.addEventListener('dragover', e => {
@@ -39452,6 +39471,9 @@ const App = {
             // ★ (2026-10-29 23:24, 24차 점검) 바탕화면·탐색기에서 끌어온 파일이면 여기서 처리하지 않고 위(file-area 업로드)로 넘김 — 종전엔 마지막에 화면 안에서 끌었던 항목(draggedItems)을
             //   그 폴더로 옮기는 요청이 나가 엉뚱한 파일이 이동됐고 업로드는 안 됐음(3회차 재검토, 재현)
             if (!this._ddInternal || !Array.isArray(this.draggedItems) || this.draggedItems.length === 0) { item.classList.remove('drag-over'); return; }
+            // ★ (2026-11-30 20:55, 374차) 두 번째 방어 — 바탕화면 파일이 실린 끌기는 화면 안 끌기일 수 없다(화면 안 끌기엔 'Files' 가 없음).
+            //   끌기 상태가 어떤 이유로 남아 있어도 예전 항목을 옮기지 않고 상태를 비운 뒤 업로드(file-area)로 넘김
+            if (Array.from((e.dataTransfer && e.dataTransfer.types) || []).indexOf('Files') !== -1) { item.classList.remove('drag-over'); this._ddReset(); return; }
             e.preventDefault();
             e.stopPropagation();
             item.classList.remove('drag-over');
@@ -39494,6 +39516,209 @@ const App = {
         });
     },
     
+    // ===== ★ (2026-11-30 15:47, 372차) 창 사이 끌어 놓기 — 윈도우 탐색기와 같은 규칙 =====
+    //   [요청] 펜닐 "윈도우 탐색기 드래그 동일 조건으로 a안 b안 진행해줘" — 웹하드 창(또는 화면 나누기 칸) 두 개 사이에서 끌어 옮기기·복사.
+    //   [규칙] 같은 스토리지 = 그냥 끌기 이동 / 다른 스토리지 = 그냥 끌기 복사 (탐색기의 '같은 드라이브 이동, 다른 드라이브 복사').
+    //          Ctrl 을 누르고 놓으면 늘 복사, Shift 를 누르고 놓으면 늘 이동. 마우스 옆 표시(복사·이동)도 이 규칙대로.
+    //   [처리] 받는 창이 **붙여넣기와 같은 길**(같은 이름 확인 창·암호화 폴더 다른 스토리지 차단·작업 큐)로 처리한다 — 새 서버 요청 없음.
+    //          클립보드는 건드리지 않는다(executePaste 의 opts.keepClipboard).
+    //   [같은 창] 지금 화면 안에서 시작한 끌기(_ddInternal)는 이 길을 타지 않는다 — 기존 폴더 위 끌어 놓기(drag_drop) 그대로.
+    //   [보안] 끌기마다 1회용 키를 만들어 이 웹하드 주소의 localStorage 와 끌기 정보에 같이 넣고, 받는 창이 맞는지 확인한다.
+    //          다른 사이트 페이지가 같은 모양의 정보를 만들어 끌어와도 받지 않는다. 끌기가 끝나면 2초 뒤 키를 지워 다시 쓸 수 없다.
+    //          권한은 서버가 지금처럼 다시 확인한다.
+    _ddReset() {
+        // ★ (2026-11-30 20:55, 374차) 화면 안 끌기 상태 정리 — #file-list 의 dragend·끌던 항목의 dragend·'Files' 가 실린 놓기에서 부름(여러 번 불려도 무해)
+        const list = document.getElementById('file-list');
+        if (list) {
+            list.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+            list.querySelectorAll('.file-item.dragging').forEach(el => el.classList.remove('dragging'));
+        }
+        this._ddInternal = false;   // ★ (2026-10-29 23:24, 24차 점검) 끌기가 끝나면 끌던 항목도 비움
+        this._dndEndKey();   // ★ (2026-11-30 15:47, 372차) 1회용 끌기 키 정리(_dndNewKey 주석)
+        this.draggedItems = [];
+    },
+    _dndMime: 'application/x-filestation-items',
+    _dndSidPrefix: 'application/x-filestation-sid-',
+    _dndNewKey() {
+        // 끌기마다 새로 만드는 1회용 키 — 이 웹하드 주소의 창(화면 나누기 칸 포함)만 localStorage 로 같이 봄.
+        //   끌기가 끝나면 2초 뒤 지움(bindDragDrop dragend) — 다른 사이트로 끌려 나가 키가 보여도 다시 쓸 수 없게.
+        try {
+            const b = new Uint8Array(16);
+            crypto.getRandomValues(b);
+            const k = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+            localStorage.setItem('fs_dnd_nonce', JSON.stringify({ n: k, t: Date.now() }));
+            this._dndLastKey = k;
+            return k;
+        } catch (e) { return null; }
+    },
+    _dndKeyOk(k) {
+        try {
+            const o = JSON.parse(localStorage.getItem('fs_dnd_nonce') || 'null');
+            return !!(o && typeof k === 'string' && k.length === 32 && o.n === k && (Date.now() - o.t) < 10 * 60 * 1000);
+        } catch (e) { return false; }
+    },
+    _dndEndKey() {
+        const k = this._dndLastKey;
+        if (!k) return;
+        this._dndLastKey = null;
+        setTimeout(() => {
+            try { const o = JSON.parse(localStorage.getItem('fs_dnd_nonce') || 'null'); if (o && o.n === k) localStorage.removeItem('fs_dnd_nonce'); } catch (e) {}
+        }, 2000);
+    },
+    _dndPutPayload(dt) {
+        try {
+            if (!dt || !Array.isArray(this.draggedItems) || !this.draggedItems.length) return;
+            if ((this.vault && this.vault.isVaultView) || this.boardInlineMode) return;   // 암호화 폴더 안·게시판 화면은 붙여넣기도 별도 길이라 보내지 않음
+            const list = document.getElementById('file-list');
+            const items = [];
+            for (const p of this.draggedItems) {
+                let el = null;
+                try { el = list ? list.querySelector(`.file-item[data-path="${CSS.escape(p)}"]`) : null; } catch (e) {}
+                if (!el) return;
+                const d = el.dataset;
+                items.push({
+                    path: d.path,
+                    name: d.name,
+                    isDir: d.isDir === 'true' || d.isDir === '1',
+                    isVault: d.vault === 'true',
+                    size: parseInt(d.size) || 0,
+                    storageId: parseInt(d.storageId) || this.currentStorage
+                });
+            }
+            if (!items.length) return;
+            const sid = items[0].storageId;
+            if (items.some(it => String(it.storageId) !== String(sid))) return;   // 복사·잘라내기와 같게 — 여러 스토리지가 섞이면 보내지 않음
+            const key = this._dndNewKey();
+            if (!key) return;
+            dt.setData(this._dndMime, JSON.stringify({ v: 1, key, sid, items }));
+            dt.setData(this._dndSidPrefix + String(sid).toLowerCase().replace(/[^0-9a-z_-]/g, ''), '1');   // 놓기 전(dragover)엔 내용을 못 읽으므로 출처 스토리지를 형식 이름에 담음
+        } catch (e) {}
+    },
+    _dndIsExternal(e) {
+        // 다른 창에서 끌어온 웹하드 항목인가(지금 창에서 시작한 끌기·바탕화면 파일은 아님)
+        if (this._ddInternal) return false;
+        const types = e && e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+        return types.indexOf(this._dndMime) !== -1;
+    },
+    _dndSourceSid(e) {
+        const types = e && e.dataTransfer && e.dataTransfer.types ? Array.from(e.dataTransfer.types) : [];
+        const t0 = types.find(x => String(x).indexOf(this._dndSidPrefix) === 0);
+        return t0 ? String(t0).slice(this._dndSidPrefix.length) : null;
+    },
+    _dndTarget(e) {
+        // 놓을 곳: 폴더 위면 그 폴더, 아니면 지금 보고 있는 폴더(탐색기 창 빈 곳에 놓기와 같음)
+        const folder = e.target && e.target.closest ? e.target.closest('#file-list .file-item[data-is-dir="true"]') : null;
+        if (folder) {
+            if (folder.dataset.vault === 'true') return { blocked: 'vault' };
+            return { el: folder, path: folder.dataset.path, storageId: parseInt(folder.dataset.storageId) || this.currentStorage };
+        }
+        if (this.isSearchMode) return null;   // 검색 결과 빈 곳은 '지금 폴더'가 없음
+        return { el: null, path: this.currentPath, storageId: this.currentStorage };
+    },
+    _dndCanDrop() {
+        if (this.boardInlineMode) return false;
+        if (this.vault && this.vault.isVaultView) return false;
+        return !!(this.currentPermissions && this.currentPermissions.can_write);
+    },
+    _dndMode(e, srcSid, destSid) {
+        if (e.ctrlKey) return 'copy';
+        if (e.shiftKey) return 'cut';
+        return String(srcSid) === String(destSid).toLowerCase() ? 'cut' : 'copy';
+    },
+    _dndOnDragOver(e) {
+        // 다른 창 끌기면 true(처리함), 아니면 false(기존 업로드 강조로)
+        if (!this._dndIsExternal(e)) return false;
+        e.preventDefault();
+        const list = document.getElementById('file-list');
+        if (list) list.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+        $('.file-area').removeClass('dragover');
+        const tg = this._dndTarget(e);
+        if (!tg || tg.blocked || !this._dndCanDrop()) { e.dataTransfer.dropEffect = 'none'; return true; }
+        const mode = this._dndMode(e, this._dndSourceSid(e), tg.storageId);
+        e.dataTransfer.dropEffect = mode === 'copy' ? 'copy' : 'move';
+        if (tg.el) tg.el.classList.add('drag-over'); else $('.file-area').addClass('dragover');
+        return true;
+    },
+    async _dndOnDrop(e) {
+        if (!this._dndIsExternal(e)) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        const list = document.getElementById('file-list');
+        if (list) list.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+        $('.file-area').removeClass('dragover');
+        let data = null;
+        try { data = JSON.parse(e.dataTransfer.getData(this._dndMime) || 'null'); } catch (err) {}
+        if (!data || data.v !== 1 || !this._dndKeyOk(data.key) || !Array.isArray(data.items) || !data.items.length) return true;   // 다른 사이트에서 온 것·지난 끌기 — 조용히 무시
+        const tg = this._dndTarget(e);
+        if (!tg) { this.toast(t('dnd_no_target', '검색 결과에서는 폴더 위에 놓아 주세요.'), 'warning'); return true; }
+        if (tg.blocked === 'vault') { this.toast(t('dnd_vault_target', '암호화 폴더 안으로는 끌어 놓을 수 없습니다. 폴더를 열고 붙여넣기를 쓰세요.'), 'warning'); return true; }
+        if (!this._dndCanDrop()) { this.toast(t('no_write_permission', '쓰기 권한이 없습니다.'), 'error'); return true; }
+        const srcSid = data.sid;
+        const items = data.items.map(it => ({
+            path: String(it.path), name: String(it.name), isDir: !!it.isDir, isVault: !!it.isVault,
+            size: parseInt(it.size) || 0, storageId: srcSid
+        }));
+        const mode = this._dndMode(e, String(srcSid).toLowerCase(), tg.storageId);
+        const sameSt = String(srcSid) === String(tg.storageId);
+        if (sameSt && items.some(it => it.path === tg.path)) {
+            this.toastResponsive(t('cannot_move_to_self', '자기 자신으로 이동할 수 없습니다'), t('move_not_allowed', '이동 불가'), 'error');
+            return true;
+        }
+        // 같은 폴더에 그대로 옮기기 = 아무 일 없음(탐색기와 같음)
+        const _parent = p => { const s2 = String(p).replace(/\/+$/, ''); const i = s2.lastIndexOf('/'); return i <= 0 ? '' : s2.slice(0, i); };
+        const _norm = p => String(p || '').replace(/^\/+|\/+$/g, '');
+        if (sameSt && mode === 'cut' && items.every(it => _norm(_parent(it.path)) === _norm(tg.path))) return true;
+        await this._dndTransfer(items, mode, srcSid, tg.storageId, tg.path);
+        return true;
+    },
+    async _dndTransfer(items, mode, sourceStorageId, destStorageId, destPath) {
+        // clipboardPaste 와 같은 순서(암호화 폴더 차단 → 같은 이름 확인 → 실행) — 클립보드만 쓰지 않음
+        if (String(destStorageId) !== String(sourceStorageId)) {
+            const vaultFolders = items.filter(it => it.isVault);
+            if (vaultFolders.length > 0) {
+                const names = vaultFolders.map(f => f.name).join(', ');
+                this.toast(t('vault_cross_storage_blocked', '암호화 폴더는 다른 스토리지로 복사/이동할 수 없습니다.') + ` (${names})`, 'error');
+                return;
+            }
+        }
+        const listRes = await this.api('files', { storage_id: destStorageId, path: destPath, show_hidden: 1 }, 'GET');
+        if (!listRes.success) {
+            this.toast(t('err_folder_read', '대상 폴더를 읽을 수 없습니다.'), 'error');
+            return;
+        }
+        const existingNames = new Set((listRes.items || []).map(f => String(f.name).toLowerCase()));
+        const duplicates = items.filter(item => existingNames.has(String(item.name).toLowerCase()));
+        const opts = { keepClipboard: true, onDone: () => this._dndAnnounce(sourceStorageId, destStorageId) };
+        if (duplicates.length > 0) {
+            this.showDuplicateModal(duplicates, items, mode, sourceStorageId, destPath, destStorageId, opts);
+        } else {
+            await this.executePaste(items, mode, sourceStorageId, destPath, 'rename', destStorageId, opts);
+        }
+    },
+    _dndChannel() {
+        if (this._dndBc !== undefined) return this._dndBc;
+        this._dndBc = null;
+        try {
+            if (typeof BroadcastChannel === 'function') {
+                this._dndBc = new BroadcastChannel('fs-dnd');
+                this._dndBc.onmessage = (ev) => {
+                    const m = ev && ev.data;
+                    if (!m || m.t !== 'changed' || !Array.isArray(m.s)) return;
+                    // 다른 창에서 끝난 끌어 놓기 — 이 창이 그 스토리지를 보고 있으면 목록을 새로 읽음(옮겨 간 항목이 옛 자리에 남지 않게)
+                    if (this.isSearchMode || (this.vault && this.vault.isVaultView) || this.boardInlineMode) return;
+                    if (m.s.map(String).indexOf(String(this.currentStorage)) === -1) return;
+                    try { this.loadFiles(); } catch (e) {}
+                    try { m.s.forEach(sid => this.loadStorageQuotaMini(sid)); } catch (e) {}
+                };
+            }
+        } catch (e) { this._dndBc = null; }
+        return this._dndBc;
+    },
+    _dndAnnounce(srcSid, destSid) {
+        const bc = this._dndChannel();
+        if (bc) { try { bc.postMessage({ t: 'changed', s: [String(srcSid), String(destSid)] }); } catch (e) {} }
+    },
+
     // ===== 정렬 =====
     setSort(sortBy, order) {
         this.sortBy = sortBy;

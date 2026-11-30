@@ -165,7 +165,8 @@ server {
     # index.php, api.php, share.php 등
     # ─────────────────────────────────────
     # ★ (2026-10-29 18:49, 22차 점검) 한글 새 뷰어·편집기(rhwp_viewer·rhwp_editor) 추가 — 종전엔 빠져 nginx 에서는 403
-    location ~ ^/(index|api|share|hwp_viewer|office_viewer|onlyoffice|mydav|rhwp_viewer|rhwp_editor)\.php$ {
+    # ★ (2026-11-30 15:47, 372차) 화면 나누기(split) 추가 — 빠지면 nginx 에서 403
+    location ~ ^/(index|api|share|hwp_viewer|office_viewer|onlyoffice|mydav|rhwp_viewer|rhwp_editor|split)\.php$ {
         fastcgi_pass unix:/run/php/php8.3-fpm.sock;
         # 또는: fastcgi_pass 127.0.0.1:9000;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;

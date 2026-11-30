@@ -18027,6 +18027,17 @@ body.is-mobile .toolbar-left #breadcrumb .breadcrumb-item.current { padding: 2px
 #btn-details-pane.active { background: var(--fs-primary-soft, rgba(37, 99, 235, 0.12)); color: var(--fs-primary-text, #276fba); }   /* ★ (2026-11-01 01:05, 35차 전체 점검) 기본 테마(--fs-primary-text 없음)에서 켠 아이콘이 2.8:1 로 흐렸음 → 짙은 파랑 */
 body.is-mobile #btn-details-pane { display: none !important; }
 @media (max-width: 1199px) { #btn-details-pane { display: none !important; } }   /* ★ (2026-10-30 15:32, 해상도별 점검) 1024 → 1199 — 좁은 PC 화면에서 툴바 줄이 늘고 목록이 끼던 것 */
+/* ★ (2026-11-30 15:47, 372차) 화면 나누기 단추 — 켠 모양은 세부 정보 창 단추와 같게. 폰·태블릿(터치 전용)은 숨김, 나눈 칸 안(좁아 모바일 판정)은 보임 */
+#btn-split-view.active { background: var(--fs-primary-soft, rgba(37, 99, 235, 0.12)); color: var(--fs-primary-text, #276fba); }
+body.is-mobile:not(.fs-pane) #btn-split-view { display: none !important; }
+/* ★ (2026-11-30 17:58, 373차 재점검) PC(마우스)에서는 파일 항목을 끌 수 있게 — 격자·목록 보기 항목의 '-webkit-user-drag: none'(원본부터, 폰 길게 누르기 끌림 방지용)이
+   Chrome·Edge 에서 draggable="true" 를 이겨 마우스로도 끌기가 시작되지 않았음(같은 창 폴더 위 끌기·창 사이·화면 나누기 칸 사이 모두 안 됨, 실제 마우스 시험으로 재현).
+   마우스처럼 정밀한 포인터가 주 입력인 기기에서만 항목 자체를 끌 수 있게 돌림 — 폰·태블릿(터치)은 종전 그대로 막힘. 항목 안 글자·그림(.file-item *)은 종전대로 따로 끌리지 않음 */
+@media (hover: hover) and (pointer: fine) {
+    .file-list.grid-view .file-item,
+    .file-list.list-view .file-item { -webkit-user-drag: element; }
+}
+@media (hover: none) and (pointer: coarse) { body:not(.fs-pane) #btn-split-view { display: none !important; } }
 
 /* 주소창 */
 #breadcrumb .bc-sep-btn {
