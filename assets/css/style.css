@@ -12779,6 +12779,33 @@ body:has(#login-screen.active) .pending-notification {
     border-radius: 4px;
 }
 
+/* ★ (2026-12-02 08:07, 382차) GeoIP 상태 칸 — 고른 소스의 출처·데이터 날짜·정상 여부 */
+.geoip-status { margin: 12px 0 0; padding: 10px 12px; background: var(--fs-surface, #fff); border-radius: 6px; font-size: 12.5px; line-height: 1.5; }
+.geoip-status:empty { display: none; }
+.geoip-status.gs-busy { opacity: .55; }
+.geoip-status .gs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; margin-bottom: 4px; }
+.geoip-status .gs-test { padding: 3px 10px; font-size: 12px; border: 1px solid var(--fs-border-2, #ddd); border-radius: 4px; background: var(--fs-surface-2, #f5f5f5); color: inherit; cursor: pointer; }
+.geoip-status .gs-test:disabled { opacity: .5; cursor: default; }
+.geoip-status .gs-row { display: flex; gap: 8px; padding: 2px 0; }
+.geoip-status .gs-k { flex: 0 0 76px; color: var(--fs-fg-muted, #777); }
+.geoip-status .gs-k:empty { visibility: hidden; }
+.geoip-status .gs-v { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.geoip-status .gs-warn .gs-v { color: var(--fs-fg-warn, #b45309); }
+.geoip-status .gs-bad .gs-v { color: var(--fs-fg-danger, #c62828); }
+.geoip-status .gs-good .gs-v { color: var(--fs-fg-success, #2e7d32); }
+/* ★ (2026-12-02 10:42, 385차) 네 소스 한 줄 안내·판정 기준 */
+.geoip-status .gs-srcs { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--fs-border-2, #e5e5e5); font-size: 12px; color: var(--fs-fg-muted, #777); }
+.geoip-status .gs-src { padding: 2px 0; }
+.geoip-status .gs-src b { color: var(--fs-fg, inherit); }
+.geoip-status .gs-src.is-cur { color: inherit; }
+.geoip-status .gs-cur { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; background: var(--fs-accent, #3b82f6); color: #fff; }
+.geoip-status .gs-note { margin-top: 6px; line-height: 1.5; }
+/* ★ (2026-12-04 13:25, 390차 펜닐 제보 "입력칸 예시(CN,RU,KP)가 입력한 값처럼 보임") IP/국가 차단 설정 창의 입력칸 예시 글자를 연하게 —
+   종전엔 브라우저 기본 #757575 라 입력 글자(#333)와 거의 같았고, 어두운 테마에선 예시와 입력 글자가 같은 색이었음. 글자색의 40% 로 */
+#modal-security input::placeholder,
+#modal-security textarea::placeholder { color: currentColor; opacity: .4; font-style: italic; }   /* ★ (2026-12-04 13:28, 391차 펜닐 제안) 기울임 + 예시 앞에 '비어 있음 · 예:'(index.php) */
+.geoip-status .gs-unsaved { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 600; border: 1px solid var(--fs-border-2, #ccc); color: var(--fs-fg-muted, #666); }
+
 #geoip-file-section {
     margin-top: 15px;
     padding: 15px;
@@ -18126,3 +18153,45 @@ body.is-mobile #breadcrumb .bc-tools { display: none; }
         height: 100% !important;
     }
 }
+
+/* ★ (2026-12-02 08:25, 384차) README 보기 모달 */
+/* ★ (2026-12-04 09:07, 387차 펜닐 요청 "README 보기 창 기본 크기 — PC/모바일 가로·세로, 전체 보기까지 문제없게") 창 높이를 내용 길이와
+   상관없이 고정(화면 높이의 85%, 휴대폰 세로 480px 이하는 전체 화면) — 종전엔 '최근'이 짧으면 창이 작게 줄었다가 [전체 보기]에서 커졌음.
+   글 칸은 남은 높이를 다 쓰고 그 안에서만 스크롤(종전 68vh 고정이라 휴대폰에선 아래가 비었음) */
+#modal-readme { height: 85vh; height: 85dvh; }
+@media (max-width: 480px) { #modal-readme { height: 100%; } }
+#modal-readme .modal-body { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.readme-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.readme-meta { font-size: 12px; color: var(--fs-fg-muted, #777); }
+.readme-content { flex: 1 1 auto; min-height: 0; overflow: auto; font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; padding-right: 4px; }
+.readme-content .readme-h { margin: 16px 0 6px; line-height: 1.35; }
+.readme-content h1.readme-h { font-size: 1.5em; } .readme-content h2.readme-h { font-size: 1.3em; } .readme-content h3.readme-h { font-size: 1.15em; } .readme-content h4.readme-h { font-size: 1.05em; }
+.readme-content .readme-h:first-child { margin-top: 0; }
+.readme-content p { margin: 6px 0; }
+.readme-content .readme-li { display: flex; gap: 6px; margin: 3px 0 3px calc(var(--lv, 0) * 18px); }
+.readme-content .readme-mk { flex: 0 0 auto; color: var(--fs-fg-muted, #888); }
+.readme-content code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; padding: 1px 4px; border-radius: 3px; background: var(--fs-surface-2, #f3f3f3); }
+.readme-content .readme-pre { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 10px; border-radius: 6px; background: var(--fs-surface-2, #f3f3f3); overflow: auto; white-space: pre; }
+.readme-content blockquote { margin: 6px 0; padding: 4px 10px; border-left: 3px solid var(--fs-border-2, #ddd); color: var(--fs-fg-muted, #666); }
+.readme-content .readme-table { overflow-x: auto; margin: 8px 0; }
+.readme-content table { border-collapse: collapse; font-size: 12.5px; }
+.readme-content th, .readme-content td { border: 1px solid var(--fs-border-2, #ddd); padding: 4px 8px; text-align: left; vertical-align: top; }
+.readme-content hr { border: 0; border-top: 1px solid var(--fs-border-2, #ddd); margin: 14px 0; }
+.readme-content .readme-err { color: var(--fs-fg-danger, #c62828); }
+.readme-content .readme-badge { display: inline-block; font-size: 11.5px; padding: 1px 7px; margin: 0 2px 2px 0; border-radius: 10px; background: var(--fs-surface-2, #f0f0f0); border: 1px solid var(--fs-border-2, #ddd); }
+
+/* ★ (2026-12-04 13:50, 393차) 국가 코드 참조 — 머리(눌러서 펼치기)·펼친 안쪽 안내/목록 수/[모두 선택 해제]·허용/차단 고르기 */
+#modal-security .country-codes-header { flex-direction: row; align-items: center; justify-content: space-between; cursor: pointer; user-select: none; }
+#modal-security .country-codes-header .cc-sub { font-size: 12px; font-weight: normal; color: var(--fs-fg-muted, #888); }
+#modal-security .cc-toggle-btn { flex: 0 0 auto; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--fs-border-2, #ddd); background: var(--fs-surface-2, #f5f5f5); color: inherit; text-decoration: none; }
+#modal-security .cc-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 10px; }
+#modal-security .cc-hint { font-size: 12.5px; color: var(--fs-fg-muted, #777); line-height: 1.6; }
+#modal-security .cc-tools .btn { flex: 0 0 auto; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--fs-border-2, #ddd); background: var(--fs-surface, #fff); color: inherit; }
+#modal-security #country-codes-list .country-select-mode { margin: 0 0 10px; }
+/* ★ (2026-12-04 14:00, 394차) 차단 모드가 둘 다 꺼짐 — 단추 흐리게·안내 바꿈 / 휴대폰에선 머리의 '(클릭하여 펼치기/접기)' 숨겨 한 줄로 */
+#modal-security .cc-off-msg { display: none; color: var(--fs-fg-warn, #b45309); }
+#modal-security #country-codes-list.cc-off .cc-on-msg { display: none; }
+#modal-security #country-codes-list.cc-off .cc-off-msg { display: inline; }
+#modal-security #country-codes-list.cc-off .country-btn,
+#modal-security #country-codes-list.cc-off #country-clear-all { opacity: .45; cursor: not-allowed; }
+@media (max-width: 480px) { #modal-security .country-codes-header .cc-sub { display: none; } }

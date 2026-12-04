@@ -13520,6 +13520,50 @@ try {
             break;
         
         // ===== 시스템 =====
+        // ★ (2026-12-02 08:25, 384차 펜닐 요청 "관리 쪽에 README.md 를 볼 수 있게 — 최근 일부, 전체 보기 누르면 다") 실제 관리자만.
+        //   읽는 파일은 설치 폴더의 README.md 하나로 고정(주소 값으로 다른 파일을 고를 수 없음). part=recent → '주요 변경 이력'의 최근 항목
+        //   15개(판이 바뀌어도 이어서, 388차), part=all → 파일 전체. 화면이 마크다운을 글자로 받아 안전하게 그림(app.js renderReadme)
+        case 'readme_view':
+            $auth->requireRealAdmin();
+            session_write_close();
+            $rmPath = __DIR__ . '/README.md';
+            if (!is_file($rmPath) || ($rmText = @file_get_contents($rmPath)) === false) {
+                $result = ['success' => false, 'error' => __('readme_not_found', 'README.md 파일을 찾을 수 없습니다.')];
+                break;
+            }
+            if (strncmp($rmText, "\xEF\xBB\xBF", 3) === 0) $rmText = substr($rmText, 3);
+            $rmText = str_replace("\r\n", "\n", $rmText);
+            $rmAll = (($input['part'] ?? 'recent') === 'all');
+            $rmOut = $rmText; $rmMore = false;
+            if (!$rmAll) {
+                $rmLines = explode("\n", $rmText);
+                $rmStart = -1; $rmEnd = count($rmLines); $rmItems = 0; $rmBytes = 0;
+                // ★ (2026-12-04 09:13, 388차 펜닐 요청 "최근에 나오는 내용이 적다 — 기준을 정해 어느 정도 나오게") 판 묶음에서 끊지 않고
+                //   최근 항목을 이어서(판 머리글 포함) — 종전(384차)엔 현재 판 묶음만이라 판을 올린 직후엔 '버전 변경' 1줄만 나왔음.
+                //   '주요 변경 이력'이 끝나는 큰 제목(#·##·###)을 만나면 거기까지
+                // ★ (2026-12-04 14:19, 396차 펜닐 "제목만이 아니라 스크롤을 적당히 할 만큼의 내용") 항목은 세부까지 그대로 보여 주되 양으로 끊음 —
+                //   항목 단위로 쌓다가 8KB(PC 창으로 두세 화면)를 넘기면 그 항목까지, 적어도 3개·많아야 10개. 388차 15개는 약 27KB(너무 많음),
+                //   395차는 제목 줄만이라 내용이 안 보였음
+                foreach ($rmLines as $i => $ln) {
+                    if (strncmp($ln, '#### v', 6) === 0) { if ($rmStart < 0) $rmStart = $i; continue; }
+                    if ($rmStart < 0) continue;
+                    if (preg_match('/^#{1,3} /', $ln)) { $rmEnd = $i; break; }
+                    if (strncmp($ln, '- ', 2) === 0) {
+                        if ($rmItems >= 10 || ($rmItems >= 3 && $rmBytes >= 8192)) { $rmEnd = $i; break; }   // 새 항목을 시작하기 전에 판단 — 항목 중간에서 자르지 않음
+                        $rmItems++;
+                    }
+                    $rmBytes += strlen($ln) + 1;
+                }
+                if ($rmStart < 0) { $rmStart = 0; $rmEnd = min(count($rmLines), 200); }   // 이력 제목이 없으면 앞부분만
+                $rmOut = rtrim(implode("\n", array_slice($rmLines, $rmStart, $rmEnd - $rmStart)));
+                $rmMore = true;
+            }
+            clearstatcache(true, $rmPath);
+            $result = ['success' => true, 'part' => $rmAll ? 'all' : 'recent', 'text' => $rmOut, 'more' => $rmMore,
+                'size' => (int)@filesize($rmPath), 'mtime' => date('Y-m-d H:i', (int)@filemtime($rmPath)), 'lines' => substr_count($rmText, "\n") + 1,
+                'version' => defined('APP_VERSION') ? APP_VERSION : ''];
+            break;
+
         case 'system_info':
             $auth->requireAdminPerm('system_info');
             
@@ -17024,6 +17068,18 @@ try {
             $result = ['success' => true];
             break;
             
+        // ★ (2026-12-02 08:07, 382차 펜닐 요청) GeoIP 데이터 소스 상태(출처·정상 여부·데이터 날짜) — 화면에서 고른(저장 전일 수 있는) 소스·경로 기준.
+        //   test=1 이면 8.8.8.8 을 실제로 조회해 봄. 실제 관리자만, 파일은 있는지·크기·날짜·형식만 돌려줌
+        case 'security_geoip_status':
+            $auth->requireRealAdmin();
+            $gsSaved = $db->load('security_settings');
+            $gsSource = is_string($input['source'] ?? null) ? $input['source'] : (string)($gsSaved['geoip_source'] ?? 'api');
+            $gsPath = is_string($input['path'] ?? null) ? trim($input['path']) : (string)($gsSaved['geoip_file_path'] ?? '');
+            $gsTest = !empty($input['test']) && $input['test'] !== '0' && $input['test'] !== 'false';
+            $gsAuto = ($input['test'] ?? '') === 'auto';   // ★ (2026-12-02 10:42, 385차) 창 열 때 자동 확인 — 파일이 정상일 때만(Auth::geoipStatus)
+            $result = ['success' => true, 'status' => $auth->geoipStatus($gsSource, mb_substr($gsPath, 0, 500), $gsTest, $gsAuto)];
+            break;
+
         case 'security_test':
             $auth->requireRealAdmin();  // 실제 관리자만
             $result = array_merge(['success' => true], $auth->testIPRestriction());

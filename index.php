@@ -616,6 +616,7 @@ ob_start('fs_icon_convert_html');
                                 <li><a href="#" id="menu-system-settings"><?= fsi('wrench') ?> <?php _e('system_settings'); ?></a></li>
                                 <li><a href="#" id="menu-icon-manager"><?= fsi('palette') ?> <?php echo $currentLang === 'en' ? 'Extension Icon Management' : '확장자 아이콘 관리'; ?></a></li>
                                 <li><a href="#" id="menu-system-info"><?= fsi('bar-chart') ?> <?php echo $currentLang === 'en' ? 'System Info' : '시스템 정보'; ?></a></li>
+                                <li><a href="#" id="menu-readme"><?= fsi('book-open') ?> <?php echo $currentLang === 'en' ? 'README (Changes)' : 'README (변경 이력)'; ?></a></li>
                             </ul>
                         </div>
                     </div>
@@ -4154,6 +4155,18 @@ desktop.ini"></textarea>
                                 <span class="geoip-icon">📄</span> <?php echo $currentLang === 'en' ? 'CSV File' : 'CSV 파일'; ?>
                             </label>
                         </div>
+                        <!-- ★ (2026-12-04 09:21, 389차 펜닐 요청 "위치 등 보고 개선") 파일 경로를 소스 바로 아래로(종전엔 맨 아래) + 고른 소스 이름의 제목·안내만 (app.js geoipFileUi) -->
+                        <div id="geoip-file-section" style="display:none;">
+                            <label for="geoip-file-path"><span data-geo-src="mmdb"><?php echo $currentLang === 'en' ? 'MMDB file path' : 'MMDB 파일 경로'; ?></span><span data-geo-src="dat"><?php echo $currentLang === 'en' ? 'DAT file path' : 'DAT 파일 경로'; ?></span><span data-geo-src="csv"><?php echo $currentLang === 'en' ? 'CSV file path' : 'CSV 파일 경로'; ?></span></label>
+                            <input type="text" id="geoip-file-path" placeholder="<?php echo $currentLang === 'en' ? 'Empty · e.g. ' : '비어 있음 · 예: '; ?>data/GeoLite2-Country.mmdb">
+                            <div class="input-example">
+                                <div data-geo-src="mmdb"><a href="https://dev.maxmind.com/geoip/geolite2-free-geolocation-data" target="_blank" rel="noopener noreferrer">MaxMind GeoLite2</a> <?php echo $currentLang === 'en' ? 'free download (sign-up required) · DB-IP .mmdb also works' : '무료 다운로드(회원가입 필요) · DB-IP 의 .mmdb 도 됨'; ?></div>
+                                <div data-geo-src="dat">GeoIP.dat (<?php echo $currentLang === 'en' ? 'MaxMind legacy format' : 'MaxMind 구 형식'; ?>)</div>
+                                <div data-geo-src="csv"><?php /* ★ (2026-12-02 10:42, 385차) 읽는 형식 늘어남 */ echo $currentLang === 'en' ? 'IP/bits,CC (1.0.0.0/24,AU) · start,end,CC (IP2Location numbers, DB-IP addresses)' : 'IP/비트,나라 (1.0.0.0/24,AU) · 시작,끝,나라 (IP2Location 숫자형·DB-IP 주소형)'; ?></div>
+                            </div>
+                        </div>
+                        <!-- ★ (2026-12-02 08:07, 382차 펜닐 요청) 고른 소스의 출처·데이터 날짜·정상 여부 (app.js loadGeoipStatus) -->
+                        <div id="geoip-status" class="geoip-status" aria-live="polite"></div>
                         <div class="geoip-block-unknown">
                             <label>
                                 <input type="checkbox" id="geoip-block-unknown">
@@ -4161,16 +4174,7 @@ desktop.ini"></textarea>
                             </label>
                         </div>
                         <div class="geoip-hint">
-                            <?php echo $currentLang === 'en' ? '⚠️ IPs without GeoIP DB or unresolvable are shown as UNKNOWN.' : '⚠️ GeoIP DB가 없거나 찾을 수 없는 IP는 UNKNOWN으로 표시됩니다.'; ?>
-                        </div>
-                        <div id="geoip-file-section" style="display:none;">
-                            <label><?php echo $currentLang === 'en' ? 'GeoIP File Path' : 'GeoIP 파일 경로'; ?></label>
-                            <input type="text" id="geoip-file-path" placeholder="data/GeoLite2-Country.mmdb">
-                            <div class="input-example">
-                                MMDB: <a href="https://dev.maxmind.com/geoip/geolite2-free-geolocation-data" target="_blank">MaxMind GeoLite2</a> <?php echo $currentLang === 'en' ? 'Download' : '다운로드'; ?><br>
-                                DAT: GeoIP.dat (<?php echo $currentLang === 'en' ? 'Legacy format' : '레거시 포맷'; ?>)<br>
-                                CSV: IP,CountryCode <?php echo $currentLang === 'en' ? 'format (e.g., 1.0.0.0/24,AU)' : '형식 (예: 1.0.0.0/24,AU)'; ?>
-                            </div>
+                            <?php /* ★ (2026-12-02 10:42, 385차) 파일이 못 답하는 IP 는 외부 API 로 대신 판정하게 바뀜 */ echo $currentLang === 'en' ? '⚠️ IPs the GeoIP file cannot answer (missing file, no IPv6) are judged by the external API; IPs not in the data are UNKNOWN.' : '⚠️ GeoIP 파일이 답할 수 없는 IP(파일 없음·IPv6 미지원)는 외부 API 로 대신 판정하고, 데이터에 없는 IP는 UNKNOWN 으로 표시됩니다.'; ?>
                         </div>
                     </div>
                     
@@ -4179,23 +4183,23 @@ desktop.ini"></textarea>
                         <div class="input-row">
                             <div class="input-column">
                                 <label><span class="label-icon">🚫</span> <?php echo $currentLang === 'en' ? 'Blocked Countries <small>(country codes, comma separated)</small>' : '차단할 국가 <small>(국가 코드, 쉼표 구분)</small>'; ?></label>
-                                <input type="text" id="security-blocked-countries" placeholder="CN,RU,KP" disabled>
+                                <input type="text" id="security-blocked-countries" placeholder="<?php echo $currentLang === 'en' ? 'Empty · e.g. ' : '비어 있음 · 예: '; ?>CN,RU,KP" disabled>
                                 <div class="input-example"><?php echo $currentLang === 'en' ? 'e.g.: CN(China), RU(Russia), KP(N.Korea), VN(Vietnam)' : '예: CN(중국), RU(러시아), KP(북한), VN(베트남)'; ?></div>
                             </div>
                             <div class="input-column">
                                 <label><span class="label-icon">✅</span> <?php echo $currentLang === 'en' ? 'Allowed Countries' : '허용할 국가'; ?> <small><?php echo $currentLang === 'en' ? '(country codes, comma separated)' : '(국가 코드, 쉼표 구분)'; ?></small></label>
-                                <input type="text" id="security-allowed-countries" placeholder="KR,US" disabled>
+                                <input type="text" id="security-allowed-countries" placeholder="<?php echo $currentLang === 'en' ? 'Empty · e.g. ' : '비어 있음 · 예: '; ?>KR,US" disabled>
                                 <div class="input-example"><?php echo $currentLang === 'en' ? 'e.g.: KR(Korea), US(USA), JP(Japan)' : '예: KR(한국), US(미국), JP(일본)'; ?></div>
                             </div>
                         </div>
                         <div class="input-row">
                             <div class="input-column">
                                 <label><span class="label-icon">🚫</span> <?php echo $currentLang === 'en' ? 'Blocked IPs <small>(line or comma separated, CIDR supported)</small>' : '차단할 IP <small>(줄바꿈 또는 쉼표 구분, CIDR 지원)</small>'; ?></label>
-                                <textarea id="security-blocked-ips" rows="4" placeholder="1.2.3.4&#10;5.6.7.0/24" disabled></textarea>
+                                <textarea id="security-blocked-ips" rows="4" placeholder="<?php echo $currentLang === 'en' ? 'Empty · e.g.' : '비어 있음 · 예:'; ?>&#10;1.2.3.4&#10;5.6.7.0/24" disabled></textarea>
                             </div>
                             <div class="input-column">
                                 <label><span class="label-icon">✅</span> <?php echo $currentLang === 'en' ? 'Allowed IPs' : '허용할 IP'; ?> <small><?php echo $currentLang === 'en' ? '(newline or comma, CIDR supported)' : '(줄바꿈 또는 쉼표 구분, CIDR 지원)'; ?></small></label>
-                                <textarea id="security-allowed-ips" rows="4" placeholder="192.168.1.0/24&#10;10.0.0.0/8" disabled></textarea>
+                                <textarea id="security-allowed-ips" rows="4" placeholder="<?php echo $currentLang === 'en' ? 'Empty · e.g.' : '비어 있음 · 예:'; ?>&#10;192.168.1.0/24&#10;10.0.0.0/8" disabled></textarea>
                             </div>
                         </div>
                     </div>
@@ -4208,7 +4212,7 @@ desktop.ini"></textarea>
                             <?php echo $currentLang === 'en' ? 'These IPs bypass all blocking rules and are always allowed.' : '이 IP는 모든 차단 규칙을 무시하고 항상 접근이 허용됩니다.'; ?><br>
                             <span class="current-ip-hint"><?php echo $currentLang === 'en' ? 'Current IP:' : '현재 접속 IP:'; ?> <code id="current-ip-hint">-</code> <?php echo $currentLang === 'en' ? '← Add this IP below!' : '← 이 IP를 아래에 추가하세요!'; ?></span>
                         </div>
-                        <textarea id="security-admin-ips" rows="3" placeholder="127.0.0.1&#10;192.168.1.100"></textarea>
+                        <textarea id="security-admin-ips" rows="3" placeholder="<?php echo $currentLang === 'en' ? 'Empty · e.g.' : '비어 있음 · 예:'; ?>&#10;127.0.0.1&#10;192.168.1.100"></textarea>
                         <div class="input-example"><?php echo $currentLang === 'en' ? 'Newline or comma separated, CIDR supported (e.g.: 192.168.1.0/24)' : '줄바꿈 또는 쉼표로 구분, CIDR 지원 (예: 192.168.1.0/24)'; ?></div>
                     </div>
                     
@@ -4217,7 +4221,7 @@ desktop.ini"></textarea>
                         <div class="extra-row">
                             <div class="extra-item">
                                 <label><?php echo $currentLang === 'en' ? 'Block Message' : '차단 메시지'; ?></label>
-                                <input type="text" id="security-block-message" placeholder="<?php echo $currentLang === 'en' ? 'Access has been blocked.' : '접근이 차단되었습니다.'; ?>">
+                                <input type="text" id="security-block-message" placeholder="<?php echo $currentLang === 'en' ? 'Empty · e.g. Access has been blocked.' : '비어 있음 · 예: 접근이 차단되었습니다.'; ?>">
                             </div>
                             <div class="extra-item">
                                 <label><?php echo $currentLang === 'en' ? 'IP→Country Cache Duration' : 'IP→국가 캐시 시간'; ?></label>
@@ -4239,14 +4243,20 @@ desktop.ini"></textarea>
                     
                     <!-- 국가 코드 참조 (클릭 선택 가능) -->
                     <div class="security-section">
-                        <div class="country-codes-header">
-                            <h4>🌍 <?php echo $currentLang === 'en' ? 'Country Codes Reference' : '국가 코드 참조'; ?> <a href="#" id="toggle-country-codes" class="toggle-link"><?php echo $currentLang === 'en' ? 'Show/Hide' : '펼치기/접기'; ?></a></h4>
+                        <!-- ★ (2026-12-04 13:50, 393차 펜닐 요청 '다른 곳(사진) 참고해 개선') 머리 전체를 눌러 펼치기/접기, 안내·목록 수·[모두 선택 해제]·허용/차단 고르기는 펼친 안쪽으로 -->
+                        <div class="country-codes-header" title="<?php echo $currentLang === 'en' ? 'Click to show/hide' : '눌러서 펼치기/접기'; ?>">
+                            <h4>🌍 <?php echo $currentLang === 'en' ? 'Country Codes Reference' : '국가 코드 참조'; ?> <small class="cc-sub"><?php echo $currentLang === 'en' ? '(click to show/hide)' : '(클릭하여 펼치기/접기)'; ?></small></h4>
+                            <a href="#" id="toggle-country-codes" class="cc-toggle-btn"><?php echo $currentLang === 'en' ? 'Show/Hide' : '펼치기/접기'; ?></a>
+                        </div>
+                        <div id="country-codes-list" style="display:none;">
+                            <div class="cc-tools">
+                                <div class="cc-hint"><span class="cc-on-msg">💡 <?php echo $currentLang === 'en' ? 'Click a country to add/remove it in the input above.' : '국가를 클릭하면 위의 입력창에 자동 추가/제거됩니다.'; ?></span><span class="cc-off-msg">⚠️ <?php /* 394차 */ echo $currentLang === 'en' ? 'Turn on “Block specific countries” or “Allow specific countries only” above to pick countries.' : '위의 \'특정 국가 차단\' 또는 \'특정 국가만 허용\'을 켜야 국가를 고를 수 있습니다.'; ?></span><br><span class="cc-count"></span></div>
+                                <button type="button" id="country-clear-all" class="btn btn-sm btn-secondary"><?php echo $currentLang === 'en' ? 'Clear all' : '모두 선택 해제'; ?></button>
+                            </div>
                             <div class="country-select-mode">
                                 <label><input type="radio" name="country-select-mode" value="allowed" checked> <?php echo $currentLang === 'en' ? 'Select Allowed Countries' : '허용 국가 선택'; ?></label>
                                 <label><input type="radio" name="country-select-mode" value="blocked"> <?php echo $currentLang === 'en' ? 'Select Blocked Countries' : '차단 국가 선택'; ?></label>
                             </div>
-                        </div>
-                        <div id="country-codes-list" style="display:none;">
                             <div class="country-codes-container">
                                 <!-- 아시아 (27개) -->
                                 <div class="country-region">
@@ -4665,6 +4675,21 @@ desktop.ini"></textarea>
                 </div>
             </div>
             
+            <!-- ★ (2026-12-02 08:25, 384차) README 보기 모달 (실제 관리자) — 처음엔 최근 변경 이력, [전체 보기]로 파일 전체 -->
+            <div id="modal-readme" class="modal modal-lg" style="display:none;">
+                <div class="modal-header">
+                    <h2>📖 README</h2>
+                    <button class="modal-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div class="readme-bar">
+                        <span id="readme-meta" class="readme-meta"></span>
+                        <button type="button" class="btn btn-secondary btn-sm" id="btn-readme-toggle"></button>
+                    </div>
+                    <div id="readme-content" class="readme-content"></div>
+                </div>
+            </div>
+
             <!-- 백신 설정 모달 (관리자) -->
             <div id="modal-antivirus" class="modal modal-lg" style="display:none;">
                 <div class="modal-header">

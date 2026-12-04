@@ -775,3 +775,23 @@ body.fsvs-active .fsvs-on .video-seek-overlay.show[data-chev="2"]::before { anim
 .fsvs-root .fsvs-menu.fsvs-asheet .fsvs-mrow { min-height: 52px; }
 @keyframes fsvs-sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .fsvs-root .fsvs-menu.fsvs-asheet { animation: none; } }
+
+/* ★ (2026-12-01 07:46, 376차) 단축키 안내 창(? 키·⚙ '단축키'). 높이가 모자라면 JS 가 두 줄 배치(fsvs-help-2) → 축소 순으로 맞춤(스크롤 없음)
+   ★ (2026-12-01 19:56, 380차 펜닐 요청 "설정들 나오는 위치에 나오게") 가운데 → ⚙ 설정 창과 같은 자리(오른쪽 아래, 조작 줄 바로 위 — bottom 은 JS 가 조작 줄 높이 + 8px) */
+.fsvs-help { position: absolute; right: 16px; bottom: 66px; transform-origin: bottom right; z-index: 30; pointer-events: auto;
+    box-sizing: border-box; max-width: calc(100% - 24px); padding: 12px 16px 14px; border-radius: 12px;
+    background: rgba(28, 31, 54, .94); color: #fff; font-size: 13px; line-height: 1.35; text-align: left;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, .35); -webkit-user-select: none; user-select: none; }
+.fsvs-help[hidden] { display: none !important; }
+.fsvs-help-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.fsvs-help-title { font-size: 15px; font-weight: 700; }
+.fsvs-help-x { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+@media not all and (pointer: coarse) { .fsvs-help-x:hover { background: rgba(255, 255, 255, .14); } }
+.fsvs-help-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 14px; row-gap: 5px; align-items: center; }
+.fsvs-help.fsvs-help-2 .fsvs-help-grid { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); column-gap: 14px; }
+.fsvs-help-k { display: inline-flex; gap: 4px; justify-content: flex-end; white-space: nowrap; }
+.fsvs-help-k kbd { min-width: 18px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .18);
+    font: 600 12px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-align: center; color: #fff; }
+.fsvs-help-d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #e6e8f0; }
+/* ★ (2026-12-01 07:46, 376차) ⚙ › 화면 — 아이콘 없는 줄의 빈 아이콘 자리를 없애 명도·대비·채도·색상(−/+) 줄과 글자 시작을 맞춤. 다른 목록(자막 설정 등)은 그대로 */
+.fsvs-root .fsvs-menu.fsvs-pg-view .fsvs-mi:empty { display: none; }

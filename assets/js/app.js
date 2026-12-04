@@ -2560,6 +2560,19 @@ class FSAudioPlayer {
         //   커버가 안 뜨거나 그 사이트 정보가 표시되는 문제가 생긴다. (모바일에서 특히 두드러짐)
         //   artwork는 이 시점에 이전 트랙 것이 남을 수 있으나,
         //   _updateTrackCover의 비동기 콜백에서 다시 호출되어 확정됨 (iOS Safari 대응)
+        // ★ (2026-12-01 09:32, 377차, 펜닐 제보·로그 12-01) 아이폰 잠금화면(전원 버튼으로 잠근 화면) 표지가 곡이 바뀔 때 비는 문제.
+        //   [로그] 곡 전환마다 첫 설정이 '새 곡 제목 + 이전 곡 표지 주소'였고(07:30·07:33·07:36 …), 곧이어 새 표지로 다시 설정.
+        //   [원인 추정] WebKit 은 표지 정보를 새로 넣을 때마다 그림을 비우고 새로 가져오며, 가져오기 전 '그림 없는 정보'를 먼저 보낸다
+        //   (MediaMetadata.cpp). 잠금화면은 제목이 바뀌는 그 순간의 그림을 잡고 뒤에 온 그림은 반영하지 않는 것으로 보임
+        //   — 8월 기록 '두 번째 설정을 반영하지 않는다'와 같은 모양. 제어센터는 열 때마다 새로 그려 정상(펜닐 확인).
+        //   [처방] 새 곡 표지를 이미 받아 뒀으면(다음 곡 미리 받기 — 로그상 거의 항상) 처음부터 그 표지로 내보낸다.
+        //   그림은 _warmArtwork 가 엔진 메모리에 올려 둬 넣는 즉시 붙는다(아래). 받아 두지 않았으면 종전 그대로.
+        //   표지가 없다고 미리 확인된 곡(_coverPrefetchNo)은 처음부터 폴더 그림(없으면 기본 그림)으로 — 뒤에 바뀌는 그림도 반영 안 되므로.
+        if (this._isIOS && track.coverApiUrl) {
+            const _pre = this._coverBlobCache && this._coverBlobCache.get(track.coverApiUrl);
+            if (typeof _pre === 'string' && _pre.indexOf('blob:') === 0) this._activeCoverUrl = _pre;
+            else if (this._coverPrefetchNo && this._coverPrefetchNo.has(track.coverApiUrl)) this._activeCoverUrl = this.cover || null;
+        }
         this._updateMediaSession(track);
         _ph.beforePlay = Date.now() - _phT0;
         if (autoplay) {
@@ -3386,6 +3399,25 @@ class FSAudioPlayer {
     }
     // ★ (2026-11-10 23:01, 68차) 다음 곡 표지 한 장 미리 받기 — 위 canplay ★ 참고. 곡이 넘어갈 때와 같은 순서로 다음 곡을 고름
     //   (셔플: 셔플 순서에서 아직 안 들은 다음 곡, 없으면 바로 다음 / 아니면 다음 번호). 이미 메모리에 있거나 표지 주소가 없으면 아무것도 안 함
+    // ★ (2026-12-01 09:32, 377차) 잠금화면 표지 그림을 WebKit 메모리 캐시에 올려 둔다(아이폰·아이패드만).
+    //   표지 정보(MediaMetadata)를 넣으면 WebKit 이 같은 문서의 이미지 캐시에서 그림을 찾는데, 메모리에 이미 있으면
+    //   그 자리에서 붙고(그림 없는 정보가 먼저 나가지 않음), 없으면 디스크·네트워크에서 '잠깐 뒤' 붙는다.
+    //   주소는 잠금화면에 넣는 것과 같은 http 주소(커버 응답은 30일 캐시라 디스크에서 읽힘 — 네트워크 요청 늘지 않음).
+    //   지금 곡·다음 곡 정도만 쥐고 있게 최근 3개만 유지.
+    _warmArtwork(url) {
+        try {
+            if (!this._isIOS || !url || typeof url !== 'string' || url.indexOf('blob:') === 0 || url.indexOf('data:') === 0) return;
+            if (!this._artWarm) this._artWarm = new Map();
+            // ★ (2026-12-01 09:51, 378차 재점검) 표지 없는 곡의 기본 음표 그림(8KB)도 한 번 올려 두고 계속 쥠 — 시험에서 이 그림만 넣는 순간 준비가 안 돼 있었음
+            if (!this._artWarmDef) { this._artWarmDef = new Image(); this._artWarmDef.src = 'assets/images/default-music-artwork.png'; }
+            if (this._artWarm.has(url)) { const im = this._artWarm.get(url); this._artWarm.delete(url); this._artWarm.set(url, im); return; }
+            const im = new Image();
+            im.decoding = 'async';
+            im.src = url;
+            this._artWarm.set(url, im);
+            while (this._artWarm.size > 3) { const k = this._artWarm.keys().next().value; this._artWarm.delete(k); }
+        } catch (e) {}
+    }
     _prefetchNextCover() {
         try {
             if (this._destroyed || !this.playlist || this.playlist.length < 2) return;
@@ -3413,7 +3445,18 @@ class FSAudioPlayer {
             }
             const t = this.playlist[idx];
             if (!t || !t.coverApiUrl || idx === this.currentIndex) return;
-            if (this._coverBlobCache.has(t.coverApiUrl) || this._coverBlobPending.has(t.coverApiUrl)) return;
+            // ★ (2026-12-01 09:51, 378차 재점검) 이미 받아 뒀거나 받는 중이어도 엔진 메모리에는 올린다 — 재생목록 썸네일이 모든 곡 표지를
+            //   먼저 받아 두므로 종전 그대로면 여기서 늘 끝나 _warmArtwork 를 건너뛰었음(시험: 곡 전환 16번 중 넣는 순간 그림이 준비된 건 0번).
+            if (this._coverBlobCache.has(t.coverApiUrl)) {
+                const _cb = this._coverBlobCache.get(t.coverApiUrl);
+                if (typeof _cb === 'string' && _cb.indexOf('blob:') === 0) this._warmArtwork(t.coverApiUrl);
+                return;
+            }
+            if (this._coverBlobPending.has(t.coverApiUrl)) {
+                const _pu = t.coverApiUrl;
+                Promise.resolve(this._coverBlobPending.get(_pu)).then((r) => { if (r && r !== _pu) this._warmArtwork(_pu); }).catch(() => {});
+                return;
+            }
             // ★ (2026-11-10 23:19, 68차 확인 반영) 표지가 없던 주소(204 등)는 이 플레이어에서 다시 미리 받지 않음(곡마다 헛요청 방지 — 곡이 실제로 시작되면 종전대로 받음)
             if (!this._coverPrefetchNo) this._coverPrefetchNo = new Set();
             if (this._coverPrefetchNo.has(t.coverApiUrl)) return;
@@ -3421,6 +3464,7 @@ class FSAudioPlayer {
             this._coverPrefetchUrl = url;
             this._getCachedCoverUrl(url).then((r) => {
                 if (r === url && this._coverPrefetchNo) this._coverPrefetchNo.add(url);
+                if (r && r !== url) this._warmArtwork(url);   // ★ (2026-12-01 09:32, 377차) 다음 곡 표지를 엔진 메모리에도(_warmArtwork 주석)
                 if (this._coverPrefetchUrl === url) this._coverPrefetchUrl = null;   // ★ (2026-11-11 01:12, 70차) 네트워크 오류로 로그 없이 끝나도 표시를 지움 — 다음 요청 로그의 pre 가 잘못 찍히던 것(68차 기록)
             }).catch(() => { if (this._coverPrefetchUrl === url) this._coverPrefetchUrl = null; });
         } catch (e) {}
@@ -5718,6 +5762,7 @@ class FSAudioPlayer {
                 //   메우는 데 쓴다. blob: 는 잠금화면이 해석 못 하므로 저장하지 않는다
                 //   (여기 도달한 resolved 는 이미 역조회로 원본 http(s) URL 로 바뀐 상태).
                 if (String(resolved).indexOf('blob:') !== 0) this._lastGoodArtworkUrl = resolved;
+                this._warmArtwork(resolved);   // ★ (2026-12-01 09:32, 377차) _warmArtwork 주석
                 // 이미지 MIME 자동 감지 (z_music/simple_mp3_player 참조)
                 // FileStation은 주로 API URL이라 확장자 못 보지만, fallback으로 jpeg
                 let imgType = 'image/jpeg';
@@ -6130,6 +6175,7 @@ class FSAudioPlayer {
         if (this._destroyed) return;
         this._destroyed = true;
         try { if (this._noTabMo) { this._noTabMo.disconnect(); this._noTabMo = null; } } catch (e) {}   // ★ (2026-10-25) Tab 막기 감시 해제
+        this._artWarm = null; this._artWarmDef = null;   // ★ (2026-12-01 09:32, 377차·378차) 엔진 메모리에 올려 둔 표지 그림 놓기(_warmArtwork)
         // ★ (2026-09-23) 재생목록 썸네일 대기열 정리(이벤트 해제·타이머 중지·떨어진 요소 참조 해제)
         clearTimeout(this._plCoverWait);
         if (this._plCoverVis) { document.removeEventListener('visibilitychange', this._plCoverVis); this._plCoverVis = null; }
@@ -9109,12 +9155,15 @@ const App = {
         });
         
         // 국가 코드 토글 - 이벤트 위임 사용
-        $(document).on('click', '#toggle-country-codes', function(e) {
+        // ★ (2026-12-04 13:50, 393차) 머리 어디를 눌러도 펼치기/접기(종전엔 '펼치기/접기' 글자만), 펼칠 때 목록 수 표시
+        $(document).on('click', '#modal-security .country-codes-header', function(e) {
             e.preventDefault();
             const list = document.getElementById('country-codes-list');
             if (list) {
                 if (list.style.display === 'none' || list.style.display === '') {
                     list.style.display = 'block';
+                    const cnt = list.querySelector('.cc-count');
+                    if (cnt) cnt.textContent = t('cc_count', '목록: 나라 코드 {n}개').replace('{n}', String(list.querySelectorAll('.country-btn').length));
                 } else {
                     list.style.display = 'none';
                 }
@@ -9125,6 +9174,9 @@ const App = {
         $(document).on('click', '.country-btn', function() {
             const code = this.getAttribute('data-code');
             if (!code) return;
+            // ★ (2026-12-04 14:00, 394차) '특정 국가 차단'·'특정 국가만 허용'이 둘 다 꺼져 있으면 아무것도 안 함 — 두 입력칸이 잠겨 있는데
+            //   종전엔 마지막 고르기(처음엔 허용) 칸에 값이 들어갔음(392차 시험에서 확인). 펼친 안쪽 안내로 먼저 켜라고 알림
+            if (!$('#security-block-country').is(':checked') && !$('#security-allow-country-only').is(':checked')) return;
             
             const mode = document.querySelector('input[name="country-select-mode"]:checked')?.value || 'allowed';
             
@@ -9139,6 +9191,16 @@ const App = {
             App.syncCountryInput(mode, code, this.classList.contains(mode === 'allowed' ? 'selected' : 'blocked'));   // ★ (2026-11-01 09:42, 38차 점검) 누른 코드 하나만 넣고 빼기
         });
         
+        // ★ (2026-12-04 13:44, 392차 펜닐 요청 "국가 코드 참조에 모두 선택 해제") 지금 고르는 쪽(허용/차단) 입력칸을 비우고 버튼 표시도 지움 — [저장] 전이라 되돌리려면 창을 닫으면 됨
+        $(document).on('click', '#country-clear-all', function(e) {
+            e.preventDefault();
+            if (!$('#security-block-country').is(':checked') && !$('#security-allow-country-only').is(':checked')) return;   // 394차 — 둘 다 꺼짐이면 비울 칸 없음
+            const mode = document.querySelector('input[name="country-select-mode"]:checked')?.value || 'allowed';
+            const inp = document.getElementById(mode === 'allowed' ? 'security-allowed-countries' : 'security-blocked-countries');
+            if (inp) inp.value = '';
+            App.updateCountryButtonsState();
+        });
+
         // 선택 모드 변경 시 버튼 상태 업데이트 - 이벤트 위임
         $(document).on('change', 'input[name="country-select-mode"]', function() {
             App.updateCountryButtonsState();
@@ -9184,6 +9246,12 @@ const App = {
         $('#menu-system-info').on('click', e => {
             e.preventDefault();
             this.showSystemInfoModal();
+        });
+
+        // ★ (2026-12-02 08:25, 384차) README 보기 — 부관리자에겐 메뉴가 숨겨짐(applySubAdminMenus 목록에 없음), 서버도 실제 관리자만
+        $('#menu-readme').on('click', e => {
+            e.preventDefault();
+            this.showReadmeModal('recent');
         });
         
         // 삭제된 사용자 관리
@@ -9418,6 +9486,14 @@ const App = {
                 if (this._dndIsExternal(e)) { await this._dndOnDrop(e); return; }   // ★ (2026-11-30 15:47, 372차) 다른 창에서 끌어온 웹하드 항목 — 업로드가 아니라 복사·이동
                 e.preventDefault();
                 $('.file-area').removeClass('dragover');
+                // ★ (2026-12-01 17:47, 379차) 실린 내용이 하나도 없는 끌기 = 웹하드 항목을 끌었는데 끌기 시작 처리가 막힌 경우(드래그 제한 해제 확장이
+                //   이벤트를 먼저 가로챔 — 웨일 '드래그프리' 제보, 확장 흉내로 재현). 종전엔 아무 일도 안 일어나고 말도 없었음 → 원인 안내만 띄움.
+                //   바탕화면 파일('Files')·글자·링크 끌기는 내용이 실려 있어 여기 걸리지 않음
+                if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.length === 0) {
+                    this._ddReset();
+                    this.toast(t('dnd_blocked_hint', '끌어 놓기가 막혔습니다. 드래그 관련 확장 프로그램(드래그프리 등)이 켜져 있으면 이 사이트에서는 끄고 다시 해 보세요.'), 'warning');
+                    return;
+                }
                 
                 // 게시판 글쓰기/편집 모드면 게시판 첨부로 처리
                 if (this.boardInlineMode && document.getElementById('board-inline-form')?.style.display !== 'none') {
@@ -9500,7 +9576,7 @@ const App = {
                 // ★ (2026-10-09) 동영상 ⚙ 설정 창이 열려 있으면 Esc 는 그 창만(하위 목록 → 목록 → 닫기 — 유튜브처럼). 종전엔 미리보기 창 전체가 닫혔다.
                 //   keyup 의 미리보기 닫기도 막는다(_escConsumedByEditor — 찾기 바와 같은 방식). 스킨이 없거나 창이 닫혀 있으면 종전 그대로.
                 try {
-                    const _sw = document.querySelector('#preview-content .video-player-wrap.fsvs-menu-open');
+                    const _sw = document.querySelector('#preview-content .video-player-wrap.fsvs-menu-open, #preview-content .video-player-wrap.fsvs-help-open');   // ★ (2026-12-01 07:46, 376차) 단축키 안내 창도 그 창만 닫음
                     if (_sw && window.FSVideoSkin && typeof FSVideoSkin.menuEscape === 'function' && FSVideoSkin.menuEscape(_sw)) {
                         _escConsumedByEditor = true;
                         e.preventDefault();
@@ -34155,6 +34231,120 @@ const App = {
         });
     },
 
+    // ★ (2026-12-02 08:07, 382차 펜닐 요청 "어디서 가져오는지·정상인지·업데이트 날짜 표시") 보안 설정 'GeoIP 데이터 소스' 아래 상태 칸.
+    //   고른 소스만(펜닐 결정). 외부 API 는 제공처가 데이터 날짜를 주지 않아 마지막 성공·실패 시각으로, 파일은 데이터 생성일·파일 날짜·IPv6 지원으로.
+    //   파일 소스는 열 때 8.8.8.8 을 바로 조회해 보고(서버 안 파일이라 바깥 요청 없음), 외부 API 는 [지금 확인]을 누를 때만 바깥에 물어봄
+    // ★ (2026-12-04 09:21, 389차) 파일 경로 칸의 제목·안내·예시를 고른 소스 것만 — 종전엔 'GeoIP 파일 경로' 하나에 세 형식 안내를 다 보여 줌
+    geoipFileUi(source) {
+        document.querySelectorAll('#geoip-file-section [data-geo-src]').forEach(el => { el.style.display = el.getAttribute('data-geo-src') === source ? '' : 'none'; });
+        const inp = document.getElementById('geoip-file-path');
+        if (inp) inp.placeholder = t('ph_empty_eg', '비어 있음 · 예: ') + (({ mmdb: 'data/GeoLite2-Country.mmdb', dat: 'data/GeoIP.dat', csv: 'data/geoip.csv' })[source] || '');   // ★ (2026-12-04 13:28, 391차) 예시임을 글로도
+    },
+
+    async loadGeoipStatus(test) {
+        // ★ (2026-12-02 10:42, 385차 펜닐 요청 "다른 데 적용된 것과 적절하게 섞어서") 고른 소스의 자세한 상태(382차) +
+        //   파일이 못 답하면 외부 API 로 대신된다는 안내·남은 한도·최근 판정(기억 수·마지막 판정)·네 소스 한 줄 안내·판정 기준 설명
+        const box = document.getElementById('geoip-status');
+        if (!box) return;
+        const radio = document.querySelector('#modal-security input[name="geoip-source"]:checked');
+        const source = radio ? radio.value : 'api';
+        const pathEl = document.getElementById('geoip-file-path');
+        const path = pathEl ? pathEl.value.trim() : '';
+        const seq = (this._geoipStSeq = (this._geoipStSeq || 0) + 1);
+        box.classList.add('gs-busy');
+        let st = null;
+        try {
+            const res = await this.api('security_geoip_status', { source, path, test: test ? 1 : (source !== 'api' ? 'auto' : 0) });
+            if (res && res.success) st = res.status;
+        } catch (e) {}
+        if (seq !== this._geoipStSeq) return;   // 그사이 소스·경로가 또 바뀜
+        box.classList.remove('gs-busy');
+        if (!st) { box.innerHTML = '<div class="gs-row gs-bad">' + this.escapeHtml(t('gs_load_fail', '상태를 불러오지 못했습니다')) + '</div>'; return; }
+        const e = (v) => this.escapeHtml(String(v));
+        const row = (label, val, cls) => '<div class="gs-row' + (cls ? ' ' + cls : '') + '"><span class="gs-k">' + e(label) + '</span><span class="gs-v">' + val + '</span></div>';
+        const fb = ' → ' + t('gs_fallback', '외부 API 로 대신 조회');
+        let h = '';
+        let ok = null;   // 종합: true 정상 / false 확인 필요 / null 아직 모름
+        let headWhy = '';   // ★ (2026-12-04 09:21, 389차) '확인 필요' 대신 까닭을 머리에(파일 없음·경로 없음·읽기 불가)
+        if (st.source === 'api') {
+            h += row(t('gs_from', '출처'), e(t('gs_api_from', 'ip-api.com 무료 API — HTTP, 분당 45회')));
+            h += row(t('gs_date', '데이터 날짜'), e(t('gs_api_date', '제공처가 수시로 갱신 (날짜 정보 없음)')));
+            if (!st.http_ok) { h += row(t('gs_state', '상태'), e(t('gs_api_nohttp', '서버에서 바깥으로 요청할 수 없음 (cURL·allow_url_fopen 없음)')), 'gs-bad'); ok = false; }
+            h += row(t('gs_last_ok', '마지막 성공'), e(st.last_ok || '—'));
+            // ★ (2026-12-02 08:15, 383차) 초 단위 시각으로 비교 — 종전(382차)엔 'YYYY-MM-DD HH:MM' 글자로 비교해 같은 분에 실패 뒤 성공하면 '확인 필요'로 보였음(재현)
+            const failNewer = !!st.last_fail && (!st.last_ok || ((st.last_fail_ts || 0) && (st.last_ok_ts || 0) ? st.last_fail_ts >= st.last_ok_ts : st.last_fail >= st.last_ok));
+            h += row(t('gs_last_fail', '마지막 실패'), st.last_fail ? e(st.last_fail + (st.last_fail_why ? ' (' + st.last_fail_why + ')' : '')) : '—', failNewer ? 'gs-warn' : '');
+            if (failNewer && ok === null) ok = false;
+            else if (st.last_ok && ok === null) ok = true;
+        } else {
+            const name = st.path || '';
+            if (!name) { h += row(t('gs_state', '상태'), e(t('gs_no_path', '파일 경로가 비어 있습니다') + fb), 'gs-warn'); ok = false; headWhy = t('gs_h_nopath', '경로 없음'); }
+            else if (!st.exists) { h += row(t('gs_from', '출처'), e(name)); if (st.full_path && st.full_path !== name) h += row(t('gs_where', '파일 위치'), e(st.full_path)); h += row(t('gs_state', '상태'), e(t('gs_no_file', '파일이 없습니다') + fb), 'gs-warn'); ok = false; headWhy = t('gs_h_nofile', '파일 없음'); }
+            else if (!st.readable) { h += row(t('gs_from', '출처'), e(name)); h += row(t('gs_state', '상태'), e(t('gs_no_read', '파일을 읽을 수 없습니다(권한)') + fb), 'gs-warn'); ok = false; headWhy = t('gs_h_noread', '읽기 불가'); }
+            else {
+                h += row(t('gs_from', '출처'), e(name + (st.db_type ? ' (' + st.db_type + ')' : '')));
+                if (st.full_path && st.full_path !== name) h += row(t('gs_where', '파일 위치'), e(st.full_path));   // ★ (2026-12-04 09:21, 389차) 상대 경로가 실제로 가리키는 곳
+                if (st.source === 'mmdb') {
+                    if (st.error) { h += row(t('gs_state', '상태'), e(t('gs_not_mmdb', 'MMDB 파일이 아니거나 깨졌습니다') + fb), 'gs-warn'); ok = false; }
+                    else if (st.data_date) {
+                        const days = Math.floor((Date.now() - new Date(st.data_date + 'T00:00:00').getTime()) / 86400000);
+                        h += row(t('gs_date', '데이터 날짜'), e(st.data_date + ' (' + t('gs_days_ago', '{n}일 전').replace('{n}', String(Math.max(0, days))) + ')'), days > 60 ? 'gs-warn' : '');
+                        if (days > 60) h += row('', e(t('gs_old', '데이터가 오래되었습니다 — 새 파일로 바꾸면 더 정확합니다')), 'gs-warn');
+                    }
+                } else if (st.source === 'dat') {
+                    h += row(t('gs_date', '데이터 날짜'), e(t('gs_dat_date', '파일에 날짜 정보 없음 — 레거시 형식은 2018년 4월 이후 갱신이 끊겼습니다')), 'gs-warn');
+                    if (st.ext_in_use) h += row('', e(t('gs_dat_ext', '서버의 PHP GeoIP 확장이 있어 이 경로 대신 확장 자체 데이터를 씁니다')), 'gs-warn');
+                } else {
+                    h += row(t('gs_date', '데이터 날짜'), e(t('gs_csv_date', '파일에 날짜 정보 없음 — 아래 파일 날짜 참고')));
+                    if (st.error === 'csv_format') { h += row(t('gs_state', '상태'), e(t('gs_csv_badfmt', '읽을 수 있는 줄이 없습니다 — 지원 형식이 아님') + fb), 'gs-warn'); ok = false; }
+                    else if (st.error) { h += row(t('gs_state', '상태'), e(t('gs_csv_noidx', '색인을 만들지 못했습니다(data 폴더 쓰기 권한)') + fb), 'gs-warn'); ok = false; }
+                    if (typeof st.rows === 'number' && st.rows > 0) {
+                        h += row(t('gs_rows', '줄 수'), e('IPv4 ' + st.rows4.toLocaleString() + ' · IPv6 ' + st.rows6.toLocaleString() + (st.bad ? ' · ' + t('gs_csv_bad', '못 읽은 줄 {n}').replace('{n}', st.bad.toLocaleString()) : '')));
+                    }
+                }
+                h += row(t('gs_file_date', '파일 날짜'), e((st.mtime || '—') + (typeof st.size === 'number' ? ' · ' + this.formatSize(st.size) : '')));
+            }
+            if (st.ipv6 === false && st.exists && st.readable && !st.error) h += row('IPv6', e(t('gs_no_v6b', '이 파일은 IPv4 만') + fb));
+        }
+        if (st.test) {
+            const tt = st.test;
+            if (tt.ok) ok = (ok === false) ? false : true;
+            else ok = false;
+            let v = '8.8.8.8 → ' + (tt.country === 'XX' ? 'UNKNOWN' : tt.country) + ' · ' + (tt.ok ? t('gs_ok', '정상') : t('gs_bad', '이상 (US 가 나와야 함)')) + ' · ' + tt.ms + 'ms';
+            if (tt.via === 'api') v += ' · ' + t('gs_via_api', '외부 API 로 대신');
+            if (typeof tt.remain === 'number') v += ' · ' + t('gs_remain', '남은 한도 {n}회').replace('{n}', String(tt.remain));
+            h += row(t('gs_check', '확인'), e(v), tt.ok ? 'gs-good' : 'gs-bad');
+        }
+        // 최근 판정 — 저장된 소스 기준(저장 전 다른 소스를 보고 있으면 안내만)
+        const unsavedEarly = !!(st.recent && (st.recent.saved_source !== st.source || (st.source !== 'api' && (st.recent.saved_path || '') !== (st.path || ''))));
+        if (st.recent) {
+            const rc = st.recent;
+            let v;
+            if (unsavedEarly) v = t('gs_recent_other', '저장하면 이 소스로 새로 판정합니다(지금은 저장된 다른 소스로 판정 중)');
+            else {
+                v = t('gs_recent_cnt', '기억 {n}개 · {h}시간 보관').replace('{n}', String(rc.count)).replace('{h}', String(rc.hours));
+                if (rc.last_at) v += ' · ' + t('gs_recent_last', '마지막') + ' ' + rc.last_at + ' ' + (rc.last_country === 'XX' ? 'UNKNOWN' : rc.last_country) + (rc.last_via === 'api' ? ' (' + t('gs_via_api', '외부 API 로 대신') + ')' : '');
+            }
+            h += row(t('gs_recent', '최근 판정'), e(v));
+        }
+        // 네 소스 한 줄 안내(고른 것 표시) + 판정 기준
+        const srcs = [
+            ['api', t('gs_src_api', '외부 API'), t('gs_src_api_d', 'ip-api.com 무료 조회 · HTTP · 분당 45회 · 비상업용 · 날짜 없음(실시간)')],
+            ['mmdb', 'MMDB', t('gs_src_mmdb_d', 'MaxMind GeoLite2·DB-IP 등 .mmdb · 파일 안 데이터 날짜 · IPv4/IPv6')],
+            ['dat', 'DAT', t('gs_src_dat_d', 'MaxMind 구 형식 GeoIP.dat · 2018년 4월 뒤 갱신 끊김 · IPv4 만')],
+            ['csv', 'CSV', t('gs_src_csv_d', "'IP/비트,나라' · '시작,끝,나라'(IP2Location·DB-IP) · 파일 날짜 기준")],
+        ];
+        let guide = '<div class="gs-srcs">';
+        srcs.forEach(([k, n, d]) => { guide += '<div class="gs-src' + (k === st.source ? ' is-cur' : '') + '"><b>' + e(n) + '</b>' + (k === st.source ? ' <span class="gs-cur">' + e(t('gs_selected', '선택')) + '</span>' : '') + ' · ' + e(d) + '</div>'; });
+        guide += '<div class="gs-note">' + e(t('gs_note', '파일 소스가 답할 수 없는 IP(파일 없음·형식 틀림·IPv6 미지원)는 외부 API 로 대신 판정합니다. 나라 차단·허용은 이 소스가 알려 주는 나라 코드로 판정하므로 정확도는 데이터 날짜에 달려 있고, 아래 국가 코드 참조는 입력을 돕는 목록일 뿐 판정에는 쓰지 않습니다.')) + '</div></div>';
+        const head = ok === true ? ('✅ ' + t('gs_head_ok', '정상')) : ok === false ? ('⚠️ ' + (headWhy || t('gs_head_bad', '확인 필요'))) : ('ℹ️ ' + t('gs_head_unknown', '아직 확인 기록 없음'));
+        // ★ (2026-12-04 09:21, 389차) 고른 소스·경로가 저장된 것과 다르면 '저장 전' 표시 — 판정은 [저장] 뒤부터 이 소스로
+        const unsaved = unsavedEarly;
+        box.innerHTML = '<div class="gs-head"><span>' + e(head) + (unsaved ? ' <span class="gs-unsaved">' + e(t('gs_unsaved', '저장 전')) + '</span>' : '') + '</span><button type="button" class="gs-test">' + e(t('gs_test_now', '지금 확인')) + '</button></div>' + h + guide;
+        const btn = box.querySelector('.gs-test');
+        if (btn) btn.addEventListener('click', () => { btn.disabled = true; this.loadGeoipStatus(true); });
+    },
+
     async showSecurityModal() {
         setTimeout(() => this.initCountryNames(), 100);
         this.showModal('modal-security');
@@ -34272,6 +34462,7 @@ const App = {
                     if (fileSection) {
                         fileSection.style.display = this.value === 'api' ? 'none' : 'block';
                     }
+                    App.geoipFileUi(this.value);
                 });
             }
         });
@@ -34283,6 +34474,14 @@ const App = {
         if (fileSection) {
             fileSection.style.display = currentSource === 'api' ? 'none' : 'block';
         }
+        this.geoipFileUi(currentSource);
+        // ★ (2026-12-02 08:07, 382차 펜닐 요청) GeoIP 상태 — 소스·경로를 바꾸면 그 기준으로 다시(저장 전이어도), [지금 확인]은 8.8.8.8 실제 조회
+        document.querySelectorAll('#modal-security input[name="geoip-source"]').forEach(radio => {
+            if (!radio._geoipStBound) { radio._geoipStBound = true; radio.addEventListener('change', () => this.loadGeoipStatus(false)); }
+        });
+        const geoPathEl = document.getElementById('geoip-file-path');
+        if (geoPathEl && !geoPathEl._geoipStBound) { geoPathEl._geoipStBound = true; geoPathEl.addEventListener('change', () => this.loadGeoipStatus(false)); }
+        this.loadGeoipStatus(false);
         
         // 무제한 잠금 체크박스 이벤트
         const lockoutPermanentEl = document.getElementById('security-lockout-permanent');
@@ -34390,6 +34589,19 @@ const App = {
         // 국가 입력 필드
         $('#security-blocked-countries').prop('disabled', !blockCountry);
         $('#security-allowed-countries').prop('disabled', !allowCountryOnly);
+
+        // ★ (2026-12-04 13:44, 392차 펜닐 요청) 국가 코드 참조의 '허용 국가 선택/차단 국가 선택'은 두 모드를 다 켰을 때만 보임 —
+        //   하나만 켜면 그쪽으로 저절로 맞춰 고를 필요가 없게(종전엔 늘 보여, 차단만 켰는데 허용 쪽에 눌러 넣는 일이 생김)
+        const modeBox = document.querySelector('#modal-security .country-select-mode');
+        if (modeBox) modeBox.style.display = (blockCountry && allowCountryOnly) ? '' : 'none';
+        // ★ (2026-12-04 14:00, 394차) 둘 다 꺼짐 — 국가 단추·[모두 선택 해제]를 흐리게, 안내 글을 '먼저 켜세요'로
+        const ccList = document.getElementById('country-codes-list');
+        if (ccList) ccList.classList.toggle('cc-off', !blockCountry && !allowCountryOnly);
+        const want = (blockCountry && !allowCountryOnly) ? 'blocked' : (allowCountryOnly && !blockCountry) ? 'allowed' : '';
+        if (want) {
+            const r = document.querySelector(`input[name="country-select-mode"][value="${want}"]`);
+            if (r && !r.checked) { r.checked = true; this.updateCountryButtonsState(); }
+        }
         
         // IP 입력 필드
         $('#security-blocked-ips').prop('disabled', !blockIp);
@@ -35958,6 +36170,98 @@ const App = {
     },
     
     // 시스템 정보 모달
+    // ★ (2026-12-02 08:25, 384차 펜닐 요청 "README.md 를 볼 수 있게 — 최근 일부, 전체 보기 누르면 다") 실제 관리자 전용.
+    //   recent = '주요 변경 이력'의 최근 항목을 세부까지 약 8KB(3~10개, 판이 바뀌어도 이어서 — 388차·396차), all = 파일 전체. 단추 하나로 오감, 열 때마다 최근부터
+    async showReadmeModal(part) {
+        part = part === 'all' ? 'all' : 'recent';
+        const box = document.getElementById('readme-content'), meta = document.getElementById('readme-meta'), btn = document.getElementById('btn-readme-toggle');
+        if (!box || !btn) return;
+        const seq = (this._readmeSeq = (this._readmeSeq || 0) + 1);
+        box.innerHTML = '<div class="loading-spinner"><div class="spinner"></div><p>' + this.escapeHtml(t('loading', '불러오는 중...')) + '</p></div>';
+        btn.disabled = true;
+        const rmModal = document.getElementById('modal-readme');
+        if (rmModal && getComputedStyle(rmModal).display === 'none') this.showModal('modal-readme');   // [전체 보기]·[최근만 보기]로 다시 부를 땐 이미 열려 있음
+        let res = null;
+        try { res = await this.api('readme_view', { part }); } catch (e) {}
+        if (seq !== this._readmeSeq) return;
+        btn.disabled = false;
+        if (!res || !res.success) {
+            box.innerHTML = '<p class="readme-err">' + this.escapeHtml((res && res.error) || t('readme_load_fail', 'README 를 불러오지 못했습니다')) + '</p>';
+            btn.textContent = t('readme_retry', '다시 시도');
+            btn.onclick = () => this.showReadmeModal(part);
+            return;
+        }
+        if (meta) meta.textContent = (res.version ? 'v' + res.version + ' · ' : '') + t('readme_updated', '수정') + ' ' + res.mtime + ' · ' + this.formatSize(res.size) + ' · ' + Number(res.lines).toLocaleString() + t('readme_lines', '줄')
+            + (part === 'recent' ? ' — ' + t('readme_recent', '최근 변경 이력') : '');
+        box.innerHTML = this.renderReadme(res.text || '');
+        box.scrollTop = 0;
+        if (part === 'recent') { btn.textContent = t('readme_show_all', '전체 보기'); btn.onclick = () => this.showReadmeModal('all'); }
+        else { btn.textContent = t('readme_show_recent', '최근만 보기'); btn.onclick = () => this.showReadmeModal('recent'); }
+    },
+
+    // 마크다운 → HTML(README 보기 전용, 가벼운 것만): 제목·목록(들여쓰기)·표·코드 묶음·인용·구분선·굵게·`코드`·링크.
+    //   먼저 글자를 모두 이스케이프한 뒤 표시만 입히므로 README 안 HTML·스크립트는 글자로만 보임. 링크는 http(s)·상대 주소만(javascript: 등은 글자로)
+    renderReadme(md) {
+        const esc = (x) => this.escapeHtml(x);
+        const inline = (raw) => {
+            const codes = [];
+            let x = String(raw).replace(/`([^`]+)`/g, (m, c) => { codes.push(c); return '\u0000' + (codes.length - 1) + '\u0000'; });
+            x = esc(x);
+            // 그림(배지 등)은 불러오지 않고 글자로 — shields.io 배지는 '이름 값'으로 풀어 보여 줌
+            x = x.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, url) => {
+                let label = alt;
+                const sm = url.replace(/&amp;/g, '&').match(/img\.shields\.io\/badge\/([^?]+)/i);
+                if (sm) {
+                    const parts = sm[1].replace(/--/g, '\u0001').split('-').map(v => { try { return decodeURIComponent(v.replace(/\u0001/g, '-').replace(/_/g, ' ')); } catch (e) { return v; } });
+                    if (parts.length >= 2) label = parts[0] + ' ' + parts[1];
+                }
+                return '<span class="readme-badge">' + esc(label.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'")) + '</span>';
+            });
+            x = x.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, txt, url) => {
+                const u = url.replace(/&amp;/g, '&');
+                if (/^https?:\/\//i.test(u)) return '<a href="' + esc(u) + '" target="_blank" rel="noopener noreferrer">' + txt + '</a>';
+                return txt;
+            });
+            x = x.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+            x = x.replace(/\u0000(\d+)\u0000/g, (m, i) => '<code>' + esc(codes[+i]) + '</code>');
+            return x;
+        };
+        const lines = String(md).split('\n');
+        const out = [];
+        let i = 0, para = [];
+        const flush = () => { if (para.length) { const onlyBadges = para.every(l => /^\s*!\[[^\]]*\]\([^)\s]+\)\s*$/.test(l)); out.push('<p>' + para.map(inline).join(onlyBadges ? ' ' : '<br>') + '</p>'); para = []; } };
+        while (i < lines.length) {
+            const ln = lines[i];
+            if (/^\s*```/.test(ln)) {   // 코드 묶음
+                flush(); const buf = []; i++;
+                while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+                i++; out.push('<pre class="readme-pre">' + esc(buf.join('\n')) + '</pre>'); continue;
+            }
+            let m;
+            if ((m = ln.match(/^(#{1,6})\s+(.*)$/))) { flush(); const n = m[1].length; out.push('<h' + n + ' class="readme-h">' + inline(m[2]) + '</h' + n + '>'); i++; continue; }
+            if (/^\s*(---|\*\*\*)\s*$/.test(ln)) { flush(); out.push('<hr>'); i++; continue; }
+            if (/^\s*\|.*\|\s*$/.test(ln) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {   // 표
+                flush();
+                const cells = (s) => s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+                let h = '<div class="readme-table"><table><thead><tr>' + cells(ln).map(c => '<th>' + inline(c) + '</th>').join('') + '</tr></thead><tbody>';
+                i += 2;
+                while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { h += '<tr>' + cells(lines[i]).map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>'; i++; }
+                out.push(h + '</tbody></table></div>'); continue;
+            }
+            if ((m = ln.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/))) {   // 목록 — 들여쓰기 2칸마다 한 단계
+                flush(); const lv = Math.min(6, Math.floor(m[1].replace(/\t/g, '  ').length / 2));
+                const mark = /\d/.test(m[2]) ? esc(m[2]) : '•';
+                out.push('<div class="readme-li" style="--lv:' + lv + '"><span class="readme-mk">' + mark + '</span><span>' + inline(m[3]) + '</span></div>');
+                i++; continue;
+            }
+            if ((m = ln.match(/^\s*>\s?(.*)$/))) { flush(); out.push('<blockquote>' + inline(m[1]) + '</blockquote>'); i++; continue; }
+            if (!ln.trim()) { flush(); i++; continue; }
+            para.push(ln); i++;
+        }
+        flush();
+        return out.join('');
+    },
+
     async showSystemInfoModal() {
         // 먼저 로딩 상태로 모달 표시 (빠른 응답)
         $('#system-info-content').html('<div class="loading-spinner"><div class="spinner"></div><p>' + t('loading_system_info', '시스템 정보를 불러오는 중...') + '</p></div>');
@@ -48110,6 +48414,8 @@ const App = {
             goNext: () => this._fsVpGo(1),
             // ★ (2026-09-24) 일반 재생 중 다국어 음성 — 스트리밍이면 기존 음성 상자가 맡으므로 null
             nativeAudio: function () { return (this.isStreaming() && !App._directActive) ? null : App._fsvsNativeAudio(video); },   // ★ (2026-09-30) 일반재생 빠른 시작 중에도
+            // ★ (2026-12-01 07:46, 376차) 화면(회전·반전·비율·색) 상태를 이 영상에만 — 이전·다음으로 다른 영상이 되면 처음 상태로(fs-video-skin VS)
+            fileKey: () => this._fsVpCurrentPath || '',
             // ★ (2026-10-07) 동영상 정보(ⓘ) — 탐색기에서만(공유 페이지는 이 함수를 주지 않아 버튼이 안 보임)
             showInfo: () => { App.showVideoInfo(); }
         };

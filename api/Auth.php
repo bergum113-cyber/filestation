@@ -1527,52 +1527,93 @@ class Auth {
         $cacheHours = $settings['cache_hours'] ?? 24;
         $geoipSource = $settings['geoip_source'] ?? 'api';
         $geoipFilePath = $settings['geoip_file_path'] ?? '';
+        // ★ (2026-12-02 10:42, 385차 펜닐 요청 "소스를 바꿔도 판정 기억이 24시간 남는 문제") 기억마다 '어느 소스(파일·파일 날짜까지)로 판정했는지'를 붙여
+        //   지금 소스와 다르면 쓰지 않음 — 종전엔 MMDB→CSV 로 바꿔도 24시간 동안 MMDB 결과가 쓰였음(재현: 211.234.1.1 KR 이 CSV(JP)로 바꾼 뒤에도 KR).
+        //   파일을 새것으로 바꿔도(수정 시각이 바뀜) 새 데이터로 다시 판정. 옛 기억(열쇠 없음)은 한 번 다시 조회
+        $srcKey = $this->geoipSourceKey($geoipSource, $geoipFilePath);
         
         // 캐시 확인
         $cache = $this->db->load('ip_country_cache');
+        $now = time();
         foreach ($cache as $entry) {
-            if (($entry['ip'] ?? '') === $ip && strtotime($entry['cached_at'] ?? '0') > strtotime("-{$cacheHours} hours")) {
+            if (($entry['ip'] ?? '') !== $ip || ($entry['src'] ?? null) !== $srcKey) continue;
+            $ttl = isset($entry['ttl']) ? (int)$entry['ttl'] : (int)$cacheHours * 3600;
+            if (strtotime($entry['cached_at'] ?? '0') > $now - $ttl) {
                 return $entry['country'] ?? 'XX';
             }
         }
         
-        $country = 'XX';
-        
-        // 소스별 국가 조회
-        switch ($geoipSource) {
-            case 'mmdb':
-                $country = $this->getCountryFromMMDB($ip, $geoipFilePath);
-                break;
-            case 'dat':
-                $country = $this->getCountryFromDAT($ip, $geoipFilePath);
-                break;
-            case 'csv':
-                $country = $this->getCountryFromCSV($ip, $geoipFilePath);
-                break;
-            case 'api':
-            default:
-                $country = $this->getCountryFromAPI($ip);
-                break;
-        }
+        // 소스별 국가 조회(파일 소스가 답할 수 없는 경우는 외부 API 로 대신 — geoipLookup)
+        $via = '';
+        $this->geoApiFailed = false;
+        $country = $this->geoipLookup($ip, $geoipSource, $geoipFilePath, $via);
+        // ★ (2026-12-02 10:42, 385차) 외부 API 가 실패해서 생긴 UNKNOWN 은 10분만 기억 — 종전엔 24시간 기억해 '확인 불가 차단'이 켜져 있으면
+        //   잠깐의 접속 장애·분당 45회 초과로 그 IP 가 하루 내내 막혔음. 데이터에 정말 없는 IP 의 UNKNOWN 은 종전처럼 설정한 시간만큼
+        $ttl = ($country === 'XX' && $this->geoApiFailed) ? 600 : null;
         
         // 캐시 저장
         // ★ (2026-11-01 17:18, 40차 점검) 잠금 안에서 최신 캐시에 붙임 — 종전엔 조회(수 초) 전에 읽은 사본을 통째로 저장해 그사이 다른 요청이 넣은 캐시가 사라졌음
-        $this->db->atomicUpdate('ip_country_cache', function ($cache) use ($ip, $country, $cacheHours) {
+        $this->db->atomicUpdate('ip_country_cache', function ($cache) use ($ip, $country, $cacheHours, $srcKey, $ttl, $via) {
             $cache = is_array($cache) ? $cache : [];
-            $cache[] = ['ip' => $ip, 'country' => $country, 'cached_at' => date('Y-m-d H:i:s')];
-            $cache = array_filter($cache, fn($e) => strtotime($e['cached_at'] ?? '0') > strtotime("-{$cacheHours} hours"));
+            $row = ['ip' => $ip, 'country' => $country, 'cached_at' => date('Y-m-d H:i:s'), 'src' => $srcKey];
+            if ($ttl !== null) $row['ttl'] = $ttl;
+            if ($via !== '') $row['via'] = $via;
+            $cache[] = $row;
+            $cache = array_filter($cache, fn($e) => strtotime($e['cached_at'] ?? '0') > time() - (isset($e['ttl']) ? (int)$e['ttl'] : (int)$cacheHours * 3600));
             if (count($cache) > 1000) $cache = array_slice($cache, -500);
             return array_values($cache);
         });
         
         return $country;
     }
+
+    /** ★ (2026-12-02 10:42, 385차) 외부 API 조회 결과 — 마지막 조회가 실패였는지(짧게 기억), 남은 한도(응답 머리 X-Rl) */
+    private $geoApiFailed = false;
+    private $geoApiRemain = null;
+
+    /** ★ (2026-12-02 10:42, 385차) 판정 기억 열쇠 — 소스 + (파일이면) 경로·수정 시각·크기 */
+    private function geoipSourceKey(string $source, string $filePath): string {
+        if (!in_array($source, ['mmdb', 'dat', 'csv'], true)) return 'api';
+        $full = $this->resolveGeoIPPath($filePath);
+        $sig = ($full && is_file($full)) ? '|' . $this->geoFileSig($full) : '';
+        return $source . '|' . md5((string)$filePath) . $sig;
+    }
+
+    /** ★ (2026-12-02 10:42, 385차) 파일이 바뀌었는지 — 수정 시각·크기 + 앞뒤 4KB 내용(같은 초에 같은 크기로 바뀐 경우도 — 시험에서 발견) */
+    private function geoFileSig(string $full): string {
+        clearstatcache(true, $full);
+        $sz = (int)@filesize($full); $peek = '';
+        if ($fh = @fopen($full, 'rb')) { $peek = (string)fread($fh, 4096); if ($sz > 8192) { fseek($fh, -4096, SEEK_END); $peek .= (string)fread($fh, 4096); } fclose($fh); }
+        return @filemtime($full) . '|' . $sz . '|' . substr(md5($peek), 0, 12);
+    }
+
+    /**
+     * ★ (2026-12-02 10:42, 385차 펜닐 요청 "적절하게 섞어서 개선") 소스로 국가 조회 + 파일 소스가 답할 수 없을 때 외부 API 로 대신.
+     *   대신하는 경우: 파일이 없음·읽을 수 없음·형식이 틀림, 그 파일이 다루지 않는 주소 종류(DAT·IPv4 전용 MMDB/CSV 에 IPv6 방문자).
+     *   종전엔 이때 모두 UNKNOWN 이라 '확인 불가 차단'을 켜면 IPv6 방문자가 다 막히고, 끄면 국가 차단이 그냥 지나갔음(재현: IPv6 줄이 있는 CSV 도 IPv6 → XX).
+     *   파일이 정상인데 데이터에 없는 IP 는 종전처럼 UNKNOWN. $via 에 'api' 를 넣어 알려 줌
+     */
+    private function geoipLookup(string $ip, string $source, string $filePath, ?string &$via = null): string {
+        $via = '';
+        $this->geoFileCannot = false;
+        switch ($source) {
+            case 'mmdb': $c = $this->getCountryFromMMDB($ip, $filePath); break;
+            case 'dat':  $c = $this->getCountryFromDAT($ip, $filePath); break;
+            case 'csv':  $c = $this->getCountryFromCSV($ip, $filePath); break;
+            default:     return $this->getCountryFromAPI($ip);
+        }
+        if ($c === 'XX' && $this->geoFileCannot) { $via = 'api'; $c = $this->getCountryFromAPI($ip); }
+        return $c;
+    }
+    /** 파일 소스가 이 IP 에 답할 수 없었음(파일 없음·형식 틀림·주소 종류 미지원) — geoipLookup 이 외부 API 로 대신 */
+    private $geoFileCannot = false;
     
     /**
      * 외부 API로 국가 조회 (ip-api.com)
      */
     private function getCountryFromAPI(string $ip): string {
         $url = "http://ip-api.com/json/{$ip}?fields=status,countryCode";
+        $why = 'no_http';   // ★ (2026-12-02 08:07, 382차) 실패 까닭 — 보안 설정 화면의 'GeoIP 상태'에 마지막 성공·실패로 보여 줌(geoipApiNote)
         
         // cURL 방식 (allow_url_fopen과 무관)
         if (function_exists('curl_init')) {
@@ -1584,18 +1625,26 @@ class Auth {
                 CURLOPT_CONNECTTIMEOUT => 2,
                 CURLOPT_FOLLOWLOCATION => true,
                 CURLOPT_SSL_VERIFYPEER => false,
-                CURLOPT_USERAGENT => 'WebHard/1.0'
+                CURLOPT_USERAGENT => 'WebHard/1.0',
+                // ★ (2026-12-02 10:42, 385차) 남은 한도(X-Rl: 이번 1분에 남은 요청 수) — 보안 설정 상태 칸에 표시
+                CURLOPT_HEADERFUNCTION => function ($c, $h) { if (stripos($h, 'X-Rl:') === 0) $this->geoApiRemain = (int)trim(substr($h, 5)); return strlen($h); },
             ]);
             
+            $this->geoApiRemain = null;
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr = curl_errno($ch) ? curl_error($ch) : '';
             curl_close($ch);
             
             if ($response && $httpCode === 200) {
                 $data = json_decode($response, true);
                 if (($data['status'] ?? '') === 'success' && !empty($data['countryCode'])) {
+                    $this->geoipApiNote(true, '');
                     return $data['countryCode'];
                 }
+                $why = 'answer:' . (string)($data['message'] ?? ($data['status'] ?? 'invalid'));
+            } else {
+                $why = $curlErr !== '' ? ('net:' . $curlErr) : ('http:' . $httpCode);
             }
         } 
         // fallback: file_get_contents
@@ -1603,19 +1652,153 @@ class Auth {
             try {
                 $context = stream_context_create(['http' => ['timeout' => 3, 'ignore_errors' => true]]);
                 $response = @file_get_contents($url, false, $context);
+                foreach ((isset($http_response_header) && is_array($http_response_header)) ? $http_response_header : [] as $h) { if (stripos($h, 'X-Rl:') === 0) $this->geoApiRemain = (int)trim(substr($h, 5)); }
                 
                 if ($response) {
                     $data = json_decode($response, true);
                     if (($data['status'] ?? '') === 'success' && !empty($data['countryCode'])) {
+                        $this->geoipApiNote(true, '');
                         return $data['countryCode'];
                     }
+                    $why = 'answer:' . (string)($data['message'] ?? ($data['status'] ?? 'invalid'));
+                } else {
+                    $why = 'net:no response';
                 }
             } catch (Exception $e) {
                 // 무시
+                $why = 'net:' . $e->getMessage();
             }
         }
         
+        $this->geoipApiNote(false, $why);
+        $this->geoApiFailed = true;
         return 'XX';
+    }
+
+    /**
+     * ★ (2026-12-02 08:07, 382차 펜닐 요청 "어디서 가져오는지·정상인지 표시") 외부 API 마지막 성공·실패 기록(data/geoip_status.json)
+     *   조회마다 쓰지 않게 — 성공은 10분에 한 번(직전이 실패였으면 바로), 실패는 1분에 한 번(까닭이 바뀌면 바로)만 씀. 기록 실패는 조회에 영향 없음
+     */
+    private function geoipApiNote(bool $ok, string $why): void {
+        try {
+            $st = $this->db->load('geoip_status');
+            $now = time();
+            $lastOk = (int)($st['api_last_ok'] ?? 0); $lastFail = (int)($st['api_last_fail'] ?? 0);
+            if ($ok) {
+                if ($lastOk >= $lastFail && $now - $lastOk < 600) return;
+            } else {
+                if ($now - $lastFail < 60 && ($st['api_last_fail_why'] ?? '') === $why) return;
+            }
+            $why = mb_substr($why, 0, 120);
+            $this->db->atomicUpdate('geoip_status', function ($d) use ($ok, $why, $now) {
+                $d = is_array($d) ? $d : [];
+                if ($ok) { $d['api_last_ok'] = $now; $d['api_fail_count'] = 0; }
+                else { $d['api_last_fail'] = $now; $d['api_last_fail_why'] = $why; $d['api_fail_count'] = (int)($d['api_fail_count'] ?? 0) + 1; }
+                return $d;
+            });
+        } catch (\Throwable $e) {}
+    }
+
+    /**
+     * ★ (2026-12-02 08:07, 382차 펜닐 요청) 보안 설정 'GeoIP 데이터 소스'에 고른 소스의 출처·상태·데이터 날짜를 보여 주기 위한 정보.
+     *   $test 가 true 면 8.8.8.8(미국 구글 DNS — 어느 데이터든 US 로 나와야 정상)을 캐시 없이 실제로 조회해 봄(외부 API 는 바깥 요청 1번)
+     *   파일 내용은 돌려주지 않음(있는지·크기·날짜·형식 정보만). 실제 관리자만 부름(api.php)
+     */
+    public function geoipStatus(string $source, string $filePath, bool $test, bool $autoTest = false): array {
+        $source = in_array($source, ['api', 'mmdb', 'dat', 'csv'], true) ? $source : 'api';
+        $r = ['source' => $source, 'ipv6' => true];
+        if ($source === 'api') {
+            $st = $this->db->load('geoip_status');
+            $r += [
+                'provider' => 'ip-api.com', 'https' => false, 'limit_per_min' => 45, 'data_date' => null,
+                'last_ok' => !empty($st['api_last_ok']) ? date('Y-m-d H:i', (int)$st['api_last_ok']) : null,
+                'last_fail' => !empty($st['api_last_fail']) ? date('Y-m-d H:i', (int)$st['api_last_fail']) : null,
+                'last_fail_why' => (string)($st['api_last_fail_why'] ?? ''),
+                'fail_count' => (int)($st['api_fail_count'] ?? 0),
+                'last_ok_ts' => (int)($st['api_last_ok'] ?? 0), 'last_fail_ts' => (int)($st['api_last_fail'] ?? 0),   // ★ (2026-12-02 08:15, 383차) 어느 쪽이 나중인지는 초 단위로(화면 글자는 분까지라 같은 분이면 구분 못 했음)
+                'http_ok' => function_exists('curl_init') || (bool)ini_get('allow_url_fopen'),
+            ];
+        } else {
+            $full = $this->resolveGeoIPPath($filePath);
+            $r['path'] = $filePath;
+            if ($full !== null && $filePath !== '') $r['full_path'] = $full;   // ★ (2026-12-04 09:21, 389차) 실제 파일 위치(관리자 화면에만)
+            $r['exists'] = $full !== null && is_file($full);
+            $r['readable'] = $r['exists'] && is_readable($full);
+            if ($r['exists']) {
+                clearstatcache(true, $full);
+                $r['size'] = (int)@filesize($full);
+                $r['mtime'] = date('Y-m-d H:i', (int)@filemtime($full));
+            }
+            if ($source === 'mmdb') {
+                $r['lib'] = class_exists('\MaxMind\Db\Reader') || is_file(dirname(__DIR__) . '/vendor/maxmind-db/src/MaxMind/Db/Reader.php');
+                if ($r['readable']) {
+                    try {
+                        $rd = $this->mmdbReader($full);
+                        if ($rd) {
+                            $m = $rd->metadata();
+                            $r['db_type'] = (string)$m->databaseType;
+                            $r['data_date'] = date('Y-m-d', (int)$m->buildEpoch);
+                            $r['ipv6'] = (int)$m->ipVersion === 6;
+                            $r['db_desc'] = (string)($m->description['en'] ?? (is_array($m->description) && $m->description ? reset($m->description) : ''));
+                        }
+                    } catch (\Throwable $e) {
+                        $r['error'] = 'not_mmdb';
+                    }
+                }
+            } elseif ($source === 'dat') {
+                $r['ipv6'] = false;
+                $r['legacy_note'] = true;   // MaxMind 레거시 DAT 는 2018-04 부터 무료판 갱신 없음(2019-01 배포 종료)
+                $r['ext_in_use'] = function_exists('geoip_country_code_by_name');   // 확장이 있으면 확장 자체 데이터를 씀(입력 경로 무시)
+            } else {
+                // ★ (2026-12-02 10:42, 385차) 줄 수는 색인에서(파일을 매번 끝까지 읽지 않음). 색인이 없거나 낡았으면 여기서 만듦
+                $r['ipv6'] = false;
+                if ($r['readable']) {
+                    $m = $this->csvIndex($full);
+                    if ($m) {
+                        $r['rows4'] = (int)$m['rows4']; $r['rows6'] = (int)$m['rows6']; $r['rows'] = $r['rows4'] + $r['rows6'];
+                        $r['bad'] = (int)$m['bad']; $r['formats'] = $m['formats'] ?? []; $r['index_built'] = substr((string)($m['built'] ?? ''), 0, 16);
+                        $r['ipv6'] = $r['rows6'] > 0;
+                        if ($r['rows'] === 0) $r['error'] = 'csv_format';
+                    } else {
+                        $r['error'] = 'csv_index';
+                    }
+                }
+            }
+            $r['fallback_api'] = true;   // 파일이 답할 수 없는 IP(파일 없음·형식 틀림·IPv6 미지원)는 외부 API 로 대신(385차)
+        }
+        // ★ (2026-12-02 10:42, 385차) 최근 판정 — 저장된 지금 소스로 기억 중인 수·마지막 판정(시각·나라·외부 API 로 대신했는지)
+        try {
+            $sv = $this->getSecuritySettings();
+            $key = $this->geoipSourceKey((string)($sv['geoip_source'] ?? 'api'), (string)($sv['geoip_file_path'] ?? ''));
+            $hours = (int)($sv['cache_hours'] ?? 24);
+            $n = 0; $last = null; $now = time();
+            foreach ((array)$this->db->load('ip_country_cache') as $e) {
+                if (($e['src'] ?? null) !== $key) continue;
+                $ttl = isset($e['ttl']) ? (int)$e['ttl'] : $hours * 3600;
+                if (strtotime($e['cached_at'] ?? '0') <= $now - $ttl) continue;
+                $n++; $last = $e;
+            }
+            $r['recent'] = ['count' => $n, 'hours' => $hours, 'saved_source' => (string)($sv['geoip_source'] ?? 'api'), 'saved_path' => (string)($sv['geoip_file_path'] ?? ''),   // saved_path: 389차 '저장 전' 표시
+                'last_at' => $last ? substr((string)$last['cached_at'], 0, 16) : null, 'last_country' => $last['country'] ?? null, 'last_via' => $last['via'] ?? ''];
+        } catch (\Throwable $e) {}
+        // ★ (2026-12-02 10:42, 385차) 창을 열 때의 자동 확인은 파일이 정상으로 답할 수 있을 때만 — 못 답하면 외부 API 로 대신 묻게 되므로(바깥 요청은 [지금 확인] 때만)
+        if ($autoTest && $source !== 'api' && (empty($r['readable']) || !empty($r['error']) || ($source === 'csv' && empty($r['rows4'])))) $test = false;
+        if ($test) {
+            $t0 = microtime(true);
+            // ★ (2026-12-02 10:42, 385차) 실제 판정과 같은 길(geoipLookup — 파일이 못 답하면 외부 API 로 대신)로 시험, 대신했으면 via=api
+            $via = ''; $this->geoApiRemain = null;
+            $c = $this->geoipLookup('8.8.8.8', $source, $filePath, $via);
+            $r['test'] = ['ip' => '8.8.8.8', 'country' => $c, 'ok' => $c === 'US', 'ms' => (int)round((microtime(true) - $t0) * 1000), 'via' => $via, 'remain' => $this->geoApiRemain];
+            if ($source === 'api') {
+                $st = $this->db->load('geoip_status');
+                $r['last_ok'] = !empty($st['api_last_ok']) ? date('Y-m-d H:i', (int)$st['api_last_ok']) : null;
+                $r['last_fail'] = !empty($st['api_last_fail']) ? date('Y-m-d H:i', (int)$st['api_last_fail']) : null;
+                $r['last_fail_why'] = (string)($st['api_last_fail_why'] ?? '');
+                $r['fail_count'] = (int)($st['api_fail_count'] ?? 0);
+                $r['last_ok_ts'] = (int)($st['api_last_ok'] ?? 0); $r['last_fail_ts'] = (int)($st['api_last_fail'] ?? 0);
+            }
+        }
+        return $r;
     }
     
     /**
@@ -1624,40 +1807,47 @@ class Auth {
     private function getCountryFromMMDB(string $ip, string $filePath): string {
         $fullPath = $this->resolveGeoIPPath($filePath);
         if (!$fullPath || !file_exists($fullPath)) {
+            $this->geoFileCannot = true;   // ★ (2026-12-02 10:42, 385차) 파일 없음 → geoipLookup 이 외부 API 로 대신
             return 'XX';
         }
         
+        // ★ (2026-12-02 08:07, 382차 펜닐 결정 '공식 읽기 라이브러리 넣기') MaxMind DB Reader(vendor/maxmind-db)로 실제 조회.
+        //   종전엔 GeoIp2 패키지가 없으면 parseMMDBDirect(항상 'XX' 를 돌려주는 빈 함수)로 가서 MMDB 를 골라도 국가가 늘 UNKNOWN 이었음
+        //   (재현: 시험 MMDB 에서 211.234.1.1 → XX, 같은 파일을 파이썬 maxminddb 로 읽으면 KR). GeoLite2·DB-IP 등 'country.iso_code' 구조와
+        //   국가 코드만 담는 'country_code' 구조를 읽음. 파일이 깨졌거나 MMDB 가 아니면 종전처럼 'XX'
         try {
-            // MaxMind Reader 직접 구현 (간소화)
-            $handle = fopen($fullPath, 'rb');
-            if (!$handle) return 'XX';
-            
-            // MMDB 메타데이터 읽기 (파일 끝에서 검색)
-            fseek($handle, -16384, SEEK_END);
-            $data = fread($handle, 16384);
-            $markerPos = strrpos($data, "\xab\xcd\xefMaxMind.com");
-            
-            if ($markerPos === false) {
-                fclose($handle);
-                return 'XX';
+            $reader = $this->mmdbReader($fullPath);
+            if (!$reader) { $this->geoFileCannot = true; return 'XX'; }
+            // IPv4 전용 MMDB 에 IPv6 주소 — 라이브러리가 예외를 내기 전에 '못 답함'으로(외부 API 로 대신)
+            if (strpos($ip, ':') !== false && (int)$reader->metadata()->ipVersion !== 6) { $this->geoFileCannot = true; return 'XX'; }
+            $rec = $reader->get($ip);
+            $code = '';
+            if (is_array($rec)) {
+                $code = $rec['country']['iso_code'] ?? ($rec['registered_country']['iso_code'] ?? ($rec['country_code'] ?? ''));
             }
-            
-            // 간단한 MMDB 검색 (geoip2/geoip2 패키지가 있으면 사용)
-            fclose($handle);
-            
-            // Composer autoload가 있으면 MaxMind Reader 사용
-            if (class_exists('\GeoIp2\Database\Reader')) {
-                $reader = new \GeoIp2\Database\Reader($fullPath);
-                $record = $reader->country($ip);
-                return $record->country->isoCode ?? 'XX';
-            }
-            
-            // 없으면 직접 파싱 (기본 구현)
-            return $this->parseMMDBDirect($fullPath, $ip);
-            
-        } catch (Exception $e) {
+            $code = strtoupper(is_string($code) ? $code : '');
+            return preg_match('/^[A-Z0-9]{2}$/', $code) ? $code : 'XX';
+        } catch (\Throwable $e) {
+            $this->geoFileCannot = true;   // 깨진 파일·MMDB 아님 → 외부 API 로 대신
             return 'XX';
         }
+    }
+
+    /** ★ (2026-12-02 08:07, 382차) MMDB 읽기 객체 — 한 요청 안에서는 파일마다 한 번만 열기(수정 시각이 바뀌면 다시 엶). 라이브러리가 없으면 null */
+    private function mmdbReader(string $fullPath) {
+        static $readers = [];
+        if (!class_exists('\MaxMind\Db\Reader')) {
+            $al = dirname(__DIR__) . '/vendor/autoload.php';
+            if (is_file($al)) require_once $al;
+            if (!class_exists('\MaxMind\Db\Reader')) return null;
+        }
+        clearstatcache(true, $fullPath);
+        $key = $fullPath . '|' . @filemtime($fullPath);
+        if (!isset($readers[$key])) {
+            if (count($readers) > 4) $readers = [];
+            $readers[$key] = new \MaxMind\Db\Reader($fullPath);
+        }
+        return $readers[$key];
     }
     
     /**
@@ -1682,7 +1872,9 @@ class Auth {
      */
     private function getCountryFromDAT(string $ip, string $filePath): string {
         $fullPath = $this->resolveGeoIPPath($filePath);
-        if (!$fullPath || !file_exists($fullPath)) {
+        // ★ (2026-12-02 10:42, 385차) 파일 없음·IPv6(레거시 국가 DAT 는 IPv4 만) → geoipLookup 이 외부 API 로 대신
+        if (!$fullPath || !file_exists($fullPath) || filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+            $this->geoFileCannot = true;
             return 'XX';
         }
         
@@ -1771,48 +1963,130 @@ class Auth {
      * CSV 파일로 국가 조회
      */
     private function getCountryFromCSV(string $ip, string $filePath): string {
+        // ★ (2026-12-02 10:42, 385차 펜닐 요청 "처음 보는 IP 마다 CSV 전체를 읽는 문제") 종전엔 판정 기억에 없는 IP 가 올 때마다 CSV 전체를
+        //   메모리에 올려 한 줄씩 비교했음(재현: 35만 줄 → 요청 하나에 메모리 +157MB·0.6초, 이후 줄마다 비교 0.15초). 또 'IP/비트,나라' 형식만 읽고
+        //   IPv6 는 아예 안 봤음(IPv6 줄이 있어도 XX), 많이 쓰는 IP2Location(숫자 시작,끝,나라)·DB-IP(시작 IP,끝 IP,나라) 형식은 전부 XX.
+        //   → 파일이 바뀔 때 한 번만 정렬된 색인(data/geoip_csv_v4.idx·v6.idx)을 만들고, 조회는 색인에서 이진 탐색(디스크에서 몇 번 읽기, 메모리 거의 0).
+        //   읽는 형식: 'IP/비트,나라' · '시작 IP,끝 IP,나라' · '시작 숫자,끝 숫자,나라'(IP2Location — IPv6 숫자 포함). 나라는 2글자, 나머지 열은 무시
         $fullPath = $this->resolveGeoIPPath($filePath);
-        if (!$fullPath || !file_exists($fullPath)) {
-            return 'XX';
+        if (!$fullPath || !is_file($fullPath) || !is_readable($fullPath)) { $this->geoFileCannot = true; return 'XX'; }
+        $bin = @inet_pton($ip);
+        if ($bin === false) return 'XX';
+        $meta = $this->csvIndex($fullPath);
+        if (!$meta) { $this->geoFileCannot = true; return 'XX'; }
+        $v6 = strlen($bin) === 16;
+        if ($v6 && strncmp($bin, str_repeat("\0", 10) . "\xff\xff", 12) === 0) { $bin = substr($bin, 12); $v6 = false; }   // ::ffff:IPv4
+        $rows = $v6 ? (int)$meta['rows6'] : (int)$meta['rows4'];
+        if ($rows <= 0) { $this->geoFileCannot = true; return 'XX'; }   // 이 주소 종류 줄이 없는 파일 → 외부 API 로 대신
+        $w = $v6 ? 16 : 4; $rec = $w * 2 + 2;
+        $h = @fopen($this->csvIndexPath($v6 ? 6 : 4, $fullPath), 'rb');
+        if (!$h) { $this->geoFileCannot = true; return 'XX'; }
+        $lo = 0; $hi = $rows - 1; $hit = -1;
+        while ($lo <= $hi) {   // 시작 ≤ ip 인 마지막 줄
+            $mid = ($lo + $hi) >> 1;
+            fseek($h, $mid * $rec);
+            $start = fread($h, $w);
+            if (strcmp($start, $bin) <= 0) { $hit = $mid; $lo = $mid + 1; } else { $hi = $mid - 1; }
         }
-        
-        // CSV 캐시 (메모리에 로드)
-        static $csvCache = null;
-        static $csvCachePath = null;
-        
-        if ($csvCache === null || $csvCachePath !== $fullPath) {
-            $csvCache = [];
-            $csvCachePath = $fullPath;
-            
-            $handle = fopen($fullPath, 'r');
-            if ($handle) {
-                while (($line = fgets($handle)) !== false) {
-                    $line = trim($line);
-                    if (empty($line) || $line[0] === '#') continue;
-                    
-                    $parts = str_getcsv($line);
-                    if (count($parts) >= 2) {
-                        $csvCache[] = [
-                            'cidr' => trim($parts[0]),
-                            'country' => strtoupper(trim($parts[1]))
-                        ];
-                    }
+        $out = 'XX';
+        if ($hit >= 0) {
+            fseek($h, $hit * $rec);
+            $row = fread($h, $rec);
+            if (strlen($row) === $rec && strcmp(substr($row, $w, $w), $bin) >= 0) $out = substr($row, $w * 2, 2);
+        }
+        fclose($h);
+        return $out;
+    }
+
+    /** 색인 파일 자리 — CSV 경로마다 따로(관리자가 다른 경로를 [지금 확인]해도 쓰는 중인 색인을 덮지 않게) */
+    private function csvIndexPath($kind, string $fullPath): string {
+        $dir = defined('DATA_PATH') ? DATA_PATH : dirname(__DIR__) . '/data';
+        return rtrim($dir, '/\\') . '/geoip_csv_' . substr(md5($fullPath), 0, 10) . ($kind === 'meta' ? '.meta' : '_v' . $kind . '.idx');
+    }
+
+    /**
+     * ★ (2026-12-02 10:42, 385차) CSV 색인 — 원본 파일(경로·수정 시각·크기)이 그대로면 있는 색인을 쓰고, 바뀌었으면 잠금 안에서 한 번 다시 만듦.
+     *   줄마다 [시작 주소][끝 주소][나라 2글자](IPv4 10바이트, IPv6 34바이트)를 시작 주소 순으로 정렬해 저장. 실패하면 null(→ 외부 API 로 대신)
+     */
+    private function csvIndex(string $fullPath, bool $force = false): ?array {
+        static $memo = [];
+        $sig = $fullPath . '|' . $this->geoFileSig($fullPath);   // 경로 + 수정 시각·크기·앞뒤 내용
+        if (!$force && isset($memo[$sig])) return $memo[$sig];
+        $metaPath = $this->csvIndexPath('meta', $fullPath);
+        $read = function () use ($metaPath, $sig, $fullPath) {
+            $m = @json_decode((string)@file_get_contents($metaPath), true);
+            if (!is_array($m) || ($m['sig'] ?? '') !== $sig) return null;
+            foreach ([4 => 10, 6 => 34] as $k => $rec) { $ip_ = $this->csvIndexPath($k, $fullPath); clearstatcache(true, $ip_); if (!is_file($ip_) || (int)@filesize($ip_) !== (int)$m['rows' . $k] * $rec) return null; }
+            return $m;
+        };
+        if (!$force && ($m = $read())) return $memo[$sig] = $m;
+        $lk = @fopen($metaPath . '.lock', 'c');
+        if ($lk) flock($lk, LOCK_EX);
+        try {
+            if (!$force && ($m = $read())) return $memo[$sig] = $m;   // 기다리는 사이 다른 요청이 만듦
+            @set_time_limit(120);
+            $v4 = []; $v6 = []; $bad = 0; $fmt = [];
+            $dec2bin = function (string $d): ?string {   // 큰 10진수 → 16바이트(IP2Location IPv6 숫자)
+                $d = ltrim($d, '0'); $out = '';
+                for ($n = 0; $n < 16; $n++) {
+                    $q = ''; $r = 0;
+                    for ($i = 0, $L = strlen($d); $i < $L; $i++) { $r = $r * 10 + (ord($d[$i]) - 48); $q .= chr(48 + intdiv($r, 256)); $r %= 256; }
+                    $out = chr($r) . $out; $d = ltrim($q, '0');
                 }
-                fclose($handle);
+                return $d === '' ? $out : null;
+            };
+            $h = @fopen($fullPath, 'r');
+            if (!$h) return null;
+            $good = 0; $nocc = 0;
+            // ★ (2026-12-02 10:56, 386차 재점검) 한 줄은 4KB 까지만 읽고, 앞 1000줄이 하나도 안 맞으면 CSV 가 아닌 것으로 보고 그만 읽음 —
+            //   줄바꿈 없는 큰 파일(동영상 등)을 경로로 넣으면 한 줄을 통째로 메모리에 올려 128MB 한도에선 PHP 가 죽고(재현, 200MB 파일),
+            //   한도 없음(-1)이면 602MB·9초를 썼음(종전 CSV 읽기·382차 줄 세기도 같은 방식이었음)
+            while (($line = fgets($h, 4096)) !== false) {
+                if ($good === 0 && $bad >= 1000) break;
+                $line = trim($line);
+                if ($line === '' || $line[0] === '#') continue;
+                $p = str_getcsv($line, ',', '"', '');
+                $a = null; $b = null; $cc = '';
+                if (count($p) >= 2 && strpos($p[0], '/') !== false) {   // IP/비트,나라
+                    [$net, $bits] = explode('/', trim($p[0]), 2);
+                    $nb = @inet_pton($net); $bits = ctype_digit($bits) ? (int)$bits : -1;
+                    if ($nb !== false && $bits >= 0 && $bits <= strlen($nb) * 8) {
+                        $mask = ''; for ($i = 0; $i < strlen($nb); $i++) { $k = max(0, min(8, $bits - $i * 8)); $mask .= chr((0xFF << (8 - $k)) & 0xFF); }
+                        $a = $nb & $mask; $b = $nb | ~$mask; $cc = $p[1]; $fmt['cidr'] = 1;
+                    }
+                } elseif (count($p) >= 3 && ctype_digit($p[0]) && ctype_digit($p[1])) {   // 시작 숫자,끝 숫자,나라(IP2Location)
+                    if (strlen($p[1]) <= 10 && (float)$p[1] <= 4294967295) { $a = pack('N', (int)$p[0]); $b = pack('N', (int)$p[1]); }
+                    else { $a = $dec2bin($p[0]); $b = $dec2bin($p[1]); }
+                    $cc = $p[2]; $fmt['number'] = 1;
+                } elseif (count($p) >= 3 && ($x = @inet_pton(trim($p[0]))) !== false && ($y = @inet_pton(trim($p[1]))) !== false && strlen($x) === strlen($y)) {   // 시작 IP,끝 IP,나라
+                    $a = $x; $b = $y; $cc = $p[2]; $fmt['range'] = 1;
+                }
+                $cc = strtoupper(trim((string)$cc));
+                if ($a !== null && $b !== null && ($cc === '-' || $cc === '')) { $nocc++; continue; }   // IP2Location 의 '-'(나라 없음·예약 대역)는 틀린 줄이 아님 — 데이터에 없음(UNKNOWN)
+                if ($a === null || $b === null || !preg_match('/^[A-Z][A-Z0-9]$/', $cc) || strcmp($a, $b) > 0) { $bad++; continue; }
+                $good++;
+                if (strlen($a) === 16 && strncmp($a, str_repeat("\0", 10) . "\xff\xff", 12) === 0 && strncmp($b, str_repeat("\0", 10) . "\xff\xff", 12) === 0) { $a = substr($a, 12); $b = substr($b, 12); }   // IPv4 매핑 줄은 IPv4 로
+                if (strlen($a) === 4) $v4[] = $a . $b . $cc; else $v6[] = $a . $b . $cc;
             }
-        }
-        
-        // IP가 CIDR 범위에 포함되는지 확인
-        $ipLong = ip2long($ip);
-        if ($ipLong === false) return 'XX';
-        
-        foreach ($csvCache as $entry) {
-            if ($this->ipInRange($ip, $entry['cidr'])) {
-                return $entry['country'];
+            fclose($h);
+            sort($v4, SORT_STRING); sort($v6, SORT_STRING);
+            foreach ([4 => $v4, 6 => $v6] as $k => $rows) {
+                $tmp = $this->csvIndexPath($k, $fullPath) . '.tmp';
+                if (@file_put_contents($tmp, implode('', $rows)) === false || !@rename($tmp, $this->csvIndexPath($k, $fullPath))) { @unlink($tmp); return null; }
             }
+            $m = ['sig' => $sig, 'rows4' => count($v4), 'rows6' => count($v6), 'bad' => $bad, 'formats' => array_keys($fmt), 'built' => date('Y-m-d H:i:s')];
+            unset($v4, $v6);
+            if (@file_put_contents($metaPath, json_encode($m)) === false) return null;
+            // 하루 넘게 안 쓴 다른 경로의 색인은 정리(관리자가 여러 경로를 시험해 본 흔적)
+            $mine = basename($metaPath, '.meta');
+            foreach ((array)@glob(dirname($metaPath) . '/geoip_csv_*') as $old) {
+                if (strpos(basename($old), $mine) === 0) continue;
+                if (@filemtime($old) < time() - 86400) @unlink($old);
+            }
+            return $memo[$sig] = $m;
+        } finally {
+            if ($lk) { flock($lk, LOCK_UN); fclose($lk); }
         }
-        
-        return 'XX';
     }
     
     /**

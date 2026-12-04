@@ -59,6 +59,9 @@
         chevL: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
         check: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
         // ★ (2026-10-11) 이퀄라이저(세로 막대 3개 + 손잡이)
+        // ★ (2026-12-01 07:46, 376차) ⚙ '화면'(회전 화살표가 감싼 네모)·'단축키'(자판)
+        view:  '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M4 12a8 8 0 0 1 13.7-5.6"/><path d="M17.7 3.6v2.8h-2.8"/><path d="M20 12a8 8 0 0 1-13.7 5.6"/><path d="M6.3 20.4v-2.8h2.8"/></svg>',
+        kbd:   '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>',
         eq:    '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v16M12 4v16M18 4v16"/><circle cx="6" cy="14" r="2" fill="currentColor"/><circle cx="12" cy="8" r="2" fill="currentColor"/><circle cx="18" cy="16" r="2" fill="currentColor"/></svg>'
     };
 
@@ -1013,12 +1016,12 @@
             b.addEventListener('click', () => { try { fn(); } catch (e) {} if (keepOpen && !menu.hidden) rebuild(); else render(); });
             menu.append(b);
         };
-        const backHead = (title) => {   // 하위 목록 머리줄 — ‹ 제목(누르면 목록으로) + 휴대폰 판에서만 ✕(CSS)
+        const backHead = (title, backTo) => {   // 하위 목록 머리줄 — ‹ 제목(누르면 목록으로) + 휴대폰 판에서만 ✕(CSS) · ★ (2026-12-01 07:46, 376차) backTo: 화면 비율 → '화면'으로
             const h = el('div', 'fsvs-mhead');
             const b = btn('fsvs-mback', null, T('fsvs_back', '뒤로'));
             const c = el('span', 'fsvs-mbi'); c.innerHTML = ICON.chevL;
             b.append(c, txt('fsvs-mt', title));
-            b.addEventListener('click', () => goPage('main'));
+            b.addEventListener('click', () => goPage(backTo || 'main'));
             const x = btn('fsvs-menuclose fsvs-mx', ICON.close, T('close', '닫기'));
             x.addEventListener('click', () => { setMenuOpen(false); render(); });
             h.append(b, x);
@@ -1065,8 +1068,9 @@
         // ★ (2026-10-09) 재검토 — Esc 로 설정 창만(유튜브처럼): 하위 목록이면 목록으로, 목록이면 창을 닫는다. 처리했으면 true.
         //   탐색기는 앱의 Esc 처리(미리보기 창 닫기)가 먼저 돌므로 앱이 FSVideoSkin.menuEscape(wrap) 로 먼저 묻는다(app.js). 공유는 아래 창(window) 단계 처리.
         const menuEscape = () => {
+            if (typeof helpOpen === 'function' && helpOpen()) { helpShow(false); return true; }   // ★ (2026-12-01 07:46, 376차) 단축키 안내 창이 먼저
             if (menu.hidden) return false;
-            if (menuPage !== 'main') goPage('main'); else { setMenuOpen(false); render(); }
+            if (menuPage !== 'main') goPage(menuPage === 'aspect' ? 'view' : 'main'); else { setMenuOpen(false); render(); }
             return true;
         };
         on(window, 'keydown', (e) => {
@@ -1076,6 +1080,7 @@
         function buildMenu() {
             dropEqPanel();
             menu.textContent = '';
+            menu.classList.toggle('fsvs-pg-view', menuPage === 'view');   // ★ (2026-12-01 07:46, 376차) '화면' 목록만 빈 아이콘 자리를 없애 −/+ 줄과 왼쪽을 맞춤(CSS)
             const sels = ((ctx.selects && ctx.selects()) || []).filter((sel) => sel && sel.options && sel.options.length >= 2);
             const hasAudioSel = sels.some((s) => selKind(s) === 'audio');
             const na = (!hasAudioSel && ctx.nativeAudio) ? ctx.nativeAudio() : null;   // ★ (2026-09-24) 일반 재생 중 다국어 음성(트랜스코딩 상자가 없을 때만)
@@ -1136,6 +1141,37 @@
                 menu.append(eqPanel.el);
                 return;
             }
+            // ★ (2026-12-01 07:46, 376차) 화면 — 회전·반전·화면 비율·명도/대비/채도/색상(−/+ 1%)·원래대로. 단축키와 같은 동작(viewDo)
+            if (page === 'view') {
+                backHead(T('fsvs_view', '화면'));
+                const v = VS();
+                actRow(null, T('fsvs_rotate', '회전'), v.rot + '° ↻', () => viewDo('rot', 90), true);
+                toggleRow(null, T('fsvs_flip_h', '좌우 반전'), v.fh, () => viewDo('fh'));
+                toggleRow(null, T('fsvs_flip_v', '상하 반전'), v.fv, () => viewDo('fv'));
+                navRow(null, T('fsvs_aspect', '화면 비율'), arLabel(v.ar), 'aspect');
+                const vStep = (k) => {
+                    const r = el('div', 'fsvs-mstep');
+                    const sb = (label, d) => {
+                        const b = btn('fsvs-mstepb', null, label);
+                        b.textContent = label;
+                        const fk = 'view-' + k + d;
+                        if (flashKey === fk) { b.classList.add('is-flash'); setTimeout(() => b.classList.remove('is-flash'), 450); }
+                        b.addEventListener('click', () => { flashKey = fk; viewDo('color', [k, d]); rebuild(); flashKey = null; });
+                        return b;
+                    };
+                    r.append(txt('fsvs-ml', T(COLOR[k][0], COLOR[k][1])), sb('−', -1), txt('fsvs-msv', pct(v[k])), sb('+', 1));
+                    menu.append(r);
+                };
+                ['b', 'c', 's', 'h'].forEach(vStep);
+                actRow(null, '↺ ' + T('fsvs_view_reset', '원래대로'), '', () => viewDo('reset'), true);
+                return;
+            }
+            if (page === 'aspect') {
+                backHead(T('fsvs_aspect', '화면 비율'), 'view');
+                const v = VS();
+                VIEW_AR.forEach((a) => optRow(arLabel(a), v.ar === a, () => { viewDo('ar', a); goPage('view'); }));
+                return;
+            }
             if (page === 'subset' && ccOn) {
                 backHead(T('fsvs_sub_settings', '자막 설정'));
                 const v = subVals();
@@ -1173,6 +1209,9 @@
             }
             if (folded.includes(bVol)) toggleRow(ICON.vol, T('mute', '음소거'), video.muted || video.volume === 0, () => { video.muted = !video.muted; prefSaveVol(); showVolOsd(); });   // ★ (2026-10-22) 음소거 기억
             if (window.FSEQ && FSEQ.supported) navRow(ICON.eq, T('eq_title', '이퀄라이저'), FSEQ.summary('video'), 'eq');   // ★ (2026-10-11) 아이폰 등 지원 안 하면 줄 없음
+            navRow(ICON.view, T('fsvs_view', '화면'), viewSummary(), 'view');   // ★ (2026-12-01 07:46, 376차) 회전·반전·화면 비율·색 조정
+            let _kbdDev = false; try { _kbdDev = window.matchMedia('(hover: hover) and (pointer: fine)').matches; } catch (e) {}
+            if (_kbdDev) actRow(ICON.kbd, T('fsvs_keys', '단축키'), '?', () => { setMenuOpen(false); render(); helpShow(true); });   // ★ (2026-12-01 07:46, 376차) 자판이 있는 기기(마우스)만
             if (menu.querySelectorAll('.fsvs-mrow').length > rowsBefore) menu.append(el('div', 'fsvs-msep'));   // 위 묶음이 있을 때만 구분선(아래 묶음은 재생 속도가 늘 있음)
             navRow(ICON.speed, T('playback_speed', '재생 속도'), rateLabel(video.playbackRate).replace(' (1x)', ''), 'speed');
             if (stOk) { const on_ = st.tracks.find((t) => t.on); navRow(ICON.subf, T('fsvs_sub_file', '자막 파일'), on_ ? String(on_.label || '') : '', 'subfile'); }
@@ -1544,6 +1583,257 @@
         }, 500);
         cleanups.push(() => clearInterval(watch));
 
+        // ★ (2026-12-01 07:46, 376차, 펜닐 요청) 화면 — 회전(90·180·270·순차)·좌우/상하 반전·화면 비율·명도/대비/채도/색상·한 장면 이동·단축키 안내.
+        //   [방법] 영상 요소에 CSS 변형(transform)·색 보정(filter)만 건다 — 서버·재생 경로(일반·트랜스코딩·HLS)는 그대로. 자막은 따로 그린 판이라 같이 돌지 않음.
+        //   [기억 안 함] 펜닐: 브라우저·기기·계정별로 기억할 필요 없음 → 상태는 이 플레이어 틀(wrap)에만 둔다. 트랜스코딩으로 영상 요소가 바뀌어
+        //   스킨이 다시 붙어도 이어지고(같은 틀), 다른 영상으로 넘어가면(ctx.fileKey 가 바뀜) 처음 상태로. 미리보기를 닫으면 틀과 함께 사라짐.
+        //   [그대로 두는 경우] 모든 값이 기본이면 영상 요소의 스타일을 하나도 건드리지 않는다(종전 화면과 같음).
+        //   [한계] 아이폰 자체 전체화면·PIP 작은 창은 브라우저가 영상을 직접 그려 반영되지 않는다.
+        const VIEW_AR = ['orig', 'cover', 'fill', '16:9', '4:3', '2.35:1'];
+        const viewKey = () => { try { return ctx.fileKey ? String(ctx.fileKey() || '') : ''; } catch (e) { return ''; } };
+        const viewNew = () => ({ rot: 0, fh: false, fv: false, ar: 'orig', b: 0, c: 0, s: 0, h: 0, key: viewKey() });
+        if (!wrap._fsvsView || wrap._fsvsView.key !== viewKey()) wrap._fsvsView = viewNew();
+        const VS = () => {   // 지금 상태(다른 영상으로 바뀌었으면 처음 상태로)
+            if (!wrap._fsvsView || wrap._fsvsView.key !== viewKey()) wrap._fsvsView = viewNew();
+            return wrap._fsvsView;
+        };
+        const viewIsDefault = (v) => !v.rot && !v.fh && !v.fv && v.ar === 'orig' && !v.b && !v.c && !v.s && !v.h;
+        const colorIsDefault = (v) => !v.b && !v.c && !v.s && !v.h;
+        const viewFilter = (v) => colorIsDefault(v) ? '' :
+            'brightness(' + (1 + v.b / 100) + ') contrast(' + (1 + v.c / 100) + ') saturate(' + (1 + v.s / 100) + ') hue-rotate(' + (v.h * 1.8) + 'deg)';
+        const VIEW_PROPS = ['transform', 'filter', 'object-fit', 'clip-path', '-webkit-clip-path'];
+        let viewApplied = false, viewOrig = null;
+        // 처음 바꾸기 직전의 영상 요소 인라인 값(탐색기는 object-fit: contain 을 직접 걸어 둠)을 기억했다가 원래대로 되돌린다 — 지우기만 하면 남의 값까지 사라짐
+        const viewRestore = () => {
+            if (!viewOrig) { VIEW_PROPS.forEach((p) => video.style.removeProperty(p)); return; }
+            VIEW_PROPS.forEach((p) => { const o = viewOrig[p]; if (o && o[0]) video.style.setProperty(p, o[0], o[1]); else video.style.removeProperty(p); });
+            viewOrig = null;
+        };
+        const applyView = () => {
+            const v = VS();
+            if (viewIsDefault(v)) {
+                if (viewApplied) { viewRestore(); spImgView(v); viewApplied = false; }
+                return;
+            }
+            if (!viewApplied && !viewOrig) { viewOrig = {}; VIEW_PROPS.forEach((p) => { viewOrig[p] = [video.style.getPropertyValue(p), video.style.getPropertyPriority(p)]; }); }
+            const W = video.clientWidth || 0, H = video.clientHeight || 0;
+            if (!W || !H) return;
+            const vw = video.videoWidth || W, vh = video.videoHeight || H, vr = vw / vh;
+            const r90 = (v.rot % 180) === 90;
+            const AW = r90 ? H : W, AH = r90 ? W : H;   // 돌리기 전 방향으로 본 쓸 수 있는 칸
+            const fit = (a) => (AW / AH > a) ? [AH * a, AH] : [AW, AW / a];
+            const cover = (a) => (AW / AH > a) ? [AW, AW / a] : [AH * a, AH];
+            let d;
+            if (v.ar === 'fill') d = [AW, AH];
+            else if (v.ar === 'cover') d = cover(vr);
+            else if (v.ar === '16:9') d = fit(16 / 9);
+            else if (v.ar === '4:3') d = fit(4 / 3);
+            else if (v.ar === '2.35:1') d = fit(2.35);
+            else d = fit(vr);
+            const sx = d[0] / W, sy = d[1] / H;   // object-fit: fill 이라 내용이 요소 칸(W×H)을 꽉 채움 → 원하는 크기로 줄이고 늘림
+            // 반전은 돌린 '뒤' 화면 기준(좌우 반전 = 늘 화면 좌우) — CSS 는 오른쪽부터 적용: 크기 → 회전 → 반전
+            video.style.setProperty('object-fit', 'fill', 'important');
+            video.style.setProperty('transform', 'scale(' + (v.fh ? -1 : 1) + ',' + (v.fv ? -1 : 1) + ') rotate(' + v.rot + 'deg) scale(' + sx + ',' + sy + ')', 'important');
+            const f = viewFilter(v);
+            if (f) video.style.setProperty('filter', f, 'important'); else video.style.removeProperty('filter');
+            // 화면 채우기·돌림으로 내용이 요소 칸을 넘으면 요소 칸 밖은 잘라 낸다(공유 페이지 틀은 설정 창이 열린 동안 넘침을 보여 줌)
+            const ex = (r90 ? H : W) / 2 / Math.abs(sx), ey = (r90 ? W : H) / 2 / Math.abs(sy);
+            const ix = Math.max(0, W / 2 - ex), iy = Math.max(0, H / 2 - ey);
+            if (ix > 0.5 || iy > 0.5) {
+                const cp = 'inset(' + iy.toFixed(1) + 'px ' + ix.toFixed(1) + 'px)';
+                video.style.setProperty('clip-path', cp, 'important'); video.style.setProperty('-webkit-clip-path', cp, 'important');
+            } else { video.style.removeProperty('clip-path'); video.style.removeProperty('-webkit-clip-path'); }
+            spImgView(v);
+            viewApplied = true;
+        };
+        let viewRaf = 0;
+        const applyViewSoon = () => { if (viewRaf) return; viewRaf = requestAnimationFrame(() => { viewRaf = 0; applyView(); }); };
+        cleanups.push(() => {
+            if (viewRaf) cancelAnimationFrame(viewRaf);
+            // 떼어낼 때 영상 요소를 원래대로(같은 틀에 다시 붙으면 새 인스턴스가 상태를 다시 건다)
+            if (viewApplied) { try { viewRestore(); } catch (e) {} viewApplied = false; }
+        });
+        try {
+            const vro = new ResizeObserver(applyViewSoon);
+            vro.observe(video);
+            cleanups.push(() => vro.disconnect());
+        } catch (e) {}
+        const viewSummary = () => {
+            const v = VS(), parts = [];
+            if (v.rot) parts.push(v.rot + '°');
+            if (v.fh) parts.push(T('fsvs_flip_h', '좌우 반전'));
+            if (v.fv) parts.push(T('fsvs_flip_v', '상하 반전'));
+            if (v.ar !== 'orig') parts.push(arLabel(v.ar));
+            if (!colorIsDefault(v)) parts.push(T('fsvs_color', '색 조정'));
+            return parts.length ? parts.join(' · ') : T('fsvs_default', '기본');
+        };
+        const arLabel = (a) => a === 'orig' ? T('fsvs_ar_orig', '원본') : (a === 'cover' ? T('fsvs_ar_cover', '화면 채우기') : (a === 'fill' ? T('fsvs_ar_fill', '늘리기') : a));
+        const pct = (n) => (n > 0 ? '+' : '') + n + '%';
+        const onoff = (b) => b ? T('fsvs_on', '켬') : T('fsvs_off', '끔');
+        const COLOR = { b: ['fsvs_brightness', '명도'], c: ['fsvs_contrast', '대비'], s: ['fsvs_saturation', '채도'], h: ['fsvs_hue', '색상'] };
+        const viewDo = (act, arg) => {   // 메뉴·단축키가 같이 쓰는 동작 — 바꾸고 알림
+            const v = VS();
+            if (act === 'rot') { v.rot = ((v.rot + (arg || 90)) % 360 + 360) % 360; applyView(); showMsgOsd(T('fsvs_rotate', '회전') + ' ' + v.rot + '°'); }
+            else if (act === 'rotTo') { v.rot = arg; applyView(); showMsgOsd(T('fsvs_rotate', '회전') + ' ' + v.rot + '°'); }
+            else if (act === 'fh') { v.fh = !v.fh; applyView(); showMsgOsd(T('fsvs_flip_h', '좌우 반전') + ': ' + onoff(v.fh)); }
+            else if (act === 'fv') { v.fv = !v.fv; applyView(); showMsgOsd(T('fsvs_flip_v', '상하 반전') + ': ' + onoff(v.fv)); }
+            else if (act === 'ar') { v.ar = arg != null ? arg : VIEW_AR[(VIEW_AR.indexOf(v.ar) + 1) % VIEW_AR.length]; applyView(); showMsgOsd(T('fsvs_aspect', '화면 비율') + ': ' + arLabel(v.ar)); }
+            else if (act === 'color') { const k = arg[0]; v[k] = Math.max(-100, Math.min(100, v[k] + arg[1])); applyView(); showMsgOsd(T(COLOR[k][0], COLOR[k][1]) + ' ' + pct(v[k])); }
+            else if (act === 'color0') { v.b = v.c = v.s = v.h = 0; applyView(); showMsgOsd(T('fsvs_color_reset', '색 조정 초기화')); }
+            else if (act === 'reset') { const k = v.key; Object.assign(v, viewNew(), { key: k }); applyView(); showMsgOsd(T('fsvs_view_reset_done', '화면을 원래대로')); }
+        };
+        // 재생바 미리보기 장면에도 회전·반전·색 보정(화면 비율은 작은 장면이라 그대로)
+        function spImgView(v) {
+            try {
+                if (!spImg) return;
+                if (!v.rot && !v.fh && !v.fv && colorIsDefault(v)) { spImg.style.removeProperty('transform'); spImg.style.removeProperty('filter'); return; }
+                const w = spImg.clientWidth || 160, h = spImg.clientHeight || 90;
+                const k = (v.rot % 180) === 90 ? Math.min(w / h, h / w) : 1;
+                spImg.style.setProperty('transform', 'scale(' + (v.fh ? -1 : 1) + ',' + (v.fv ? -1 : 1) + ') rotate(' + v.rot + 'deg) scale(' + k + ')');
+                const f = viewFilter(v);
+                if (f) spImg.style.setProperty('filter', f); else spImg.style.removeProperty('filter');
+            } catch (e) {}
+        }
+        // 한 장면 이동 — 일시정지 상태에서 앞뒤로 한 장면. 재생 중이면 먼저 멈춘다(mpv·팟플레이어처럼).
+        //   장면 길이는 재생 중 실제로 그려진 장면 간격으로 잰다(requestVideoFrameCallback — 크롬·엣지·사파리). 못 재면 1/30초.
+        //   스트리밍(트랜스코딩)은 받은 구간 밖으로 옮기면 변환을 다시 시작하므로 받은 구간 안에서만.
+        let frameDur = 0, rvfcId = 0, rvfcPrev = null;
+        const rvfcTick = (now, md) => {
+            try {
+                if (rvfcPrev && md && md.presentedFrames === rvfcPrev.presentedFrames + 1) {
+                    const d = md.mediaTime - rvfcPrev.mediaTime;
+                    if (d > 0.004 && d < 0.2) frameDur = frameDur ? (frameDur * 0.8 + d * 0.2) : d;
+                }
+                rvfcPrev = md ? { presentedFrames: md.presentedFrames, mediaTime: md.mediaTime } : null;
+            } catch (e) {}
+            if (typeof video.requestVideoFrameCallback === 'function' && video.isConnected) rvfcId = video.requestVideoFrameCallback(rvfcTick);
+        };
+        if (typeof video.requestVideoFrameCallback === 'function') {
+            rvfcId = video.requestVideoFrameCallback(rvfcTick);
+            cleanups.push(() => { try { if (rvfcId && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(rvfcId); } catch (e) {} });
+        }
+        const frameStep = (dir) => {
+            try {
+                if (!video.paused) video.pause();
+                const step = frameDur || (1 / 30);
+                const cur = video.currentTime;
+                let t2 = cur + dir * step;
+                const d = video.duration;
+                if (isFinite(d) && d > 0) t2 = Math.min(d, t2);
+                t2 = Math.max(0, t2);
+                if (isStreaming()) {
+                    let ok = false;
+                    const br = video.buffered;
+                    for (let i = 0; i < br.length; i++) { if (t2 >= br.start(i) && t2 <= br.end(i)) { ok = true; break; } }
+                    if (!ok) { showMsgOsd(T('fsvs_frame_na', '아직 받지 않은 곳이라 한 장면 이동을 할 수 없습니다')); return; }
+                }
+                video.currentTime = t2;
+                const ss = Math.max(0, absNow());   // 옮긴 뒤 시각(스트리밍은 앞쪽 넘김 값 포함)
+                showMsgOsd((dir < 0 ? T('fsvs_frame_prev', '이전 장면') : T('fsvs_frame_next', '다음 장면')) + ' ' + fmt(ss) + '.' + String(Math.floor((ss % 1) * 100)).padStart(2, '0'));
+            } catch (e) {}
+        };
+        // 단축키 안내 창(? 키·⚙ '단축키') — 이 페이지에 실제로 있는 키만
+        const help = el('div', 'fsvs-help');
+        help.hidden = true;
+        help.setAttribute('role', 'dialog');
+        help.setAttribute('aria-label', T('fsvs_keys', '단축키'));
+        root.appendChild(help);
+        on(help, 'click', stop);
+        on(help, 'pointerdown', stop);
+        const helpOpen = () => !help.hidden;
+        const helpShow = (onOff) => {
+            wrap.classList.toggle('fsvs-help-open', !!onOff);   // 탐색기 Esc 처리가 '플레이어 안 창만 닫기'로 알아보는 표시(app.js — ⚙ 창의 fsvs-menu-open 과 같이)
+            if (!onOff) { help.hidden = true; return; }
+            help.textContent = '';
+            const hd = el('div', 'fsvs-help-head');
+            hd.append(txt('fsvs-help-title', T('fsvs_keys', '단축키')));
+            const x = btn('fsvs-help-x', ICON.close, T('close', '닫기'));
+            x.addEventListener('click', () => helpShow(false));
+            hd.append(x);
+            help.append(hd);
+            const g = el('div', 'fsvs-help-grid');
+            const row = (k, d) => { const kk = el('span', 'fsvs-help-k'); k.split(' ').forEach((p) => { const b = document.createElement('kbd'); b.textContent = p; kk.append(b); }); g.append(kk, txt('fsvs-help-d', d)); };
+            row('Space', T('fsvs_k_play', '재생 / 일시정지'));
+            row('← →', T('fsvs_k_seek', '5초 뒤로 / 앞으로'));
+            row('↑ ↓', T('fsvs_k_vol', '음량'));
+            row('M', T('fsvs_k_mute', '음소거'));
+            if (typeof ctx.showInfo === 'function') row('I', T('fsvs_k_info', '동영상 정보'));
+            row(', .', T('fsvs_k_frame', '한 장면 뒤로 / 앞으로'));
+            row('R', T('fsvs_k_rotate', '회전 (Shift+R 반대로)'));
+            row('H', T('fsvs_flip_h', '좌우 반전'));
+            row('V', T('fsvs_flip_v', '상하 반전'));
+            row('A', T('fsvs_aspect', '화면 비율'));
+            row('1 2', T('fsvs_brightness', '명도') + ' − / +');
+            row('3 4', T('fsvs_contrast', '대비') + ' − / +');
+            row('5 6', T('fsvs_saturation', '채도') + ' − / +');
+            row('7 8', T('fsvs_hue', '색상') + ' − / +');
+            row('0', T('fsvs_color_reset', '색 조정 초기화'));
+            row('?', T('fsvs_keys', '단축키'));
+            row('Esc', T('close', '닫기'));
+            help.append(g);
+            help.hidden = false;
+            if (!menu.hidden) { setMenuOpen(false); render(); }
+            helpFit();
+        };
+        // 플레이어 안에 한 번에 다 보이게(스크롤 없음) — 높이가 모자라면 두 줄 배치, 그래도 모자라면 줄임
+        // ★ (2026-12-01 20:15, 381차) 맞춤을 따로 떼어 연 채로 창 크기·전체 화면·틀 크기가 바뀌어도 다시 맞춤 — 380차에서 자리를
+        //   아래 기준으로 옮긴 뒤 큰 창에서 열고 창을 줄이면 안내 창 위쪽이 플레이어 밖으로 나갔음(시험에서 재현, 종전 가운데 배치는 안 나감)
+        const helpFit = () => {
+            if (help.hidden) return;
+            // ★ (2026-12-01 19:56, 380차 펜닐 요청) ⚙ 설정 창과 같은 자리 — 조작 줄 바로 위(fitMenuInner 와 같은 barH + 8px), 남는 높이도 조작 줄 위 기준
+            help.classList.remove('fsvs-help-2'); help.style.removeProperty('transform');
+            const barH = bar.offsetHeight || 0;
+            help.style.bottom = (barH + 8) + 'px';
+            const room = (wrap.clientHeight || 0) - barH - 16, roomW = (wrap.clientWidth || 0) - 24;
+            if (room > 0 && help.offsetHeight > room) help.classList.add('fsvs-help-2');
+            const k = Math.min(1, room > 0 ? room / help.offsetHeight : 1, roomW > 0 ? roomW / help.offsetWidth : 1);
+            if (k < 1) help.style.setProperty('transform', 'scale(' + Math.max(0.5, k).toFixed(3) + ')');
+        };
+        let helpRaf = 0;
+        const helpRefit = () => { if (help.hidden || helpRaf) return; helpRaf = requestAnimationFrame(() => { helpRaf = 0; helpFit(); }); };   // 조작 줄이 다시 그려진 뒤(다음 프레임)
+        on(window, 'resize', helpRefit);
+        on(document, 'fullscreenchange', helpRefit);
+        on(document, 'webkitfullscreenchange', helpRefit);
+        if (typeof ResizeObserver === 'function') {
+            const hro = new ResizeObserver(helpRefit);
+            hro.observe(wrap);
+            cleanups.push(() => { try { hro.disconnect(); } catch (e) {} if (helpRaf) { cancelAnimationFrame(helpRaf); helpRaf = 0; } });
+        }
+        on(document, 'pointerdown', (e) => { if (helpOpen() && !help.contains(e.target)) helpShow(false); });
+        cleanups.push(() => wrap.classList.remove('fsvs-help-open'));
+        on(window, 'keydown', (e) => {
+            if (e.key !== 'Escape' || !helpOpen() || e.defaultPrevented) return;
+            helpShow(false); e.preventDefault(); e.stopImmediatePropagation();
+        }, true);
+        // 단축키 — 플레이어가 화면에 보일 때만, 입력칸·조합 키(Ctrl·Alt·⌘)는 제외. 한글 입력 상태에서도 되게 물리 키(e.code)로 본다.
+        on(document, 'keydown', (e) => {
+            try {
+                if (e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return;
+                if (!wrap.isConnected || !wrap.getClientRects().length) return;
+                const t = e.target;
+                if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+                // 플레이어를 담은 창 말고 다른 창(확인·정보 등)이 위에 떠 있으면 그 창 몫
+                if (t && t.closest && t !== document.body) { const dlg = t.closest('[role="dialog"], .modal, .confirm-modal'); if (dlg && !dlg.contains(wrap) && dlg !== help) return; }
+                const c = e.code;
+                const dig = /^(Digit|Numpad)([0-8])$/.exec(c);
+                let done = true;
+                if (dig) {
+                    const n = +dig[2];
+                    if (n === 0) { if (e.repeat) return; viewDo('color0'); }
+                    else viewDo('color', [['b', 'c', 's', 'h'][Math.floor((n - 1) / 2)], (n % 2) ? -1 : 1]);
+                } else if (c === 'Comma' && !e.shiftKey) frameStep(-1);
+                else if (c === 'Period' && !e.shiftKey) frameStep(1);
+                else if (e.repeat) done = false;
+                else if (c === 'KeyR') viewDo('rot', e.shiftKey ? -90 : 90);
+                else if (c === 'KeyH' && !e.shiftKey) viewDo('fh');
+                else if (c === 'KeyV' && !e.shiftKey) viewDo('fv');
+                else if (c === 'KeyA' && !e.shiftKey) viewDo('ar');
+                else if (c === 'Slash' && e.shiftKey) helpShow(!helpOpen());
+                else done = false;
+                if (done) { e.preventDefault(); wake(); }
+            } catch (x) {}
+        });
+
         // ★ (2026-10-11) 이퀄라이저 — 이 영상을 FSEQ 에 알린다. EQ 를 켰을 때만(그리고 오디오 처리기가 돌 수 있을 때만) 소리를 필터로 돌리고,
         //   끈 사람은 아무것도 바뀌지 않는다(동영상용 설정 기준). 떼어낼 때 필터를 빼되 소리 경로는 스피커로 바로 이어 둔다(이미 돌린 소리는 그 경로로만 나옴).
         try { if (window.FSEQ && FSEQ.supported) { FSEQ.bindMedia(video); cleanups.push(() => { try { FSEQ.unbindMedia(video); } catch (e) {} }); } } catch (e) {}
@@ -1569,6 +1859,8 @@
         wrap._fsvs = api;
         render();
         wake();
+        applyView();   // ★ (2026-12-01 07:46, 376차) 화면 상태(회전 등) — 같은 틀에 다시 붙으면 이어서
+        on(video, 'loadedmetadata', applyViewSoon);   // 영상 크기를 알게 되면 비율을 다시 맞춤
         return api;
     }
 

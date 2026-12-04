@@ -366,6 +366,9 @@ select:not(:where(.fsvs-root *, .fap *)):focus-visible {
 .security-section {
     background: #f8f9fa;
     border: 1px solid #e1e5eb;
+    /* ★ (2026-12-04 09:07, 387차 펜닐 제보 "ip/국가 차단 설정에 일부 칸이 라운드가 안 되어 있음") 상자로 그릴 때 다른 칸(8px)처럼 둥글게 + 글이 테두리에 붙지 않게 */
+    border-radius: 8px;
+    padding: 15px 20px 20px;
 }
 
 .security-section h4 {
