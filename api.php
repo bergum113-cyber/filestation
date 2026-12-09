@@ -778,6 +778,9 @@ $rateLimitExclude = [
     'index_sync', 'index_stats', 'index_lookup', 'index_rebuild_stream',
     // 썸네일 (파일 목록에서 대량 요청)
     'thumbnail',
+    'media_net_img',   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 그림(GET, 이미지 출력 — 썸네일과 같음)
+    'media_frame',   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림(GET, 이미지 출력 — 썸네일과 같음)
+    'mu_net_cover',   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 앨범 그림(GET, 이미지 출력)
     'video_frame',   // ★ (2026-10-02) 재생바 미리보기 장면 — 마우스 이동·끌기로 연달아 요청(썸네일과 같은 이유)
     'video_frames',  // ★ (2026-10-02) 재생바 미리보기 장면 묶음(미리 받기 — 영상당 최대 150장을 20장씩)
     // 오디오 커버 (플레이리스트 각 트랙당 1회씩 요청)
@@ -895,6 +898,9 @@ $csrfExclude = [
     'audio_durations', 'media_info',
     // 썸네일 (GET 요청)
     'thumbnail',
+    'media_net_img',   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 그림(GET, 이미지 출력 — 썸네일과 같음)
+    'media_frame',   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림(GET, 이미지 출력)
+    'mu_net_cover',   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 앨범 그림(GET, 이미지 출력)
     'video_frame',   // ★ (2026-10-02) 재생바 미리보기 장면(GET, 이미지 출력 — 썸네일과 같음)
     'video_frames',  // ★ (2026-10-02) 재생바 미리보기 장면 묶음(GET, 캐시만 만들고 결과 JSON — 상태를 바꾸는 요청이 아님)
     // 오디오 커버 (GET 요청, ID3v2 APIC 추출)
@@ -948,7 +954,10 @@ $csrfGetAllowed = [
     'notice_settings', 'qos_user', 'ransomware_logs', 'ransomware_settings', 'security_block_logs',
     'security_test', 'share_count', 'share_upload_notify_list', 'storage_quota', 'storage_recalc',
     'sync_tasks', 'terms', 'thumb_capabilities', 'totp_settings', 'transcode_log', 'vault_preview_serve',
-    'vault_preview_temp', 'vault_preview_touch', 'video_keytimes', 'video_progress_get'
+    'vault_preview_temp', 'vault_preview_touch', 'video_keytimes', 'video_progress_get',
+    'media_libs', 'media_home', 'media_items', 'media_item',   // ★ (2026-12-06 11:31, 401차) 미디어 보기 — 읽기만
+    'media_play',   // ★ (2026-12-06 13:06, 403차) 미디어 화면 안 재생 — 읽기만
+    'media_access'   // ★ (2026-12-06 22:46, 422차) 미디어·음악 사용 권한 창 읽기(실제 관리자만) — 웹하드 화면은 GET 에 토큰을 붙이지 않음(재현: 403 '보안 토큰')
 ];
 // ★ (2026-10-28 19:55, 6차 점검) convert_h264(파일 생성·원본 휴지통)는 허용 목록에서 뺌(화면이 주소에 토큰을 붙임). HEAD 도 GET 과 같이 검사
 // ★ (2026-10-28 20:42, 7차 점검) 아이콘 관리 목록(icon_manager&op=list)은 화면이 GET 으로 부름 — 2단계 때 목록에서 빠져 403 으로 목록이 안 열렸음(재현).
@@ -2628,6 +2637,9 @@ try {
                         'detail' => $it['detail'] ?? null,
                     ];
                     if ($isBatch) $logEntry['rx_ms'] = $rxMs;
+                    // ★ (2026-12-08 09:31, 462차 진단) 휴대폰 시각이 서버 시각과 10분 넘게 차이 나 ts 에 못 쓴 경우에도 원래 휴대폰 시각을 남긴다
+                    //   — 잠금 중 전송이 늦게 몰려 온 기록인지 구분하려고(종전엔 이 시각이 버려져 받은 시각으로만 남았다).
+                    if ($isBatch && $tsMs === $rxMs && isset($it['t']) && is_numeric($it['t'])) $logEntry['t_dev'] = (int)round((float)$it['t']);
                     // 한 줄 JSON으로 append (tail -f 친화적)
                     $line = json_encode($logEntry, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
                     if ($isBatch && strlen($line) > 4608) continue;
@@ -3229,6 +3241,7 @@ try {
                 $safeUser = $auth->getUser();
                 // ★ (2026-10-29 21:18, 24차 점검) 일반 로그인·me·2FA 와 같게 WebDAV 사용 여부를 붙임 — 종전엔 LDAP 로그인 직후 WebDAV 메뉴가 숨겨졌음(새로고침하면 보임)
                 if (is_array($safeUser) && isset($safeUser['id'])) $safeUser['webdav_enabled'] = checkWebDAVEnabled((int)$safeUser['id']);
+                if (is_array($safeUser) && isset($safeUser['id'])) { $safeUser['media_ok'] = Auth::mediaAccessFor($db, $safeUser, 'video'); $safeUser['music_ok'] = Auth::mediaAccessFor($db, $safeUser, 'music'); $safeUser['photo_ok'] = Auth::mediaAccessFor($db, $safeUser, 'photo'); }   // ★ (2026-12-06 22:36, 421차 펜닐 요청) 미디어·음악 메뉴
                 $result = [
                     'success' => true,
                     'user' => $safeUser,
@@ -3591,6 +3604,7 @@ try {
                 $loggedInUser = $result['user'] ?? [];
                 if (!empty($loggedInUser['id'])) {
                     $result['user']['webdav_enabled'] = checkWebDAVEnabled((int)$loggedInUser['id']);
+                    $result['user']['media_ok'] = Auth::mediaAccessFor($db, $loggedInUser, 'video'); $result['user']['music_ok'] = Auth::mediaAccessFor($db, $loggedInUser, 'music'); $result['user']['photo_ok'] = Auth::mediaAccessFor($db, $loggedInUser, 'photo');   // ★ (2026-12-06 22:36, 421차 펜닐 요청)
                 }
                 // ★ (2026-11-01 11:30, 39차 점검) 2FA 가 남은 응답(세션 미로그인)도 '로그인 성공'으로 기록하고, 2FA 를 마치면
                 //   2fa_verify 가 또 기록해 두 줄이 됐음. 2FA 대기면 기록·자동 정리를 건너뜀(최종 성공은 2fa_verify 가 기록)
@@ -3673,6 +3687,7 @@ try {
             if ($user) {
                 // WebDAV 접근 가능 여부 체크
                 $user['webdav_enabled'] = checkWebDAVEnabled((int)$user['id']);
+                $user['media_ok'] = Auth::mediaAccessFor($db, $user, 'video'); $user['music_ok'] = Auth::mediaAccessFor($db, $user, 'music'); $user['photo_ok'] = Auth::mediaAccessFor($db, $user, 'photo');   // ★ (2026-12-06 22:36, 421차 펜닐 요청)
                 $result = ['success' => true, 'user' => $user];
                 
                 // 탈퇴/삭제 사용자 자동 정리 (하루 1회)
@@ -4075,6 +4090,7 @@ try {
                 $verifiedUser = $result['user'] ?? [];
                 if (!empty($verifiedUser['id'])) {
                     $result['user']['webdav_enabled'] = checkWebDAVEnabled((int)$verifiedUser['id']);
+                    $result['user']['media_ok'] = Auth::mediaAccessFor($db, $verifiedUser, 'video'); $result['user']['music_ok'] = Auth::mediaAccessFor($db, $verifiedUser, 'music'); $result['user']['photo_ok'] = Auth::mediaAccessFor($db, $verifiedUser, 'photo');   // ★ (2026-12-06 22:36, 421차 펜닐 요청)
                 }
                 $activityLog->log(ActivityLog::TYPE_LOGIN, [
                     'user_id' => $verifiedUser['id'] ?? 0,
@@ -8355,6 +8371,12 @@ try {
             if (!$auth->isAdmin()) { $ppTarget = $db->find('users', ['id' => $userId]); if ($ppTarget && ($ppTarget['role'] ?? '') === 'admin') { $result = ['success' => false, 'error' => __('no_permission_dot', '권한이 없습니다.')]; break; } }
             
             if (fsSubAdminHigherTarget($auth, $db, $userId)) { $result = ['success' => false, 'error' => __('api_err_subadmin_higher_target', '자기보다 관리 권한이 많은 부관리자 계정은 바꿀 수 없습니다.')]; break; }   // ★ (2026-11-14 18:35, 128차 펜닐 결정 '사용자 관리처럼 막기')
+            // ★ (2026-12-06 01:58, 400차 펜닐 결정 '내 파일에는 다른 사람이 폴더 권한을 못 걸게') 개인 폴더(home)는 주인만, 주인 자신의 규칙만 — 종전엔 관리자가 API 로
+            //   남의 내 파일에 그 주인 규칙(보기·읽기 0)을 걸어 주인이 자기 폴더를 못 보게 됐음(재현. 관리 화면 목록엔 자기 내 파일만 나와 화면으론 못 감). 지우기(folder_permission_remove)는 그대로(풀어 주는 쪽)
+            $fpHome = $storage->getStorageById($storageId);
+            if ($fpHome && ($fpHome['storage_type'] ?? '') === 'home' && ((int)($fpHome['owner_id'] ?? 0) !== (int)$auth->getUserId() || $userId !== (int)($fpHome['owner_id'] ?? 0))) {
+                $result = ['success' => false, 'error' => __('api_err_home_fperm_owner_only', '내 파일(개인 폴더)에는 주인 본인의 폴더 권한만 정할 수 있습니다.')]; break;
+            }
             // ★ (2026-11-16 16:56, 255차 점검) (int) 는 배열 [0]·객체를 1 로 바꿔 '쓰기 허용'이 됐음(재현 — 하위 폴더까지) → 254차 Storage::permBit 로 0/1(정상 0·1·'0'·'1'·'false' 결과 같음, 화면은 0/1)
             $permData = [
                 'can_visible' => Storage::permBit($input['can_visible'] ?? null, 1),
@@ -9272,6 +9294,41 @@ try {
         
         case 'audio_cover':
             // MP3 파일의 ID3v2 APIC 프레임에서 커버 이미지 추출
+            // ★ (2026-12-08 09:31, 462차 진단) 아이폰·아이패드가 표지를 받으러 온 것을 진단 기록에 남긴다 — 잠금화면 표지가 사라질 때
+            //   iOS 가 그림을 받으러 왔는지·응답이 무엇이었는지 보려고. debug_logs 폴더가 있을 때만(없으면 아무것도 안 함).
+            //   _pr 가 있으면 재생기가 확인용으로 받은 것(ms_art_probe), 없으면 iOS(잠금화면·화면 표지)가 직접 받은 것.
+            //   로그인 확인 전에 걸어 401(세션 끊김)도 남는다. 응답 내용·흐름은 바꾸지 않는다.
+            if (is_dir(DATA_PATH . '/debug_logs') && preg_match('/iPhone|iPad/', $_SERVER['HTTP_USER_AGENT'] ?? '')) {
+                $_acT0 = microtime(true);
+                register_shutdown_function(function () use ($_acT0) {
+                    try {
+                        $f = DATA_PATH . '/debug_logs/' . date('Y-m-d') . '.log';
+                        if (file_exists($f) && filesize($f) > 10 * 1024 * 1024) return;
+                        $ms = (int)round(microtime(true) * 1000);
+                        $line = json_encode([
+                            'ts' => date('Y-m-d H:i:s', (int)floor($ms / 1000)),
+                            'ts_ms' => $ms,
+                            'ip' => $_SERVER['REMOTE_ADDR'] ?? '?',
+                            'ua_short' => substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 100),
+                            'authed' => isset($_SESSION['user_id']) ? 'Y' : 'N',
+                            'user' => $_SESSION['username'] ?? '-',
+                            'event' => 'srv_audio_cover',
+                            'detail' => [
+                                'code' => http_response_code(),
+                                'dur' => (int)round((microtime(true) - $_acT0) * 1000),
+                                'sz' => (int)($_GET['sz'] ?? 0),
+                                'v' => substr((string)($_GET['v'] ?? ''), 0, 40),
+                                'p' => substr((string)($_GET['path'] ?? ''), -16),   // 경로(b64) 끝 16자 — 크기·시각이 같은 곡을 구분
+                                'probe' => isset($_GET['_pr']),
+                                'bust' => isset($_GET['_ms']),
+                                'cond' => (isset($_SERVER['HTTP_IF_NONE_MATCH']) || isset($_SERVER['HTTP_IF_MODIFIED_SINCE'])),
+                                'aborted' => (bool)connection_aborted(),
+                            ],
+                        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+                        @file_put_contents($f, $line, FILE_APPEND | LOCK_EX);
+                    } catch (\Throwable $e) {}
+                });
+            }
             $auth->requireLogin();
             session_write_close(); // 세션 락 해제 (플레이리스트 병렬 로딩 시)
             
@@ -17491,6 +17548,508 @@ try {
             $result = ['success' => true];
             break;
         
+        // ★ (2026-12-06 11:31, 401차 펜닐 요청) 미디어 보기 1단계(동영상) — media.php 화면의 서버 쪽. 읽기·권한 판정은 api/MediaLibrary.php
+        //   보기(media_libs·media_home·media_items·media_item)는 로그인 + 스토리지·폴더 권한(웹하드 목록과 같은 기준)으로 거른 것만.
+        //   라이브러리 만들기·고치기·지우기·다시 읽기는 실제 관리자만(POST + 보안 토큰)
+        case 'media_libs':
+        case 'media_home':
+        case 'media_items':
+        case 'media_item':
+        case 'media_play':   // ★ (2026-12-06 13:06, 403차)
+        case 'media_refresh':   // ★ (2026-12-06 21:32, 420차 펜닐 요청) 낡은 캐시를 화면이 뒤에서 따로 다시 읽게
+        case 'media_net_fill':   // ★ (2026-12-09 00:10, 488차 펜닐 요청 '동영상 파일을 클릭해야 tmdb/MetaTube 정보를 불러오는데 미리 불러오게')
+        case 'media_search':   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 음악 곡 제목·곡 가수로 찾기(목록에는 곡 목록이 없어서)
+            $auth->requireLogin();
+            $mlUid = (int)$auth->getUserId();
+            session_write_close();
+            @set_time_limit(120);
+            $ml = new MediaLibrary($db, $storage, $auth);
+            // ★ (2026-12-06 17:52, 414차 펜닐 요청) 음악은 미디어와 따로 — section=music 이면 음악 라이브러리만, section=video 면 음악 아닌 것만, 없으면 전부(예전 그대로)
+            $mlSec = (string)($_GET['section'] ?? '');
+            // ★ (2026-12-06 21:36, 420차 펜닐 요청) 사용자별 미디어·음악 사용 권한 — 꺼진 쪽 라이브러리는 목록·홈·항목·재생·다시 읽기 모두 없는 것으로
+            $mlCanV = $auth->canUseMedia('video');
+            $mlCanM = $auth->canUseMedia('music');
+            // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진(갤러리) — section=photo 면 사진 라이브러리만, 미디어(video)·음악 쪽에는 섞이지 않음, 사진 사용 권한도 따로
+            $mlCanP = $auth->canUseMedia('photo');
+            $mlIn = function ($l) use ($mlSec, $mlCanV, $mlCanM, $mlCanP) { $t = (string)($l['type'] ?? ''); if ($t === 'music' ? !$mlCanM : ($t === 'photo' ? !$mlCanP : !$mlCanV)) return false; return $mlSec === 'music' ? $t === 'music' : ($mlSec === 'photo' ? $t === 'photo' : ($mlSec === 'video' ? ($t !== 'music' && $t !== 'photo') : true)); };
+            // ★ (2026-12-06 21:32, 420차 펜닐 요청) 화면 요청은 옛 캐시를 바로 씀(다시 읽기는 media_refresh) — 목록(home·items)은 캐시가 아예 없어도 빈 목록으로 바로
+            $ml->allowStale = true;
+            $ml->allowEmpty = in_array($action, ['media_home', 'media_items', 'media_search'], true);   // ★ (2026-12-07 22:30, 432차 재검토) 검색도 — 캐시가 아직 없으면 빈 결과(종전엔 검색 요청이 라이브러리 전체를 읽었음, 재현: 새 라이브러리)
+            if ($action === 'media_libs') {
+                $mlLibs = [];
+                foreach (array_filter($ml->visibleLibs(), $mlIn) as $l) $mlLibs[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id']];
+                $result = ['success' => true, 'libs' => $mlLibs, 'is_admin' => $auth->isAdmin()];
+                if ($auth->isAdmin()) {
+                    $mlAll = [];
+                    foreach (array_filter($ml->allLibs(), $mlIn) as $l) {
+                        $mlS = $storage->getStorageById((int)$l['storage_id']);
+                        $mlAll[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'],
+                                    'storage_name' => (string)($mlS['name'] ?? ''), 'path' => (string)$l['path'], 'paths' => MediaLibrary::libFolders($l),   /* ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 여러 개 */ 'refresh' => (int)($l['refresh'] ?? 30),   /* ★ (2026-12-07 23:42, 444차 펜닐 요청) 자동 다시 읽기 주기(분) */ 'group' => (string)($l['group'] ?? 'auto'),   /* ★ (2026-12-08 00:04, 448차 펜닐 요청) 음악 앨범 묶기 */ 'net' => (string)($l['net'] ?? 'tmdb'),   /* ★ (2026-12-08 12:41, 464차 펜닐 요청) 인터넷 정보 종류 */ 'usable' => $ml->storageRoot((int)$l['storage_id']) !== null];
+                    }
+                    $mlSt = [];
+                    foreach ($storage->getAllStorages() as $s) {
+                        if ($ml->storageRoot((int)($s['id'] ?? 0)) === null) continue;
+                        $mlSt[] = ['id' => (int)$s['id'], 'name' => (string)($s['name'] ?? ''), 'type' => (string)($s['storage_type'] ?? '')];
+                    }
+                    $result['all_libs'] = $mlAll;
+                    $result['storages'] = $mlSt;
+                    $result['sec'] = $ml->sectionSettings(in_array($mlSec, ['music', 'photo'], true) ? $mlSec : 'video');   // ★ (2026-12-08 07:56, 458차 펜닐 요청) 화면 공통 설정(자동 다시 읽기·앨범 묶기)
+                    if ($mlSec !== 'photo' && $mlSec !== 'music') $result['net'] = MediaNet::publicSettings();
+                    if ($mlSec === 'music') $result['net'] = ['mu_on' => !empty(MediaNet::publicSettings()['mu_on'])];   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 화면은 음악 인터넷 정보 켬만   // ★ (2026-12-08 01:01, 454차 펜닐 요청) 인터넷 정보(TMDB 키 있음·끝 4자리만) — 지금은 미디어 화면만(음악은 455차)
+                }
+                break;
+            }
+            if ($action === 'media_home') {
+                $mlLibs = array_values(array_filter($ml->visibleLibs(), $mlIn));
+                $mlOut = [];
+                $mlRecent = [];
+                foreach ($mlLibs as $l) {
+                    $mlU = $ml->userItems($l);
+                    if (in_array((string)$l['type'], ['movie', 'tv', 'home'], true)) $mlU['items'] = MediaLibrary::applyFrames((int)$l['id'], MediaNet::applyCached($l, $mlU['items']));   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면   // ★ (2026-12-08 01:01, 454차) · ★ (2026-12-08 12:41, 464차 펜닐 요청) 라이브러리마다 TMDB·MetaTube
+                    $mlItems = $mlU['items'];
+                    usort($mlItems, function ($a, $b) { return (int)$b['mtime'] - (int)$a['mtime']; });
+                    $mlRand = $mlU['items'];   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 홈 '골라 보기'·'오늘의 앨범' — 라이브러리마다 무작위 12개
+                    shuffle($mlRand);
+                    $mlOut[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'], 'count' => count($mlU['items']), 'recent' => array_slice($mlItems, 0, 16),
+                                'random' => array_slice($mlRand, 0, 12)];
+                    // ★ (2026-12-08 13:54, 469차 펜닐 제보) 음악 — 그림을 고른 앨범(지금 사용자가 볼 수 있는 것만): 열쇠 → [곡 t, 그림 i]. 홈 '최근 들은 앨범'(이 기기에 저장된 기록)을 서버 기준 그림으로 그리게
+                    if ((string)$l['type'] === 'music') {
+                        $mlArts = [];
+                        foreach ($mlU['items'] as $it) { if (!empty($it['art_t']) || !empty($it['art_i'])) $mlArts[(string)$it['key']] = ['t' => (string)($it['art_t'] ?? ''), 'i' => (string)($it['art_i'] ?? '')]; }
+                        $mlOut[count($mlOut) - 1]['arts'] = (object)$mlArts;
+                    }
+                    foreach (array_slice($mlItems, 0, 24) as $it) { $it['lib'] = (int)$l['id']; $it['lib_type'] = (string)$l['type']; $mlRecent[] = $it; }
+                }
+                usort($mlRecent, function ($a, $b) { return (int)$b['mtime'] - (int)$a['mtime']; });
+                // ★ (2026-12-08 01:01, 454차 재검토) 이어 보기 줄도 받아 둔 TMDB 제목으로(다른 줄과 같게 — 바깥 접속 없음)
+                $mlCont = $ml->continueWatching($mlUid, $mlLibs);
+                foreach ($mlLibs as $l) {
+                    if (!in_array((string)$l['type'], ['movie', 'tv', 'home'], true)) continue;
+                    $mlIdx = array_keys(array_filter($mlCont, function ($o) use ($l) { return (int)($o['lib'] ?? 0) === (int)$l['id']; }));
+                    if (!$mlIdx) continue;
+                    $mlSub = MediaLibrary::applyFrames((int)$l['id'], MediaNet::applyCached($l, array_map(function ($i) use ($mlCont) { return $mlCont[$i]; }, $mlIdx)));   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면
+                    foreach ($mlIdx as $j => $i) $mlCont[$i] = $mlSub[$j];
+                }
+                $result = ['success' => true, 'libs' => $mlOut, 'recent' => array_slice($mlRecent, 0, 20), 'continue' => $mlCont, 'is_admin' => $auth->isAdmin(),
+                           'stale' => array_keys($ml->staleIds), 'scanning' => array_keys($ml->emptyIds)];   // ★ (2026-12-06 21:32, 420차 펜닐 요청) 화면이 이 라이브러리들을 뒤에서 다시 읽음
+                break;
+            }
+            $mlLib = $ml->getLib((int)($_GET['lib'] ?? 0));
+            if (!$mlLib || !$ml->canSeeLib($mlLib) || !$mlIn($mlLib)) {
+                $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')];
+                break;
+            }
+            if ($action === 'media_items') {
+                $mlU = $ml->userItems($mlLib);
+                if (in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) $mlU['items'] = MediaLibrary::applyFrames((int)$mlLib['id'], MediaNet::applyCached($mlLib, $mlU['items']));   // ★ (2026-12-08 01:01, 454차) 받아 둔 TMDB 포스터·제목(바깥 접속 없음) · ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면
+                $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type']],
+                           'storage_id' => (int)$mlLib['storage_id'], 'items' => $mlU['items'], 'scanned_at' => $mlU['scanned_at'], 'truncated' => $mlU['truncated'],
+                           'stale' => !empty($ml->staleIds), 'scanning' => !empty($ml->emptyIds)];   // ★ (2026-12-06 21:32, 420차 펜닐 요청)
+                break;
+            }
+            if ($action === 'media_net_fill') {   // ★ (2026-12-09 00:10, 488차 펜닐 요청 '동영상 파일을 클릭해야 tmdb/MetaTube 정보를 불러오는데 미리 불러오게')
+                //   라이브러리 화면이 열려 있는 동안 화면이 이것을 되풀이 부름 → 아직 인터넷 정보가 없는(또는 다시 물을 때가 된) 항목을 한 번에 8초까지 받아 둠.
+                //   이 사용자가 볼 수 있는 항목만(목록과 같은 권한), NFO 가 있는 항목은 건너뜀, 받는 방법은 상세를 열 때와 같음(MediaNet::enrich). 같은 라이브러리는 한 번에 하나만(잠금)
+                if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+                $result = ['success' => true, 'done' => 0, 'got' => 0, 'left' => 0];
+                if (!in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true) || !MediaNet::canFill($mlLib)) break;
+                $result['on'] = true;   // ★ (2026-12-09 01:07, 494차 펜닐 요청 'TMDB·MetaTube 정보가 자동으로 갱신되고 있는지 어디에 표시') 화면이 '받는 중·최신'을 보일지 — 받을 수 없는 라이브러리(끔·키 없음)는 표시 안 함
+                $result['src'] = MediaNet::srcOf($mlLib);
+                $mfDir = (defined('DATA_PATH') ? DATA_PATH : (__DIR__ . '/data')) . '/media_meta';
+                if (!is_dir($mfDir)) @mkdir($mfDir, 0755, true);
+                $mfLh = @fopen($mfDir . '/fill_' . (int)$mlLib['id'] . '.lock', 'c');
+                if (!$mfLh || !flock($mfLh, LOCK_EX | LOCK_NB)) { if ($mfLh) fclose($mfLh); $result['busy'] = true; break; }
+                MediaNet::compact((int)$mlLib['id']);   // ★ (2026-12-09 01:50, 499차 펜닐 요청 '파일이 수만 개인데') 옛 통짜 기록(출연·스틸컷까지 한 파일)이면 한 번 나눔
+                if (MediaNet::bgAlive() > 0) {   // ★ (2026-12-09 01:53, 499차 펜닐 요청 '파일이 수만 개 — 개선 필요' · 펜닐 결정: 창 닫아도 서버가 끝까지 · TMDB 4편 동시 · MetaTube 한 편씩+1초) 전체 받기가 돌고 있으면 겹쳐 받지 않고 남은 수만(화면은 '받는 중 · 남은 N편'으로 지켜봄)
+                    $result['bg'] = true;
+                    $result['left'] = MediaNet::leftCount($ml, $mlLib, $mlUid);   // ★ (2026-12-09 07:36, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 30초 동안은 센 값
+                    flock($mfLh, LOCK_UN); fclose($mfLh);
+                    break;
+                }
+                $mfCand = [];
+                // ★ (2026-12-09 00:55, 492차 재검토 재현) userItems 는 'nfo' 칸을 지우고 돌려줘서 NFO 항목이 늘 대상에 들어갔음(재현: 부를 때마다 같은 NFO 3편 done 3 · got 0) —
+                //   NFO 가 많은 라이브러리는 8초를 그것만 읽다 끝나 뒤 항목에 못 닿을 수 있음. 읽어 둔 목록(scanned)에서 NFO 항목 열쇠를 따로 모아 뺌
+                $mfNfo = [];
+                foreach (($ml->scanned($mlLib)['items'] ?? []) as $mfS) if (!empty($mfS['nfo'])) $mfNfo[(string)($mfS['key'] ?? '')] = true;
+                foreach ($ml->userItems($mlLib)['items'] as $mfIt) if (!isset($mfNfo[(string)($mfIt['key'] ?? '')]) && MediaNet::needFetch($mlLib, $mfIt)) $mfCand[] = (string)$mfIt['key'];
+                $mfT0 = microtime(true);
+                foreach ($mfCand as $mfKey) {
+                    if ($result['done'] > 0 && microtime(true) - $mfT0 > 8) break;
+                    $result['done']++;
+                    $mfD = $ml->detail($mlLib, $mfKey);
+                    if ($mfD === null || !empty($mfD['has_nfo'])) continue;
+                    MediaNet::enrich($mlLib, $mfD);
+                    if (MediaNet::hasInfo($mlLib, $mfKey)) $result['got']++;
+                }
+                $result['left'] = count($mfCand) - $result['done'];
+                flock($mfLh, LOCK_UN);
+                fclose($mfLh);
+                break;
+            }
+            if ($action === 'media_refresh') {   // ★ (2026-12-06 21:32, 420차 펜닐 요청) 낡았으면 다시 읽음(새것이면 그대로) — 바뀌었는지·태그가 남았는지 돌려줌
+                $ml->allowStale = false;
+                $ml->allowEmpty = false;
+                $mlCf = (defined('DATA_PATH') ? DATA_PATH : (__DIR__ . '/data')) . '/media_cache/lib_' . (int)$mlLib['id'] . '.json';
+                $mlOld = is_file($mlCf) ? json_decode((string)@file_get_contents($mlCf), true) : null;
+                $mlBefore = is_array($mlOld) ? md5(json_encode($mlOld['items'] ?? [])) : '';
+                $mlC = $ml->scanned($mlLib, false, true);
+                $result = ['success' => true, 'changed' => $mlBefore !== md5(json_encode($mlC['items'] ?? [])), 'pending' => (int)($mlC['stat']['tags_pending'] ?? 0) + (int)($mlC['stat']['walk_pending'] ?? 0),
+                           'walking' => !empty($mlC['stat']['walk_pending']), 'visited' => (int)($mlC['stat']['visited'] ?? 0)];   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더를 다 못 훑었으면 이어 읽기(읽은 파일 수)
+                break;
+            }
+            if ($action === 'media_search') {   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 곡이 맞는 앨범 열쇠만(볼 수 있는 곡만)
+                $result = ['success' => true, 'keys' => $ml->searchTracks($mlLib, (string)($_GET['q'] ?? ''))];
+                break;
+            }
+            if ($action === 'media_play') {   // ★ (2026-12-06 13:06, 403차) 미디어 화면 안 재생 — 그 항목의 파일인지·권한 확인 + 자막 목록
+                $mlP = $ml->playFile($mlLib, (string)($_GET['key'] ?? ''), (string)($_GET['file'] ?? ''));
+                $result = $mlP === null ? ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')] : ['success' => true, 'play' => $mlP];
+                break;
+            }
+            $mlD = $ml->detail($mlLib, (string)($_GET['key'] ?? ''));
+            if ($mlD === null) {
+                $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')];
+                break;
+            }
+            $mlD = MediaNet::enrich($mlLib, $mlD);   // ★ (2026-12-08 01:01, 454차 펜닐 요청) 영화·TV — nfo 가 없고 TMDB 키가 있으면 인터넷 정보(그 밖엔 그대로)
+            if (in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) $mlD = MediaLibrary::applyFrames((int)$mlLib['id'], [$mlD])[0];   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면
+            $mlProg = [];
+            $mlFiles = !empty($mlD['is_series']) ? array_column($mlD['eps'], 'path') : [(string)$mlD['path']];
+            $mlFileSet = array_flip($mlFiles);
+            foreach ($db->load('video_progress') as $r) {
+                if (!is_array($r) || (int)($r['user_id'] ?? 0) !== $mlUid || (int)($r['storage_id'] ?? 0) !== (int)$mlLib['storage_id']) continue;
+                // ★ (2026-12-06 16:15, 410차) 탐색기와 같은 모양('/' 로 시작 — 지금 두 플레이어가 쓰는 기록)을 읽고, 없을 때만 종전 미디어 모양('/' 없음 — 다음 저장 때 지워짐)
+                $rawP = (string)($r['path'] ?? '');
+                $rp = ltrim($rawP, '/');
+                $isNew = $rawP !== $rp;
+                if (isset($mlFileSet[$rp]) && (!isset($mlProg[$rp]) || ($isNew && empty($mlProg[$rp]['n'])))) $mlProg[$rp] = ['pos' => (float)($r['pos'] ?? 0), 'dur' => (float)($r['dur'] ?? 0), 'at' => (string)($r['updated_at'] ?? ''), 'n' => $isNew];
+            }
+            $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type']], 'item' => $mlD, 'progress' => (object)$mlProg];
+            break;
+
+        // ★ (2026-12-06 22:36, 421차 펜닐 요청) 미디어·음악을 쓸 수 있는 사람 — 실제 관리자만
+        // ★ (2026-12-06 22:46, 422차 펜닐 요청) 미디어 화면 안 [라이브러리 관리] 창이 아니라 웹하드 관리 메뉴('미디어·음악 사용 권한')에서 — 읽기(media_access)·저장(media_access_save, 두 쪽 함께)
+        case 'media_access':
+        case 'media_access_save':
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($action === 'media_access') {
+                $maUsersOut = [];
+                foreach (($db->load('users') ?: []) as $u) {
+                    if (!is_array($u) || !isset($u['id']) || ($u['role'] ?? '') === 'admin') continue;   // 관리자 계정은 늘 쓸 수 있어 목록에서 뺌
+                    $maUsersOut[] = ['id' => (int)$u['id'], 'name' => (string)($u['display_name'] ?? '') !== '' ? (string)$u['display_name'] : (string)($u['username'] ?? ''), 'username' => (string)($u['username'] ?? '')];
+                }
+                $result = ['success' => true, 'access' => Auth::mediaAccessAll($db), 'users' => $maUsersOut, 'names' => Auth::mediaNames($db)];   // ★ (2026-12-06 23:11, 424차 펜닐 요청) 메뉴 이름
+                break;
+            }
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $maValid = [];
+            foreach (($db->load('users') ?: []) as $u) if (is_array($u) && isset($u['id'])) $maValid[(int)$u['id']] = true;
+            $maAll = Auth::mediaAccessAll($db);
+            $maBad = false;
+            foreach (['video', 'music', 'photo'] as $maKind) {   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진
+                if (!is_array($input[$maKind] ?? null)) continue;   // 보내지 않은 쪽은 그대로
+                $maMode = (string)($input[$maKind]['mode'] ?? '');
+                if (!in_array($maMode, ['all', 'admin', 'users'], true)) { $maBad = true; break; }
+                $maUsers = [];
+                foreach ((is_array($input[$maKind]['users'] ?? null) ? $input[$maKind]['users'] : []) as $x) { $x = (int)$x; if (isset($maValid[$x])) $maUsers[$x] = $x; }
+                $maAll[$maKind] = ['mode' => $maMode, 'users' => array_values($maUsers)];
+            }
+            if ($maBad) { $result = ['success' => false, 'error' => __('api_err_invalid_request', '잘못된 요청입니다.')]; break; }
+            // ★ (2026-12-06 23:11, 424차 펜닐 요청) 메뉴 이름(미디어·음악) — 20자까지, 비우면 기본 이름. data/media_settings.json {names: {video, music}}
+            $maNames = null;
+            if (is_array($input['names'] ?? null)) {
+                $maNames = Auth::mediaNames($db);
+                foreach (['video', 'music', 'photo'] as $maKind) {   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진
+                    if (!array_key_exists($maKind, $input['names'])) continue;
+                    $maN = trim(str_replace(["\r", "\n", "\t"], ' ', fsStripBidi((string)$input['names'][$maKind])));
+                    if (mb_strlen($maN) > 20) { $maBad = true; break; }
+                    $maNames[$maKind] = $maN;
+                }
+            }
+            if ($maBad) { $result = ['success' => false, 'error' => __('media_err_menu_name', '메뉴 이름은 20자까지 적어 주세요.')]; break; }
+            if ($maNames !== null) {
+                $maSet = $db->load('media_settings');
+                $maSet = is_array($maSet) ? $maSet : [];
+                $maSet['names'] = $maNames;
+                if (!$db->save('media_settings', $maSet)) { $result = ['success' => false, 'error' => __('api_err_save_failed', '저장하지 못했습니다.')]; break; }
+            }
+            $result = $db->save('media_access', $maAll) ? ['success' => true] : ['success' => false, 'error' => __('api_err_save_failed', '저장하지 못했습니다.')];
+            break;
+
+        // ★ (2026-12-08 01:01, 454차 펜닐 요청) 인터넷 정보 설정(TMDB 키) — 실제 관리자만, POST
+        // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 그림 — FileStation 이 대신 받아 보냄(MetaTube 주소가 내부일 수 있음). 그 항목을 볼 수 있는 사람만
+        case 'media_net_img':
+            $auth->requireLogin();
+            session_write_close();
+            $mniOk = false;
+            if ($auth->canUseMedia('video')) {
+                $ml = new MediaLibrary($db, $storage, $auth);
+                $ml->allowStale = true;
+                $ml->allowEmpty = true;   // ★ (2026-12-08 13:10, 464차 재검토) 목록 캐시가 없으면 그림만 안 보냄 — 종전엔 그림 요청 하나가 라이브러리 전체를 읽었음(재현: 캐시 지우고 그림 요청 → '읽기 시작' 기록)
+                $mniLib = $ml->getLib((int)($_GET['lib'] ?? 0));
+                $mniKey = (string)($_GET['key'] ?? '');
+                $mniK = (string)($_GET['k'] ?? '');
+                // ★ (2026-12-08 23:12, 484차) 'a' = 출연 사진
+                // ★ (2026-12-09 00:27, 490차) 484차에 주석을 조건 가운데에 넣어 뒤쪽 검사(열쇠 모양·MetaTube 라이브러리인지)가 주석이 되었던 것을 바로잡음
+                //   (재현: MetaTube 라이브러리를 TMDB 로 바꾼 뒤에도 받아 둔 MetaTube 포스터가 200) · TMDB+MetaTube(both) 라이브러리도
+                if ($mniLib && in_array($mniK, ['p', 'b', 's', 'a'], true) && preg_match('/^[0-9a-f]{16}$/', $mniKey) && in_array(MediaNet::srcOf($mniLib), ['mt', 'both'], true)
+                    && $ml->visibleItem($mniLib, $mniKey)) {
+                    $mniOk = MediaNet::serveImg((int)$mniLib['id'], $mniKey, $mniK, max(0, min(29, (int)($_GET['i'] ?? 0))));
+                }
+            }
+            if ($mniOk) exit;
+            http_response_code(404);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'not found';
+            exit;
+
+        // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림 — media_frame_set(시각으로 만들기)·media_frame_clear(자동으로 되돌리기)는 실제 관리자·POST, media_frame 은 그 항목을 볼 수 있는 사용자
+        case 'media_net_bg':       // ★ (2026-12-09 01:53, 499차 펜닐 요청 '파일이 수만 개 — 개선 필요' · 펜닐 결정: 창 닫아도 서버가 끝까지 · TMDB 4편 동시 · MetaTube 한 편씩+1초) 전체 받기 시작·멈춤·상태
+        case 'media_net_bg_run':   //   한 갈래 돌리기 — 응답을 먼저 보내고 끝까지(작업 큐 job_create 와 같은 방식)
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $bgMl = new MediaLibrary($db, $storage, $auth);
+            $bgMl->allowStale = true;   // 뒤에서 도는 동안 폴더는 다시 읽지 않음(목록은 화면·자동 다시 읽기가 맡음)
+            $bgMl->allowEmpty = true;
+            if ($action === 'media_net_bg_run') {
+                $bgShard = (int)($input['shard'] ?? -1);
+                $bgGen = (int)($input['gen'] ?? 0);
+                $bgSt = MediaNet::bgState();
+                if (!$bgSt['run'] || $bgSt['gen'] !== $bgGen || $bgShard < 0 || $bgShard >= MediaNet::BG_SHARDS) { $result = ['success' => false, 'error' => 'stale']; break; }
+                ignore_user_abort(true);
+                @set_time_limit(0);
+                $bgResp = json_encode(['success' => true], JSON_UNESCAPED_UNICODE);
+                if (function_exists('fastcgi_finish_request')) { echo $bgResp; fastcgi_finish_request(); }
+                else {
+                    while (ob_get_level() > 0) ob_end_clean();
+                    header('Content-Type: application/json; charset=utf-8');
+                    header('Connection: close');
+                    header('Content-Length: ' . strlen($bgResp));
+                    echo $bgResp;
+                    flush();
+                }
+                MediaNet::bgRun($bgMl, $bgShard, $bgGen);
+                exit;
+            }
+            $bgOp = (string)($input['op'] ?? 'status');
+            if ($bgOp === 'start') $bgSt = MediaNet::bgStart();
+            elseif ($bgOp === 'stop') { MediaNet::bgStop(); $bgSt = MediaNet::bgState(); }
+            else $bgSt = MediaNet::bgState();
+            // 남은 작품 — 라이브러리마다(받을 수 있는 영화·TV·홈 비디오만)
+            @set_time_limit(60);
+            $bgLibs = [];
+            $bgLeft = 0;
+            foreach ($bgMl->allLibs() as $bgL) {
+                if (!in_array((string)$bgL['type'], ['movie', 'tv', 'home'], true) || !MediaNet::canFill($bgL)) continue;
+                $bgN = MediaNet::leftCount($bgMl, $bgL, (int)$auth->getUserId());   // ★ (2026-12-09 07:36, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 30초 동안은 센 값
+                $bgLeft += $bgN;
+                $bgLibs[] = ['id' => (int)$bgL['id'], 'name' => (string)$bgL['name'], 'src' => MediaNet::srcOf($bgL), 'left' => $bgN];
+            }
+            $bgDone = 0; $bgGot = 0;
+            foreach (MediaNet::bgShards() as $bgS) if ((int)($bgS['gen'] ?? -1) === $bgSt['gen']) { $bgDone += (int)($bgS['done'] ?? 0); $bgGot += (int)($bgS['got'] ?? 0); }
+            $result = ['success' => true, 'run' => $bgSt['run'], 'gen' => $bgSt['gen'], 'alive' => MediaNet::bgAlive(), 'shards' => MediaNet::BG_SHARDS,
+                       'left' => $bgLeft, 'done' => $bgDone, 'got' => $bgGot, 'libs' => $bgLibs, 'already' => !empty($bgSt['already'])];
+            break;
+
+        case 'media_frame_set':
+        case 'media_frame_clear':
+            $auth->requireRealAdmin();
+            session_write_close();
+            @set_time_limit(60);
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $mfMl = new MediaLibrary($db, $storage, $auth);
+            $mfLib = $mfMl->getLib((int)($_GET['lib'] ?? ($input['lib'] ?? 0)));
+            $mfKey = (string)($input['key'] ?? '');
+            if (!$mfLib || !in_array((string)$mfLib['type'], ['movie', 'tv', 'home'], true) || !preg_match('/^[0-9a-f]{16}$/', $mfKey) || !$mfMl->visibleItem($mfLib, $mfKey)) {
+                $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')];
+                break;
+            }
+            if ($action === 'media_frame_clear') { MediaLibrary::putFrame((int)$mfLib['id'], $mfKey, null); $result = ['success' => true]; break; }
+            $mfSrc = $mfMl->frameSource($mfLib, $mfKey, (string)($input['file'] ?? ''));
+            $mfT = (float)($input['t'] ?? 0);
+            $mfOut = MediaLibrary::frameFile((int)$mfLib['id'], $mfKey);
+            if (!is_dir(dirname($mfOut))) @mkdir(dirname($mfOut), 0755, true);
+            if ($mfSrc === null || !$fileManager->makeFrameJpeg($mfSrc, $mfT, $mfOut)) {
+                $result = ['success' => false, 'error' => __('media_frame_fail', '이 장면을 그림으로 만들지 못했습니다.')];
+                break;
+            }
+            $mfNow = time();
+            MediaLibrary::putFrame((int)$mfLib['id'], $mfKey, ['t' => $mfNow, 's' => round($mfT, 2)]);
+            $result = ['success' => true, 'cframe' => 'api.php?action=media_frame&lib=' . (int)$mfLib['id'] . '&key=' . $mfKey . '&v=' . $mfNow];
+            break;
+
+        case 'media_frame':
+            $auth->requireLogin();
+            session_write_close();
+            $mfOk = false;
+            if ($auth->canUseMedia('video')) {
+                $mfMl = new MediaLibrary($db, $storage, $auth);
+                $mfMl->allowStale = true;
+                $mfMl->allowEmpty = true;
+                $mfLib = $mfMl->getLib((int)($_GET['lib'] ?? 0));
+                $mfKey = (string)($_GET['key'] ?? '');
+                if ($mfLib && preg_match('/^[0-9a-f]{16}$/', $mfKey) && $mfMl->canSeeLib($mfLib) && $mfMl->visibleItem($mfLib, $mfKey)) {
+                    $mfF = MediaLibrary::frameFile((int)$mfLib['id'], $mfKey);
+                    if (is_file($mfF)) {
+                        while (ob_get_level()) ob_end_clean();
+                        header('Content-Type: image/jpeg');
+                        header('Content-Length: ' . (int)filesize($mfF));
+                        header('Cache-Control: private, max-age=2592000');
+                        header('X-Content-Type-Options: nosniff');
+                        readfile($mfF);
+                        $mfOk = true;
+                    }
+                }
+            }
+            if ($mfOk) exit;
+            http_response_code(404);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'not found';
+            exit;
+
+        case 'media_net_test':   // ★ (2026-12-08 12:41, 464차 펜닐 요청) [연결 시험](실제 관리자, POST)
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            if ((string)($input['kind'] ?? '') === 'tmdb') {   // ★ (2026-12-08 22:38, 481차 펜닐 요청) TMDB 키 [연결 시험]
+                $mntR = MediaNet::tmdbTest();
+                $result = $mntR['ok'] ? ['success' => true, 'cleared' => MediaNet::clearMisses('tmdb')] : ['success' => false, 'error' => (string)$mntR['error']];   // ★ (2026-12-08 23:55, 486차) 성공하면 못 찾음 기록 지움
+                break;
+            }
+            if ((string)($input['kind'] ?? '') === 'music') {   // ★ (2026-12-08 22:59, 483차 펜닐 요청) 음악 인터넷 정보 [연결 시험] — 세 곳 각각
+                $mntR = MusicNet::test();
+                $mntP = array_map(function ($x) { return ['name' => (string)$x[0], 'ok' => (bool)$x[1], 'why' => (string)$x[2]]; }, $mntR['parts']);
+                $result = ['success' => (bool)$mntR['ok'], 'parts' => $mntP];
+                if ($mntR['ok']) $result['cleared'] = MusicNet::clearMisses();   // ★ (2026-12-08 23:55, 486차) 세 곳 모두 되면 못 찾음 기록 지움
+                if (!$mntR['ok']) $result['error'] = implode(' · ', array_map(function ($x) { return $x['name'] . ' ' . ($x['ok'] ? '✓' : '✗ ' . $x['why']); }, $mntP));
+                break;
+            }
+            $mntR = MediaNet::mtTest();
+            $result = $mntR['ok'] ? ['success' => true, 'providers' => (int)$mntR['n'], 'cleared' => MediaNet::clearMisses('mt')] : ['success' => false, 'error' => (string)$mntR['error']];   // ★ (2026-12-08 23:55, 486차) 성공하면 못 찾음 기록 지움
+            break;
+
+        case 'media_net_env':   // ★ (2026-12-08 23:21, 485차 펜닐 요청 '사용자 환경에 맞게 설정할수 있는것 라이브러리 관리에 표시') 설정 도우미 — 이 서버 정보(실제 관리자, POST)
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $result = ['success' => true, 'env' => MediaNet::envInfo((array)$db->load('settings'))];
+            break;
+
+        case 'media_net_save':
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $result = MediaNet::save(is_array($input) ? $input : []);
+            break;
+
+        // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 인터넷 정보 — MusicBrainz(앨범·아티스트)·Cover Art Archive(앨범 그림)·LRCLIB(가사). 꺼져 있으면 받아 둔 것만(바깥 접속 없음)
+        //   mu_net_album(lib·key) · mu_net_artist(lib·name) · mu_net_cover(lib·key — 그림) · mu_net_lyrics(lib·key·path·dur)
+        //   모두 로그인·음악 사용 권한·음악 라이브러리를 볼 수 있음·그 앨범(곡)을 볼 수 있음을 확인한 뒤
+        case 'mu_net_album':
+        case 'mu_net_artist':
+        case 'mu_net_cover':
+        case 'mu_net_lyrics':
+        case 'mu_net_track':   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 재생 중인 곡의 인터넷 정보(MusicBrainz 녹음 — 원래 앨범·발매일·종류·장르·그림)
+            $auth->requireLogin();
+            session_write_close();
+            $mnOk = $auth->canUseMedia('music');
+            $ml = new MediaLibrary($db, $storage, $auth);
+            $ml->allowStale = true;
+            $ml->allowEmpty = true;   // 목록 캐시가 없으면 여기서 라이브러리를 읽지 않음(465차 그림 요청과 같은 까닭)
+            $mnLib = $mnOk ? $ml->getLib((int)($_GET['lib'] ?? 0)) : null;
+            if ($mnLib && ((string)($mnLib['type'] ?? '') !== 'music' || !$ml->canSeeLib($mnLib))) $mnLib = null;
+            if ($action === 'mu_net_artist') {
+                $mnName = trim((string)($_GET['name'] ?? ''));
+                $mnSeen = false;
+                if ($mnLib && $mnName !== '' && mb_strlen($mnName) <= 200) {   // 볼 수 있는 앨범 가운데 이 가수가 있어야
+                    $mnN = MusicNet::norm($mnName);
+                    foreach ($ml->userItems($mnLib)['items'] as $it) { if (empty($it['various']) && MusicNet::norm((string)($it['artist'] ?? '')) === $mnN) { $mnSeen = true; break; } }
+                }
+                $mnR = $mnSeen ? MusicNet::artist($mnLib, $mnName) : null;
+                $result = ['success' => true, 'on' => MusicNet::on(), 'info' => ($mnR && !empty($mnR['ok'])) ? $mnR['d'] : null];
+                break;
+            }
+            $mnKey = (string)($_GET['key'] ?? '');
+            $mnAl = ($mnLib && preg_match('/^[0-9a-f]{16}$/', $mnKey)) ? $ml->detail($mnLib, $mnKey) : null;
+            if ($mnAl && ($mnAl['kind'] ?? '') !== 'album') $mnAl = null;
+            // ★ (2026-12-08 14:28, 472차 펜닐 요청) path 가 오면 이 앨범의 그 곡(볼 수 있는 곡만 — 상세가 거름)
+            $mnTr = null;
+            if ($mnAl && isset($_GET['path'])) {
+                foreach (($mnAl['tracks'] ?? []) as $t) { if ((string)($t['path'] ?? '') === (string)$_GET['path']) { $mnTr = $t; break; } }
+            }
+            $mnTrArtist = $mnTr ? (string)(($mnTr['artist'] ?? '') !== '' ? $mnTr['artist'] : ($mnAl['artist'] ?? '')) : '';
+            if ($action === 'mu_net_cover') {
+                $mnCk = isset($_GET['path']) ? ($mnTr ? MusicNet::recKey($mnTrArtist, (string)($mnTr['title'] ?? '')) : '') : 'al:' . $mnKey;
+                if ($mnAl && $mnCk !== '' && MusicNet::serveCover((int)$mnLib['id'], $mnCk)) exit;
+                http_response_code(404);
+                header('Content-Type: text/plain; charset=utf-8');
+                echo 'not found';
+                exit;
+            }
+            if (!$mnAl) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+            if ($action === 'mu_net_album') {
+                $mnR = MusicNet::album($mnLib, $mnAl);
+                $mnD = ($mnR && !empty($mnR['ok'])) ? $mnR['d'] : null;
+                if ($mnD && !empty($mnD['rgid'])) $mnD['cover'] = 'api.php?action=mu_net_cover&lib=' . (int)$mnLib['id'] . '&key=' . $mnKey . '&v=' . substr((string)$mnD['rgid'], 0, 8);
+                if ($mnD) unset($mnD['rgid']);
+                $result = ['success' => true, 'on' => MusicNet::on(), 'info' => $mnD];
+                break;
+            }
+            // mu_net_lyrics · mu_net_track — 이 앨범의 볼 수 있는 곡이어야(상세가 이미 거름)
+            if (!$mnTr) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+            if ($action === 'mu_net_track') {
+                $mnR = MusicNet::recording($mnLib, $mnTrArtist, (string)($mnTr['title'] ?? ''));
+                $mnD = ($mnR && !empty($mnR['ok'])) ? $mnR['d'] : null;
+                if ($mnD && !empty($mnD['rgid'])) $mnD['cover'] = 'api.php?action=mu_net_cover&lib=' . (int)$mnLib['id'] . '&key=' . $mnKey . '&path=' . rawurlencode((string)$mnTr['path']) . '&v=' . substr((string)$mnD['rgid'], 0, 8);
+                if ($mnD) unset($mnD['rgid']);
+                $result = ['success' => true, 'on' => MusicNet::on(), 'info' => $mnD];
+                break;
+            }
+            $mnDur = (int)round((float)($_GET['dur'] ?? 0));
+            if ($mnDur < 0 || $mnDur > 7200) $mnDur = 0;
+            $mnR = MusicNet::lyrics($mnTrArtist, (string)($mnTr['title'] ?? ''), (string)($mnTr['al'] ?? '') !== '' ? (string)$mnTr['al'] : (empty($mnAl['various']) ? (string)($mnAl['title'] ?? '') : ''), $mnDur);   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 곡 태그의 앨범이 있으면 그것(모음 폴더)
+            $result = ['success' => true, 'on' => MusicNet::on(), 'lyrics' => $mnR];
+            break;
+
+        // ★ (2026-12-08 08:36, 460차 펜닐 요청) 음악 앨범 그림 고르기 — 실제 관리자만. mu_art(GET 후보 목록) · mu_art_save(POST)
+        case 'mu_art':
+        case 'mu_art_save':
+            $auth->requireRealAdmin();
+            session_write_close();
+            $ml = new MediaLibrary($db, $storage, $auth);
+            $ml->allowStale = true;   // 옛 목록으로 바로(다시 읽기는 화면이 따로)
+            $muIn = $action === 'mu_art_save' ? (is_array($input) ? $input : []) : $_GET;
+            $muLib = $ml->getLib((int)($muIn['lib'] ?? 0));
+            if (!$muLib || ($muLib['type'] ?? '') !== 'music') { $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')]; break; }
+            if ($action === 'mu_art') {
+                $muC = $ml->albumArtChoices($muLib, (string)($muIn['key'] ?? ''));
+                $result = $muC === null ? ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')] : ['success' => true] + $muC;
+                break;
+            }
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $result = $ml->saveAlbumArt($muLib, (string)($muIn['key'] ?? ''), (string)($muIn['kind'] ?? ''), (string)($muIn['path'] ?? ''));
+            break;
+
+        case 'media_lib_save':
+        case 'media_sec_save':
+        case 'media_lib_delete':
+        case 'media_lib_rescan':
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            @set_time_limit(120);
+            $ml = new MediaLibrary($db, $storage, $auth);
+            if ($action === 'media_lib_save') { $result = $ml->saveLib(is_array($input) ? $input : []); break; }
+            if ($action === 'media_sec_save') { $result = $ml->saveSection((string)($input['section'] ?? ''), is_array($input) ? $input : []); break; }   // ★ (2026-12-08 07:56, 458차 펜닐 요청)
+            if ($action === 'media_lib_delete') { $result = $ml->deleteLib((int)($input['id'] ?? 0)); break; }
+            $mlLib = $ml->getLib((int)($input['id'] ?? 0));
+            if (!$mlLib) { $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')]; break; }
+            $mlC = $ml->scanned($mlLib, true);
+            $result = ['success' => true, 'count' => count($mlC['items']), 'truncated' => !empty($mlC['stat']['truncated']), 'pending' => !empty($mlC['stat']['walk_pending']) || !empty($mlC['stat']['tags_pending'])];   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 다 못 읽었으면 화면이 이어 읽음
+            break;
+
         // ★ (2026-10-04) 동영상 이어 보기(유튜브 방식, 펜닐 승인) — 사용자별 재생 위치(JsonDB 'video_progress', 사용자당 500개).
         //   기준(Plex·젤리핀·Kodi 조사): 1분 미만 영상은 저장 안 함(★ 2026-10-04 5분 → 1분, 펜닐 — 유튜브는 짧은 영상도 저장) · 5초 전이면 기록 지움(아직 안 봄 — ★ 2026-10-04 '5% 와 3분 중 짧은 쪽' → 10초 → 5초, 펜닐: 40분 영상은 2분 전에 끄면 저장 안 됐음) ·
         //   90% 넘으면 다 봄(기록 지움). 파일 크기가 다르면 다른 파일로 보고 이어 보지 않음. 보관함 파일은 화면이 보내지 않음.
@@ -17529,7 +18088,10 @@ try {
                 break;
             }
             $vpPos = min($vpPos, $vpDur);
-            $vpKeep = ($vpDur >= 60) && ($vpPos >= 5) && ($vpPos < 0.9 * $vpDur);
+            // ★ (2026-12-06 16:23, 411차 펜닐 요청) 기록 범위를 1%~99% 로 — 종전 '5초 이상 · 90% 미만'은 끝부분(엔딩 직전 등)에서 끄면 다 본 것으로 보고 기록을 지웠음.
+            //   이제 영상 길이의 1% 이상 99% 미만이면 기록, 1% 미만(아직 안 봄)·99% 이상(다 봄)·끝까지 재생(ended)이면 지움. 1분 미만 영상은 종전처럼 저장 안 함.
+            //   탐색기·미디어 플레이어가 함께 쓰는 서버 규칙(공유 페이지는 브라우저 저장이라 따로 — 그대로)
+            $vpKeep = ($vpDur >= 60) && ($vpPos >= 0.01 * $vpDur) && ($vpPos < 0.99 * $vpDur);
             $db->atomicUpdate('video_progress', function($data) use ($vpUser, $vpSid, $vpPath, $vpSize, $vpPos, $vpDur, $vpKeep) {
                 $data = array_values(array_filter($data, function($r) use ($vpUser, $vpSid, $vpPath) {
                     return !(((int)($r['user_id'] ?? 0) === (int)$vpUser) && ((int)($r['storage_id'] ?? 0) === $vpSid) && (($r['path'] ?? '') === $vpPath));

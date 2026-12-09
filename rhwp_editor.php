@@ -3,7 +3,7 @@ require_once __DIR__ . '/php_version_check.php';
 /**
  * rhwp-studio HWP 에디터 래퍼
  * https://github.com/edwardkim/rhwp
- * @rhwp_version 0.9.1
+ * @rhwp_version 0.9.2
  */
 
 require_once __DIR__ . '/config.php';
@@ -589,8 +589,8 @@ ob_start('fs_icon_convert_html');
   window.addEventListener('keydown', window.__rhwpEarlyKeydown, false);
   document.addEventListener('keydown', window.__rhwpEarlyKeydown, false);
   </script>
-  <script type="module" crossorigin src="index-BGsUSgOJ.js?v=<?php echo APP_VERSION; ?>"></script>
-  <link rel="stylesheet" crossorigin href="index-Bqn-gcq0.css?v=<?php echo APP_VERSION; ?>">
+  <script type="module" crossorigin src="index-DmuQUW9d.js?v=<?php echo APP_VERSION; ?>"></script>
+  <link rel="stylesheet" crossorigin href="index-CNe2P9v2.css?v=<?php echo APP_VERSION; ?>">
 <style>/* ★ (2026-10-26) 선 그림 아이콘(이모지 대신, 원본 api/FsIcons.php) — 글자색을 따름 */ .fs-ico{width:1.2em;height:1.2em;vertical-align:-0.2em;flex-shrink:0} .fs-ico-ok{color:#157347} .fs-ico-err{color:#c62828} .fs-ico-warn{color:#b45309} .tb-icon-text .fs-ico{display:block;width:18px;height:18px} .sb-highlight-icon .fs-ico{width:1em;height:1em}</style>
 </head>
 <body>
@@ -682,7 +682,16 @@ ob_start('fs_icon_convert_html');
           <div class="md-item" data-cmd="view:ctrl-mark"><span class="md-icon icon-ctrl-mark"></span><span class="md-label">조판 부호</span><span class="md-shortcut">Ctrl+G+C</span></div>
           <div class="md-item" data-cmd="view:para-mark"><span class="md-icon icon-para-mark"></span><span class="md-label">문단 부호</span></div>
           <div class="md-item" data-cmd="view:border-transparent"><span class="md-icon"></span><span class="md-label">투명 선</span></div>
-          <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label">잘림 보기</span></div><div class="md-item" data-cmd="view:toggle-grid"><span class="md-icon icon-grid"></span><span class="md-label">격자 보기</span></div>
+          <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label">잘림 보기</span></div><details class="md-sub md-memo-sub">
+            <summary>
+              <span class="md-label">메모</span><span class="md-arrow" aria-hidden="true">▶</span>
+            </summary>
+            <div class="md-sub-panel">
+              <button type="button" class="md-item" aria-pressed="false" data-cmd="view:memo-visibility"><span class="md-icon icon-comment"></span><span class="md-label">메모 보이기/숨기기</span></button>
+              <button type="button" class="md-item" aria-pressed="true" data-cmd="view:memo-guides"><span class="md-icon icon-comment"></span><span class="md-label">메모 안내선 표시</span></button>
+              <button type="button" class="md-item" data-cmd="view:memo-list"><span class="md-icon icon-comment"></span><span class="md-label">메모 내용 보기</span></button>
+            </div>
+          </details><div class="md-item" data-cmd="view:toggle-grid"><span class="md-icon icon-grid"></span><span class="md-label">격자 보기</span></div>
           <div class="md-item" data-cmd="view:grid-settings"><span class="md-icon icon-grid"></span><span class="md-label">격자 설정</span></div>
           <div class="md-sep"></div>
           <div class="md-sub">
@@ -720,8 +729,8 @@ ob_start('fs_icon_convert_html');
             </div>
           </div>
           <div class="md-item disabled" data-cmd="insert:para-band"><span class="md-icon"></span><span class="md-label">문단 띠</span></div>
-          <div class="md-sep"></div>
-          <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label">주석</span></div>
+          <div class="md-sep"></div><div class="md-item disabled" data-cmd="insert:memo-here"><span class="md-icon icon-comment"></span><span class="md-label">메모 넣기</span></div>
+          <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label">메모 내용 보기</span></div>
           <div class="md-item" data-cmd="insert:footnote"><span class="md-icon icon-footnote"></span><span class="md-label">각주</span></div>
           <div class="md-item disabled" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label">미주</span></div><div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label">미주 모양</span></div>
           <div class="md-sep"></div>

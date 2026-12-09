@@ -409,6 +409,66 @@ class Auth {
         return self::$user;
     }
     
+    /**
+     * ★ (2026-12-06 21:36, 420차 펜닐 요청) 미디어('video')·음악('music') 화면을 쓸 수 있는지 — 실제 관리자는 늘.
+     *   막히면 웹하드 왼쪽 메뉴에서 숨기고(app.js) media.php·music.php·api.php media_* 도 막음. 라이브러리 안 폴더 권한은 종전대로 따로 봄
+     *   ★ (2026-12-06 22:36, 421차 펜닐 요청) 사용자 편집 창 칸(사람마다 고치기 번거로움) 대신 미디어·음악 화면의 [라이브러리 관리] 창에서 한 번에:
+     *   data/media_access.json {video|music: {mode: all(모든 사용자)|admin(관리자만)|users(고른 사용자만), users: [번호…]}}. 없으면 '관리자만'(420차 결정 기본),
+     *   다만 420차 칸으로 켜 둔 사용자가 있으면 그 사람들을 '고른 사용자'로 이어받음(처음 저장할 때 파일로 남음)
+     */
+    public static function mediaAccessAll($db): array {
+        $s = $db->load('media_access');
+        $out = [];
+        foreach (['video', 'music', 'photo'] as $k) {   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진(갤러리) 추가
+            $v = is_array($s[$k] ?? null) ? $s[$k] : null;
+            if ($v !== null && in_array($v['mode'] ?? '', ['all', 'admin', 'users'], true)) {
+                $out[$k] = ['mode' => $v['mode'], 'users' => array_values(array_unique(array_map('intval', is_array($v['users'] ?? null) ? $v['users'] : [])))];
+                continue;
+            }
+            $ids = [];
+            foreach (($db->load('users') ?: []) as $u) if (is_array($u) && !empty($u[$k === 'music' ? 'music_access' : ($k === 'photo' ? 'photo_access' : 'media_access')])) $ids[] = (int)($u['id'] ?? 0);
+            $out[$k] = $ids ? ['mode' => 'users', 'users' => $ids] : ['mode' => 'admin', 'users' => []];
+        }
+        return $out;
+    }
+
+    /** ★ (2026-12-06 23:11, 424차 펜닐 요청) 관리자가 바꾼 메뉴 이름(비면 '' — 화면이 기본 '미디어'·'음악' / 'Media'·'Music') — data/media_settings.json names */
+    public static function mediaNames($db): array {
+        $s = $db->load('media_settings');
+        $n = is_array($s['names'] ?? null) ? $s['names'] : [];
+        $out = [];
+        foreach (['video', 'music', 'photo'] as $k) $out[$k] = is_scalar($n[$k] ?? null) ? mb_substr(trim((string)$n[$k]), 0, 20) : '';
+        return $out;
+    }
+
+    /** ★ (2026-12-06 23:11, 424차 펜닐 요청) 화면에 쓸 메뉴 이름 — 바꾼 이름, 없으면 기본 */
+    public static function mediaName($db, string $kind, string $lang = 'ko'): string {
+        $kind = self::mediaKind($kind);
+        $n = self::mediaNames($db)[$kind];
+        if ($n !== '') return $n;
+        if ($kind === 'photo') return $lang === 'en' ? 'Photos' : '사진';   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진(갤러리) 추가
+        return $kind === 'music' ? ($lang === 'en' ? 'Music' : '음악') : ($lang === 'en' ? 'Media' : '미디어');
+    }
+
+    /** ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진(갤러리) 추가 — 'video'·'music'·'photo' 중 하나로(그 밖은 'video') */
+    public static function mediaKind(string $kind): string {
+        return in_array($kind, ['music', 'photo'], true) ? $kind : 'video';
+    }
+
+    public static function mediaAccessFor($db, array $user, string $kind): bool {
+        if (empty($user['id'])) return false;
+        if (($user['role'] ?? '') === 'admin') return true;
+        $a = self::mediaAccessAll($db)[self::mediaKind($kind)];
+        if ($a['mode'] === 'all') return true;
+        if ($a['mode'] === 'users') return in_array((int)$user['id'], $a['users'], true);
+        return false;
+    }
+
+    public function canUseMedia(string $kind): bool {
+        $u = $this->getUser();
+        return $u ? self::mediaAccessFor($this->db, $u, $kind) : false;
+    }
+
     public function getUserId(): ?int {
         if (isset($_SESSION['user_id']) && !$this->sessionInstanceOk()) return null;   // ★ (2026-11-02 10:29, 42차 점검) isLoggedIn 과 같은 기준(다른 설치·앱의 user_id 는 이 설치의 사용자 번호로 쓰지 않음)
         return $_SESSION['user_id'] ?? null;

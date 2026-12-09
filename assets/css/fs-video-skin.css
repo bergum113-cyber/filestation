@@ -795,3 +795,10 @@ body.fsvs-active .fsvs-on .video-seek-overlay.show[data-chev="2"]::before { anim
 .fsvs-help-d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #e6e8f0; }
 /* ★ (2026-12-01 07:46, 376차) ⚙ › 화면 — 아이콘 없는 줄의 빈 아이콘 자리를 없애 명도·대비·채도·색상(−/+) 줄과 글자 시작을 맞춤. 다른 목록(자막 설정 등)은 그대로 */
 .fsvs-root .fsvs-menu.fsvs-pg-view .fsvs-mi:empty { display: none; }
+/* ★ (2026-12-06 15:25, 407차 펜닐 요청) 탐색기 동영상 플레이어 — 브라우저가 그리는 선택 테두리를 보이지 않게.
+   실측: Tab 으로 옮길 때 조작 줄 버튼·재생바·±5초·목록 단추에 흰/검은 초점 테두리(위 '키보드 사용자를 위해 그대로 둔다'던 것), 휴대폰은 누를 때
+   파란 누름 강조(영상·±5초·재생바·목록 단추 — 기본값이 남아 있었음). 미디어 플레이어(fs-media.css '.mx-player :focus')와 같게 끈다.
+   탐색기 미리보기 틀(.video-player-wrap)에만 — 공유 페이지(#player-wrap)·창 머리의 닫기·내려받기 단추는 그대로. 동작·키보드 조작은 바뀌지 않는다. */
+.video-player-wrap { -webkit-tap-highlight-color: transparent; }
+.video-player-wrap:focus, .video-player-wrap:focus-visible,
+.video-player-wrap :focus, .video-player-wrap :focus-visible { outline: none !important; }

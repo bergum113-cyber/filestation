@@ -55,6 +55,22 @@ class WebDAV {
         $logFile = defined('DATA_PATH') ? DATA_PATH . '/webdav_debug.log' : __DIR__ . '/../data/webdav_debug.log';
         // @file_put_contents($logFile, date('H:i:s') . " REQUEST: $method path='$path' uri='$uri'\n", FILE_APPEND);
         
+        // ★ (2026-12-07 23:34, 442차 펜닐 요청) 바꾸는 요청이 성공(2xx)하면 그 경로(이동·복사는 도착 경로도)가 든 라이브러리에 '바뀜' 표시 — WebDAV 는 작업 기록을 남기지 않아 따로
+        if (in_array($method, ['PUT', 'DELETE', 'MKCOL', 'MOVE', 'COPY'], true) && class_exists('MediaLibrary')) {
+            register_shutdown_function(function () use ($method, $path) {
+                try {
+                    $code = (int)http_response_code();
+                    if ($code < 200 || $code >= 300) return;
+                    $sp = $this->parsePath($path);
+                    if ($sp && empty($sp['is_root'])) MediaLibrary::changed((int)$sp['storage_id'], (string)$sp['relative_path']);
+                    if ($method === 'MOVE' || $method === 'COPY') {
+                        $du = parse_url((string)($_SERVER['HTTP_DESTINATION'] ?? ''), PHP_URL_PATH);
+                        $dp = $du ? $this->parsePath($this->getPathFromUri($du)) : null;
+                        if ($dp && empty($dp['is_root'])) MediaLibrary::changed((int)$dp['storage_id'], (string)$dp['relative_path']);
+                    }
+                } catch (\Throwable $e) {}
+            });
+        }
         switch ($method) {
             case 'PROPFIND':
                 $this->handlePropfind($path);

@@ -1470,7 +1470,8 @@ class FSAudioPlayer {
                         if (this._destroyed) return;
                         const track = this.playlist[this.currentIndex];
                         if (track) {
-                            this._updateMediaSession(track);
+                            // ★ (2026-12-08 09:17, 461차) 복귀 때는 값이 같아도 새로 설정(force) — 사람이 화면을 보고 있는 때라 깜빡임 걱정이 없다.
+                            this._updateMediaSession(track, true);
                             try {
                                 navigator.mediaSession.playbackState = a.paused ? 'paused' : 'playing';
                             } catch(e) {}
@@ -4359,7 +4360,9 @@ class FSAudioPlayer {
     }
 
     // ── Media Session (잠금화면/백그라운드 컨트롤) ──
-    _updateMediaSession(track) {
+    // ★ (2026-12-08 09:17, 461차) force=true 이면 값이 같아도 MediaMetadata 를 새로 만든다 — 탭으로 돌아올 때만 쓴다.
+    //   잠금화면에서 iOS 가 표지 그림만 버린 경우, 같은 값이라고 건너뛰면 곡이 바뀔 때까지 표지가 안 돌아왔다.
+    _updateMediaSession(track, force) {
         if (!('mediaSession' in navigator)) return;
         try {
             const artwork = [];
@@ -4461,7 +4464,7 @@ class FSAudioPlayer {
                 && (_prev.artwork && _prev.artwork[0] ? _prev.artwork[0].src : null)
                    === (artwork[0] ? artwork[0].src : null)
                 && !!navigator.mediaSession.metadata;
-            if (!_sameMeta) {
+            if (!_sameMeta || force) {
                 navigator.mediaSession.metadata = new MediaMetadata(metadataObj);
             }
             this._currentMetadata = metadataObj;

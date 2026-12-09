@@ -1817,6 +1817,57 @@ body {
     background: color-mix(in srgb, var(--sidebar-text) 12%, transparent);
     color: var(--sidebar-text);
 }
+/* ★ (2026-12-06 00:50, 397차 펜닐 요청) 사이드바 폴더 트리 — 스토리지 줄 오른쪽 위 ▸(펼치면 아래로), 폴더 줄은 깊이만큼 들여쓰기 + 왼쪽 ▸.
+   링크(a)가 아니라 단추라 테마 파일의 링크 규칙(a:hover 색 등)이 걸리지 않음. 색은 사이드바 글자색 기준(위 스토리지 선택과 같은 계열) */
+#storage-list > li { position: relative; }
+#storage-list .st-caret { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;
+    background: transparent; color: var(--sidebar-text); opacity: .55; cursor: pointer; flex: 0 0 auto; }
+#storage-list .st-caret .fs-ico { width: 14px; height: 14px; transition: transform .15s; }
+#storage-list .st-caret[aria-expanded="true"] .fs-ico { transform: rotate(90deg); }
+#storage-list .st-caret:hover { opacity: 1; background: color-mix(in srgb, var(--sidebar-text) 10%, transparent); }
+#storage-list .st-caret:focus-visible, #storage-list .st-folder:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+#storage-list .st-root-caret { position: absolute; top: 8px; right: 4px; }
+#storage-list > li > a[data-id] { padding-right: 30px; }
+#storage-list .st-children { list-style: none; margin: 2px 0 4px; padding: 0; }
+#storage-list .st-children[hidden] { display: none; }
+#storage-list .st-node { margin: 0; }
+#storage-list .st-row { display: flex; align-items: center; gap: 2px; padding-left: calc(4px + (var(--d, 1) - 1) * 14px); border-radius: 6px; }
+#storage-list .st-folder { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--sidebar-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+#storage-list .st-folder .fs-ico { width: 15px; height: 15px; flex: 0 0 auto; opacity: .8; }
+#storage-list .st-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { #storage-list .st-folder:hover { background: color-mix(in srgb, var(--sidebar-text) 6%, transparent); } }
+#storage-list .st-row.current .st-folder { background: rgba(128, 128, 128, 0.18); background: color-mix(in srgb, var(--sidebar-text) 12%, transparent); font-weight: 600; }
+/* ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 이동') 놓을 폴더 강조(목록 폴더 위 놓기와 같은 색) · 끄는 폴더는 흐리게 */
+#storage-list .st-row.drag-over, #storage-list > li > a[data-id].drag-over { background: rgba(33, 150, 243, .18); background: color-mix(in srgb, var(--fs-accent, #2196f3) 20%, transparent); outline: 2px dashed var(--fs-accent, #2196f3); outline-offset: -2px; }
+#storage-list .st-row.dragging { opacity: .5; }
+#storage-list .st-empty { list-style: none; font-size: 12px; color: var(--sidebar-text); opacity: .55; padding: 3px 6px 3px calc(30px + (var(--d, 1) - 1) * 14px); }
+#storage-list .st-err { opacity: .8; color: var(--fs-fg-danger, #c62828); }
+/* ★ (2026-12-06 01:12, 398차) 탐색기 폴더 권한 모달 — 사용자 줄마다 보기·읽기·쓰기(좁고 세로로) */
+#modal-folder-perm .modal-body { display: flex; flex-direction: column; gap: 8px; }
+.fpx-target { font-weight: 600; word-break: break-all; }
+.fpx-hint { font-size: 12px; color: var(--fs-text-3, #5f6368); line-height: 1.45; }
+.fpx-search { width: 100%; box-sizing: border-box; }
+.fpx-head, .fpx-row { display: grid; grid-template-columns: minmax(0, 1fr) 40px 40px 40px 28px; align-items: center; gap: 2px; }
+.fpx-head { font-size: 12px; color: var(--fs-text-3, #5f6368); padding: 0 6px; }
+.fpx-head span:not(:first-child) { text-align: center; }
+.fpx-list { border: 1px solid var(--fs-border, #e0e0e0); border-radius: 8px; max-height: 46vh; overflow-y: auto; }
+.fpx-row { padding: 6px; border-bottom: 1px solid var(--fs-border, #e0e0e0); }
+.fpx-row:last-child { border-bottom: 0; }
+.fpx-row.dirty { background: color-mix(in srgb, var(--primary, #1a73e8) 9%, transparent); }
+.fpx-row.locked { opacity: .55; }
+.fpx-user { display: flex; flex-direction: column; min-width: 0; }
+.fpx-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpx-role { font-style: normal; font-size: 11px; color: var(--fs-text-3, #5f6368); }
+.fpx-state { font-size: 11px; color: var(--fs-text-3, #5f6368); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpx-c { display: flex; justify-content: center; }
+.fpx-c input { width: 17px; height: 17px; margin: 0; cursor: pointer; }
+.fpx-del { background: none; border: 0; font-size: 18px; line-height: 1; cursor: pointer; color: var(--fs-text-3, #5f6368); padding: 2px 6px; border-radius: 6px; }
+.fpx-del:hover { color: var(--fs-fg-danger, #c62828); background: color-mix(in srgb, var(--fs-fg-danger, #c62828) 10%, transparent); }
+.fpx-msg { padding: 10px; font-size: 12px; color: var(--fs-text-3, #5f6368); }
+.fpx-err { color: var(--fs-fg-danger, #c62828); }
+.fpx-sub { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; line-height: 1.45; cursor: pointer; }
+.fpx-sub input { margin-top: 2px; flex: none; }
 @media (hover: hover) {
     #storage-list a.active:hover {
         background: rgba(128, 128, 128, 0.24);
@@ -18195,3 +18246,15 @@ body.is-mobile #breadcrumb .bc-tools { display: none; }
 #modal-security #country-codes-list.cc-off .country-btn,
 #modal-security #country-codes-list.cc-off #country-clear-all { opacity: .45; cursor: not-allowed; }
 @media (max-width: 480px) { #modal-security .country-codes-header .cc-sub { display: none; } }
+
+/* ★ (2026-12-08 13:47, 468차 펜닐 요청) 이미지 정보(EXIF 창·자세한 정보) 위치 칸 — 사진 화면 .ph-map(fs-media.css)과 같은 모양. 색은 테마 글자색을 따름 */
+.fs-gpsmap { margin: 10px 0 6px; }
+.fs-gpsmap-h { font-weight: 600; margin-bottom: 6px; color: var(--fs-text-3, #888); }
+.fs-gpsmap-box { position: relative; display: block; height: 150px; overflow: hidden; border-radius: 8px; background: rgba(128,128,128,.18); }
+.fs-gpsmap-box img { position: absolute; width: 256px; height: 256px; max-width: none; user-select: none; }
+.fs-gpsmap-pin { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #e5484d; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.fs-gpsmap-ft { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
+.fs-gpsmap-ft span { display: flex; gap: 12px; }
+.fs-gpsmap-ft a { color: var(--fs-fg-info, #2196F3); }
+.fs-gpsmap-ft small { color: var(--fs-text-3, #888); font-size: 11px; }
+.fs-gpsmap-ft small a { color: inherit; }

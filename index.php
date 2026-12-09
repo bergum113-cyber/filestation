@@ -32,7 +32,7 @@ header('Referrer-Policy: strict-origin-when-cross-origin');
 // 'unsafe-inline'은 현재 인라인 스크립트/스타일 사용으로 필요, 추후 제거 권장
 // 'wasm-unsafe-eval': rhwp_viewer.php / rhwp_editor.php 의 HWP/HWPX 뷰어·편집기 WASM 로드 위해 필요 (펜닐 v5.8.1e)
 //   ※ 'unsafe-eval'(JS eval) 보다 훨씬 제한적 — WebAssembly 모듈 컴파일/인스턴스화만 허용
-header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: https://cdnjs.cloudflare.com; media-src 'self' blob: data:; frame-src 'self' blob:; frame-ancestors 'self'; worker-src 'self' blob:;");
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' blob: https://cdnjs.cloudflare.com; media-src 'self' blob: data:; frame-src 'self' blob:; frame-ancestors 'self'; worker-src 'self' blob:;");
 
 $auth = new Auth();
 // ★ (2026-11-17 14:00, 326차) SSO 실패 문구는 api.php fsSsoErrorRedirect 가 세션에 넣은 것만(한 번 보이고 지움) — 주소(?sso_error=)의 글은 보이지 않음
@@ -561,6 +561,9 @@ ob_start('fs_icon_convert_html');
                             <li><a href="#" id="menu-my-ishares"><?= fsi('user-plus') ?> <?php echo $currentLang === 'en' ? 'My User Shares' : '내 사용자 공유'; ?><span id="my-ishares-badge" class="menu-badge" style="display:none;">0</span></a></li>
                             <li><a href="#" id="menu-shared-with-me"><?= fsi('inbox') ?> <?php echo $currentLang === 'en' ? 'Shared with Me' : '나에게 공유됨'; ?><span id="shared-with-me-badge" class="menu-badge" style="display:none;">0</span></a></li>
                             <li><a href="#" id="menu-my-trash"><?= fsi('trash') ?> <?php echo $currentLang === 'en' ? 'My Trash' : '내 휴지통'; ?></a></li>
+                            <li id="menu-media-item" style="display:none;"><a href="media.php" id="menu-media"><?= fsi('film') ?> <?php echo htmlspecialchars(Auth::mediaName(JsonDB::getInstance(), 'video', $currentLang), ENT_QUOTES, 'UTF-8'); /* ★ (2026-12-06 23:11, 424차 펜닐 요청) 관리자가 바꾼 이름 */ ?></a></li><!-- ★ (2026-12-06 11:31, 401차) 미디어 보기(동영상 라이브러리) 화면으로 -->
+                            <li id="menu-music-item" style="display:none;"><a href="music.php" id="menu-music"><?= fsi('music') ?> <?php echo htmlspecialchars(Auth::mediaName(JsonDB::getInstance(), 'music', $currentLang), ENT_QUOTES, 'UTF-8'); ?></a></li><!-- ★ (2026-12-06 17:52, 414차 펜닐 요청) 음악 라이브러리 화면(미디어와 따로) -->
+                            <li id="menu-photo-item" style="display:none;"><a href="gallery.php" id="menu-photo"><?= fsi('image') ?> <?php echo htmlspecialchars(Auth::mediaName(JsonDB::getInstance(), 'photo', $currentLang), ENT_QUOTES, 'UTF-8'); ?></a></li><!-- ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진(갤러리) 화면 -->
                             <li id="menu-webdav-item" style="display:none;"><a href="#" id="menu-webdav"><?= fsi('globe') ?> <?php echo $currentLang === 'en' ? 'WebDAV Guide' : 'WebDAV 접속 안내'; ?></a></li>
                         </ul>
                         
@@ -592,6 +595,7 @@ ob_start('fs_icon_convert_html');
                                 <li><a href="#" id="menu-users"><?= fsi('users') ?> <?php _e('user_management'); ?></a></li>
                                 <li><a href="#" id="menu-roles"><?= fsi('tag') ?> <?php echo $currentLang === 'en' ? 'Role Management' : '역할 관리'; ?></a></li>
                                 <li><a href="#" id="menu-deleted-users"><?= fsi('user-x') ?> <?php echo $currentLang === 'en' ? 'Deleted Users' : '탈퇴/삭제 기록'; ?></a></li>
+                                <li><a href="#" id="menu-media-access"><?= fsi('film') ?> <?php echo $currentLang === 'en' ? 'Media/Music/Photo Settings' : '미디어·음악·사진 설정'; /* ★ (2026-12-07 09:23, 429차 펜닐 요청) */ ?></a></li><!-- ★ (2026-12-06 22:46, 422차 펜닐 요청) 왼쪽 메뉴 '미디어'·'음악'을 쓸 사람(실제 관리자만) · ★ (2026-12-06 23:11, 424차 펜닐 요청) 메뉴 이름도 여기서 → '설정' -->
                                 <li class="menu-group-label"><?php echo $currentLang === 'en' ? 'Storage/Files' : '스토리지/파일'; ?></li>
                                 <li><a href="#" id="menu-storages"><?= fsi('hard-drive') ?> <?php _e('storage_management'); ?></a></li>
                                 <li><a href="#" id="menu-shares"><?= fsi('link') ?> <?php echo $currentLang === 'en' ? 'Share Management' : '공유 관리'; ?><span id="all-shares-badge" class="menu-badge" style="display:none;">0</span></a></li>
@@ -731,6 +735,7 @@ ob_start('fs_icon_convert_html');
                                     <div class="action-option" data-action="rename"><?= fsi('edit') ?> <?php _e('rename'); ?></div>
                                     <div class="action-option" data-action="versions"><?= fsi('history') ?> <?php echo $currentLang === 'en' ? 'Previous Versions' : '이전 버전'; ?></div>
                                     <div class="action-option" data-action="info"><?= fsi('info') ?> <?php _e('info'); ?></div>
+                                    <div class="action-option" data-action="folder-perm"><?= fsi('shield') ?> <?php echo $currentLang === 'en' ? 'Folder Permissions' : '폴더 권한'; ?></div>
                                     <div class="action-divider"></div>
                                     <div class="action-option danger" data-action="delete"><?= fsi('trash') ?> <?php _e('delete'); ?></div>
                                 </div>
@@ -948,6 +953,26 @@ ob_start('fs_icon_convert_html');
                 </div>
             </div>
             
+            <!-- ★ (2026-12-06 01:12, 398차) 폴더 권한 모달 — 탐색기에서 고른 폴더(여러 개 가능)의 사용자별 보기·읽기·쓰기. 저장해도 닫지 않음 -->
+            <div id="modal-folder-perm" class="modal" style="display:none;">
+                <div class="modal-header">
+                    <h2><?php echo $currentLang === 'en' ? 'Folder Permissions' : '폴더 권한'; ?></h2>
+                    <button class="modal-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <div id="fpx-target" class="fpx-target"></div>
+                    <div class="fpx-hint"><?php echo $currentLang === 'en' ? 'Applies to all subfolders too. Files follow their folder. Cannot grant more than the storage permission.' : '하위 폴더에도 그대로 적용됩니다. 파일은 들어 있는 폴더 권한을 따르며, 스토리지 권한보다 넓게 줄 수는 없습니다.'; ?></div>
+                    <input type="text" id="fpx-search" class="fpx-search" autocomplete="off" placeholder="<?php echo $currentLang === 'en' ? 'Find user' : '사용자 찾기'; ?>">
+                    <div class="fpx-head"><span><?php echo $currentLang === 'en' ? 'User' : '사용자'; ?></span><span><?php echo $currentLang === 'en' ? 'View' : '보기'; ?></span><span><?php echo $currentLang === 'en' ? 'Read' : '읽기'; ?></span><span><?php echo $currentLang === 'en' ? 'Write' : '쓰기'; ?></span><span></span></div>
+                    <div id="fpx-list" class="fpx-list"></div>
+                    <label class="fpx-sub"><input type="checkbox" id="fpx-clear-sub"> <span><?php echo $currentLang === 'en' ? 'Also remove separate rules on subfolders for changed users (match this setting)' : '바꾼 사용자의 하위 폴더 개별 규칙도 지우고 이 권한으로 맞춤'; ?></span></label>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn" onclick="closeModal()"><?php echo $currentLang === 'en' ? 'Close' : '닫기'; ?></button>
+                    <button class="btn btn-primary" id="fpx-save"><?php echo $currentLang === 'en' ? 'Save' : '저장'; ?></button>
+                </div>
+            </div>
+
             <!-- E2E 암호화 폴더 생성 모달 -->
             <div id="modal-vault-create" class="modal" style="display:none;">
                 <div class="modal-header">
@@ -1891,6 +1916,22 @@ password=mypass</pre>
             </div>
             
             <!-- QoS 속도 제한 모달 -->
+            <?php /* ★ (2026-12-06 22:46, 422차 펜닐 요청) 미디어·음악 사용 권한 — 왼쪽 메뉴의 '미디어'·'음악'을 쓸 수 있는 사람(모든 사용자 / 관리자만 / 고른 사용자만). 저장해도 창은 그대로 */ ?>
+            <div id="modal-media-access" class="modal" style="display:none;">
+                <div class="modal-header">
+                    <h2><?= fsi('film') ?> <?php echo $currentLang === 'en' ? 'Media/Music/Photo Settings' : '미디어·음악·사진 설정'; /* ★ (2026-12-07 09:23, 429차 펜닐 요청) */ ?></h2>
+                    <button class="modal-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="setting-desc"><?php echo $currentLang === 'en' ? 'Menu names and who can use the Media, Music and Photos menus. Leave a name empty for the default. Admin accounts can always use them; the menu is hidden for people who cannot. Folder permissions inside each library still apply.' : '왼쪽 메뉴의 미디어·음악·사진 이름과 쓸 수 있는 사람입니다. 이름을 비우면 기본 이름. 관리자 계정은 늘 쓸 수 있고, 쓸 수 없는 사람에게는 메뉴가 숨겨집니다. 라이브러리 안 폴더 권한은 따로 적용됩니다.'; ?></p>
+                    <div id="media-access-body"></div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn" onclick="closeModal()"><?php echo $currentLang === 'en' ? 'Cancel' : '취소'; ?></button>
+                    <button class="btn btn-primary" id="btn-save-media-access"><?php echo $currentLang === 'en' ? 'Save' : '저장'; ?></button>
+                </div>
+            </div>
+
             <div id="modal-qos" class="modal modal-lg" style="display:none;">
                 <div class="modal-header">
                     <h2>⚡ <?php echo $currentLang === 'en' ? 'Speed Limit Settings' : '속도 제한 설정'; ?></h2>
@@ -5919,6 +5960,7 @@ AuthNegotiateDelegateAllowlist: *.your.domain.com</pre>
                 <li data-action="rename"><?= fsi('edit') ?> <?php _e('rename'); ?></li>
                 <li data-action="versions"><?= fsi('history') ?> <?php echo $currentLang === 'en' ? 'Previous Versions' : '이전 버전'; ?></li>
                 <li data-action="info"><?= fsi('info') ?> <?php _e('info'); ?></li>
+                <li data-action="folder-perm"><?= fsi('shield') ?> <?php echo $currentLang === 'en' ? 'Folder Permissions' : '폴더 권한'; ?></li><?php /* ★ (2026-12-06 01:12, 398차) 탐색기에서 폴더 권한 — 관리자·스토리지 관리 부관리자만 보임(app.js _fpxCan) */ ?>
                 <li class="divider"></li>
                 <li data-action="delete" class="danger"><?= fsi('trash') ?> <?php _e('delete'); ?></li>
                 <!-- 빈 공간 우클릭 시 -->
@@ -5934,6 +5976,7 @@ AuthNegotiateDelegateAllowlist: *.your.domain.com</pre>
                 <li data-action="upload-file"><?= fsi('upload') ?> <?php echo $currentLang === 'en' ? 'Upload Files' : '파일 업로드'; ?></li>
                 <li data-action="upload-folder"><?= fsi('folder-open') ?> <?php echo $currentLang === 'en' ? 'Upload Folder' : '폴더 업로드'; ?></li>
                 <li data-action="refresh"><?= fsi('refresh') ?> <?php _e('refresh'); ?></li>
+                <li data-action="folder-perm-here"><?= fsi('shield') ?> <?php echo $currentLang === 'en' ? 'This Folder\'s Permissions' : '이 폴더 권한'; ?></li>
             </ul>
         </div>
         

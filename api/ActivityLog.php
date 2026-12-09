@@ -58,7 +58,17 @@ class ActivityLog {
             'created_at' => date('Y-m-d H:i:s')
         ];
         
-        return $this->db->insert('activity_logs', $logEntry, 10000);
+        $logId = $this->db->insert('activity_logs', $logEntry, 10000);
+        // ★ (2026-12-07 23:34, 442차 펜닐 요청) 파일이 바뀌는 기록이면 그 경로가 든 미디어·음악·사진 라이브러리에 '바뀜' 표시(폴더는 읽지 않음) — 이동·복사는 대상('→ 스토리지이름:경로')도
+        if (!empty($logEntry['storage_id']) && in_array($type, [self::TYPE_UPLOAD, self::TYPE_DELETE, self::TYPE_CREATE_FOLDER, self::TYPE_RENAME, self::TYPE_MOVE, self::TYPE_COPY, self::TYPE_EXTRACT, self::TYPE_RESTORE, self::TYPE_EXIF_STRIP], true) && class_exists('MediaLibrary')) {
+            try {
+                if ($type !== self::TYPE_COPY) MediaLibrary::changed((int)$logEntry['storage_id'], (string)($logEntry['path'] ?? ''));   // 복사는 원본이 그대로라 대상만
+                if (($type === self::TYPE_MOVE || $type === self::TYPE_COPY) && preg_match('/^→ (.*):([^:]*)$/su', (string)($logEntry['details'] ?? ''), $mm) && class_exists('JsonDB')) {
+                    foreach (JsonDB::getInstance()->load('storages') as $st) if ((string)($st['name'] ?? '') === $mm[1]) MediaLibrary::changed((int)($st['id'] ?? 0), $mm[2]);
+                }
+            } catch (\Throwable $e) {}
+        }
+        return $logId;
     }
     
     /**

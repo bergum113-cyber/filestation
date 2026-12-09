@@ -3711,6 +3711,29 @@ class FileManager {
         $this->sendThumbnail($cachePath);       // 그래도 없으면 sendThumbnail 이 404
     }
 
+    /**
+     * ★ (2026-12-09 00:40, 491차 펜닐 요청 '재생중에 원하는 위치를 썸네일로 — 목록·상세 2곳') 정한 시각의 장면을 큰 JPEG 한 장으로(폭 960, 정확 탐색) — 미디어 '이 장면을 썸네일로'.
+     *   재생바 미리보기(videoFrameFile)와 같은 ffmpeg 찾기·윈도 한글 경로 처리. 경로 확인은 부르는 쪽(MediaLibrary::frameSource)이 함. 성공하면 true
+     */
+    public function makeFrameJpeg(string $fullPath, float $t, string $outPath): bool {
+        $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
+        if (!in_array($ext, self::FRAME_VIDEO_EXTS, true) || !is_file($fullPath)) return false;
+        if (!is_finite($t) || $t < 0) $t = 0;
+        if ($t > 360000) return false;
+        $ffmpeg = $this->findFfmpeg();
+        if (!$ffmpeg) return false;
+        $src = $fullPath;
+        if (PHP_OS_FAMILY === 'Windows') { $short = $this->getWindowsShortPath($fullPath); if ($short) $src = $short; }
+        $tmp = $outPath . '.' . getmypid() . '.tmp.jpg';
+        $cmd = escapeshellarg($ffmpeg) . ' -hide_banner -loglevel error -nostdin -ss ' . sprintf('%.3f', $t) . ' -analyzeduration 1000000 -probesize 1000000 -an -sn -dn -i ' . $this->escapeShellPath($src)
+             . ' -frames:v 1 -vf "scale=960:-2" -q:v 3 ' . $this->escapeShellPath($tmp) . ' -y 2>&1';
+        $out = [];
+        @exec($cmd, $out, $ret);
+        if ($ret !== 0 || !is_file($tmp) || (int)@filesize($tmp) < 200) { @unlink($tmp); return false; }
+        if (!@rename($tmp, $outPath)) { @unlink($outPath); if (!@rename($tmp, $outPath)) { @unlink($tmp); return false; } }
+        return true;
+    }
+
     /** ★ (2026-10-02) 재생바 미리보기가 받는 동영상 확장자(한 장·묶음 공용) */
     private const FRAME_VIDEO_EXTS = ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', '3gp', 'ogv'];
 
@@ -21076,8 +21099,8 @@ class FileManager {
         }
         
         $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
-        // 지원 확장자 체크 (MP3만, 확장 가능)
-        if (!in_array($ext, ['mp3'])) {
+        // 지원 확장자 체크 — ★ (2026-12-08 00:36, 452차) MP3(ID3 APIC) + FLAC·OGG·Opus·M4A(AudioTags::cover). 웹하드 플레이어·공유 페이지는 종전대로 MP3 만 요청함
+        if (!in_array($ext, ['mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'm4b'], true)) {
             http_response_code(404);
             exit;
         }
@@ -21165,7 +21188,7 @@ class FileManager {
         }
         
         // 캐시 없음 → ID3v2에서 APIC 추출
-        $cover = $this->extractID3v2Cover($fullPath);
+        $cover = $ext === 'mp3' ? $this->extractID3v2Cover($fullPath) : (class_exists('AudioTags') ? AudioTags::cover($fullPath, $ext) : null);   // ★ (2026-12-08 00:36, 452차) MP3 밖은 AudioTags
         if ($cover && !preg_match('/^image\/(jpe?g|pjpeg|png|x-png|gif|webp|bmp|x-ms-bmp|avif|heic|heif)$/i', (string)($cover['mime'] ?? ''))) $cover = null;   // ★ (2026-10-30 01:54, 26차 점검) SVG 등 그림 아닌 형식은 커버 없음으로
         if (!$cover) {
             // ★ (2026-11-01 11:43, 39차 점검) extractID3v2Cover 는 파일 열기 실패(윈도우 백신·다른 프로그램 잠금)도 null 이라 일시 실패가 '표지 없음'으로
@@ -21736,7 +21759,7 @@ class FileManager {
         if (!$this->isPathSafe($basePath, $fullPath)) return null;
         
         $ext = strtolower(pathinfo($fullPath, PATHINFO_EXTENSION));
-        $audioExts = ['mp3', 'm4a', 'flac', 'ogg', 'wav', 'aac', 'opus', 'ape', 'alac', 'aiff'];
+        $audioExts = ['mp3', 'm4a', 'flac', 'ogg', 'wav', 'aac', 'opus', 'ape', 'alac', 'aiff', 'm4b', 'oga', 'weba'];   // ★ (2026-12-07 22:30, 432차 재검토) m4b·oga·weba — 음악 화면은 이 형식도 곡으로 보여 '가사' 칸 표시가 붙는데 여기서 막혀 '가사 없음'(재현: .m4b 안 가사·.oga 옆 .lrc)
         if (!in_array($ext, $audioExts)) return null;
         
         $dir = dirname($fullPath);
@@ -21778,7 +21801,16 @@ class FileManager {
                 return ['source' => 'uslt', 'text' => $uslt['text'], 'synced' => false, 'language' => $uslt['language']];
             }
         }
-        
+
+        // ★ (2026-12-07 22:19, 431차 펜닐 제보) 3-1. FLAC·OGG·Opus(Vorbis LYRICS·UNSYNCEDLYRICS) · M4A(©lyr) 안 가사 — 종전엔 MP3 만 봐서 이 형식에 든 가사는 '가사 없음'
+        if (in_array($ext, ['flac', 'ogg', 'oga', 'opus', 'm4a', 'm4b'], true) && class_exists('AudioTags')) {   // ★ (2026-12-07 22:30, 432차 재검토) oga·m4b
+            $tagLyr = AudioTags::lyrics($fullPath, $ext);
+            if ($tagLyr !== '') {
+                $synced = preg_match('/^\s*\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/m', $tagLyr) === 1;
+                return ['source' => 'tag', 'text' => $tagLyr, 'synced' => $synced];
+            }
+        }
+
         // 4. TXT 파일 (정확 매칭)
         $txtPath = $dir . DIRECTORY_SEPARATOR . $baseName . '.txt';
         if (!file_exists($txtPath) && ($_txTwin = $this->nfcTwinPath($txtPath)) !== null) $txtPath = $_txTwin;   // ★ (2026-11-02 09:03, 41차 점검) 위 LRC 와 같음

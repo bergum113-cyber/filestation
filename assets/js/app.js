@@ -2221,6 +2221,7 @@ class FSAudioPlayer {
                     });
                 }
             };
+            this._msHandlers = _msHandlers;   // ★ (2026-12-09 08:54, 504차 펜닐 제보 '아이폰 잠금화면이 10초 뒤로·앞으로 대신 이전·다음 곡(회색)으로 바뀌고 진행 막대가 안 됨' · 사진) 강한 재획득 뒤 다시 등록할 때 같은 처리기를 씀(_reacquireMediaSession)
             const _msOk = [], _msFail = {};
             Object.keys(_msHandlers).forEach((_act) => {
                 try {
@@ -2389,6 +2390,13 @@ class FSAudioPlayer {
                 if (!document.hidden) {
                     const _stillPlaying = !!(this.audio && !this.audio.paused && !this.audio.ended);
                     if (!_stillPlaying) this._needsHardReacq = true;
+                    // ★ (2026-12-09 08:00, 501차 펜닐 제보 '아이폰 잠금화면에서 끌어서 다음 곡이 안 넘어가고, 일시정지했다 재생하니 넘어감' · 12-09 07:46~07:48 로그)
+                    //   [원인] 예약은 '복귀 후 첫 재생'에서 써야 하는데, 잠긴 동안 곡이 바뀌면 '이 곡은 잡았음'(_reacqDoneFor)이 다시 서 있어
+                    //   복귀 후 같은 곡을 재생할 때 다시 잡기를 건너뜀 → 예약이 남았다가 **나중에 화면이 꺼진 채 곡이 넘어갈 때** 강한 재획득이 됨
+                    //   (로그: 07:46:15 복귀(멈춤)·예약 → 07:46:16 같은 곡 재생(건너뜀) → 07:48:02 잠긴 채 곡 넘김 hard=true → 25초 동안 끌기 무반응 →
+                    //   일시정지·재생 뒤 됨 — 09-23 에 적은 '강한 재획득 뒤 탐색 막힘'과 같음). 시험 재현 같음
+                    //   → 예약할 때 그 표시도 풀어 복귀 후 첫 재생에서 바로 다시 잡음(원래 설계 — 위 '트랙당 1회 가드를 푼다'와 같은 뜻)
+                    if (!_stillPlaying) this._reacqDoneFor = null;
                     this._msLog('vis_hard', { scheduled: !_stillPlaying, playing: _stillPlaying });
                 }
                 // ★ (2026-08-20) 미복원 세션 즉시 복구
@@ -2406,7 +2414,8 @@ class FSAudioPlayer {
                         if (this._destroyed) return;
                         const track = this.playlist[this.currentIndex];
                         if (track) {
-                            this._updateMediaSession(track);
+                            // ★ (2026-12-08 09:17, 461차) 복귀 때는 값이 같아도 새로 설정(force) — 사람이 화면을 보고 있는 때라 깜빡임 걱정이 없다.
+                            this._updateMediaSession(track, true);
                             try {
                                 navigator.mediaSession.playbackState = a.paused ? 'paused' : 'playing';
                             } catch(e) {}
@@ -5494,6 +5503,36 @@ class FSAudioPlayer {
         };
     }
 
+    // ★ (2026-12-08 09:31, 462차 진단) 잠금화면 표지 그림을 페이지에서 한 번 받아 보고 결과를 기록(진단 전용 — 잠금화면 동작에는 영향 없음).
+    //   주소 끝에 _pr=시각 을 붙여 캐시가 아니라 실제 망으로 받게 한다 → '그 순간 서버에서 그림을 받을 수 있었나'를 본다.
+    //   서버 기록의 srv_audio_cover 중 _pr 가 없는 것이 iOS 가 잠금화면용으로 직접 받으러 온 요청이다.
+    _msArtProbe(src, why) {
+        try {
+            if (typeof App === 'undefined' || !App._debugLog || App._debugLogDisabled) return;
+            src = String(src || '');
+            if (!src || src.indexOf('blob:') === 0 || src.indexOf('audio_cover') < 0) return;
+            const t0 = Date.now();
+            const img = new Image();
+            let done = false, to = null;
+            const fin = (ok, extra) => {
+                if (done) return;
+                done = true;
+                clearTimeout(to);
+                img.onload = img.onerror = null;
+                this._msLog('art_probe', Object.assign({
+                    why: why, ok: ok, ms: Date.now() - t0, w: img.naturalWidth || 0,
+                    v: (src.match(/[?&]v=([^&]+)/) || [])[1] || '',
+                    p: decodeURIComponent(((src.match(/[?&]path=([^&]+)/) || [])[1] || '')).slice(-16),   // 서버 기록 p 와 맞춰 보는 값
+                    bust: src.indexOf('_ms=') >= 0
+                }, extra || {}));
+            };
+            to = setTimeout(() => fin(false, { timeout: true }), 15000);
+            img.onload = () => fin(true);
+            img.onerror = () => fin(false);
+            img.src = src + (src.indexOf('?') >= 0 ? '&' : '?') + '_pr=' + t0;
+        } catch (e) {}
+    }
+
     _msLog(event, extra, throttleMs) {
         try {
             if (typeof App === 'undefined' || !App._debugLog) return;
@@ -5636,6 +5675,18 @@ class FSAudioPlayer {
                 try {
                     ms.playbackState = (this.audio && !this.audio.paused) ? 'playing' : 'paused';
                 } catch(e) {}
+                // ★ (2026-12-09 08:54, 504차 펜닐 제보 '아이폰 잠금화면이 10초 뒤로·앞으로 대신 이전·다음 곡(회색)으로 바뀌고 진행 막대가 안 됨' · 사진)
+                //   [원인] 강한 재획득(metadata=null · playbackState='none')으로 세션을 비우면 iOS 가 잠금화면 단추 구성까지 버림 — 10초 뒤로·앞으로·끌기가
+                //   사라지고 기본 ◀◀▶▶(이전·다음 곡)과 회색 진행 막대가 됨(README 09-22 '회색 ◀◀▶▶'). 위치(아래)를 다시 보내도 풀리지 않았고(12-09 07:48 로그 psPushed:true
+                //   인데 25초 끌기 무반응), 일시정지→재생을 해야 풀렸음 = 재생 상태가 바뀔 때 iOS(WebKit)가 단추 구성을 다시 계산함.
+                //   501차에서 강한 재획득을 '복귀 후 첫 재생'으로 옮기며 '잠금화면에서 멈춤 → 화면 켜서 재생'마다 생기게 됨(제 수정의 영향).
+                //   → 세션을 되살릴 때 잠금화면 단추를 같은 처리기로 **다시 등록**해 단추 구성을 다시 계산하게 함(놓지 않고 덮어쓰기만 — 위 '핸들러는 건드리지 않는다'의 걱정인 해제는 하지 않음).
+                //   강한 재획득일 때만(평범한 곡 전환은 종전 그대로)
+                if (_hard && this._msHandlers) {
+                    const _reOk = [];
+                    Object.keys(this._msHandlers).forEach((_act) => { try { ms.setActionHandler(_act, this._msHandlers[_act]); _reOk.push(_act); } catch (e) {} });
+                    this._msLog('reacquire_handlers', { n: _reOk.length });
+                }
                 // ★ (2026-09-23) 위치(positionState)도 함께 되살린다 — 잠금화면 탐색이 막히던 근본 원인.
                 //   [원인] 강한 재획득은 metadata=null · playbackState='none' 으로 세션을 비우는데,
                 //   이때 iOS 가 위치 정보까지 지운다. 여기서 메타데이터와 재생 상태는 복원했지만
@@ -5694,7 +5745,9 @@ class FSAudioPlayer {
     }
 
     // ── Media Session (잠금화면/백그라운드 컨트롤) ──
-    _updateMediaSession(track) {
+    // ★ (2026-12-08 09:17, 461차) force=true 이면 값이 같아도 MediaMetadata 를 새로 만든다 — 탭으로 돌아올 때만 쓴다.
+    //   잠금화면에서 iOS 가 표지 그림만 버린 경우, 같은 값이라고 건너뛰면 곡이 바뀔 때까지 표지가 안 돌아왔다.
+    _updateMediaSession(track, force) {
         if (!('mediaSession' in navigator)) return;
         try {
             const artwork = [];
@@ -5831,16 +5884,24 @@ class FSAudioPlayer {
                 && (_prev.artwork && _prev.artwork[0] ? _prev.artwork[0].src : null)
                    === (artwork[0] ? artwork[0].src : null)
                 && !!navigator.mediaSession.metadata;   // 세션이 비어 있으면 반드시 다시 설정
-            if (!_sameMeta) {
+            if (!_sameMeta || force) {
                 navigator.mediaSession.metadata = new MediaMetadata(metadataObj);
                 this._msMetaSetAt = Date.now();   // ★ (2026-11-25) 백그라운드 2초 재설정 기준
             }
+            // ★ (2026-12-08 09:31, 462차 진단) 잠금화면 표지가 사라지는 순간을 기록으로 보려고 — 동작은 바꾸지 않는다.
+            //   새 MediaMetadata 를 만들면 iOS 가 표지 그림을 다시 받는데, 그 성공 여부는 웹페이지가 알 수 없다.
+            //   그래서 화면에 안 보일 때(잠금·다른 앱)와 탭 복귀 강제 재설정 때, 같은 그림을 페이지에서도 한 번 받아 보고
+            //   그 순간 망이 됐는지·걸린 시간을 남긴다(ms_art_probe). 진단 기록이 꺼져 있으면(debug_logs 폴더 없음) 아무것도 안 한다.
+            const _fresh = !_sameMeta || !!force;
+            if (_fresh && (document.hidden || force) && artwork[0]) this._msArtProbe(artwork[0].src, force ? 'vis' : 'hid');
             // ★ v5.8.1j: 마지막 metadata 저장 (z_music 패턴 — maintenance 복구용)
             this._currentMetadata = metadataObj;
             // ★ v5.8.1j: artwork 유지 타이머 시작 (iOS 잠금화면 사라짐 방지)
             //   재생 중일 때만 30초마다 체크하여 손실 시 복구 + 2분마다 강제 갱신
             this._startArtworkMaintenance();
             this._msLog('set', {
+                fresh: _fresh,   // ★ (2026-12-08 09:31, 462차 진단) 새 MediaMetadata 를 실제로 만들었는지(false = 값이 같아 건너뜀)
+                forced: !!force,   // ★ (2026-12-08 09:17, 461차) 탭 복귀 강제 재설정인지
                 art: resolved ? ((String(resolved).indexOf('blob:') === 0) ? 'blob' : 'url') : 'default',
                 // ★ (2026-08-20) 직전 커버 폴백이 쓰였는지 — 수정이 실제로 동작했는지 판별용
                 usedLastGood: !!(this._lastGoodArtworkUrl && resolved === this._lastGoodArtworkUrl
@@ -7709,11 +7770,22 @@ const App = {
         });
         
         // 스토리지 선택
-        $('#storage-list').on('click', 'a', function(e) {
+        $('#storage-list').on('click', 'a[data-id]', function(e) {   // ★ (2026-12-06 00:50, 397차) 'a' → 'a[data-id]' — 폴더 트리 단추가 스토리지 선택으로 잡히지 않게
             e.preventDefault();
             const id = $(this).data('id');
             App.selectStorage(id);
         });
+        // ★ (2026-12-06 00:50, 397차 펜닐 요청 "스토리지 아래 하위 폴더 목록 — 윈도우 탐색기처럼") 사이드바 폴더 트리
+        $('#storage-list').on('click', '.st-caret', function(e) {
+            e.preventDefault(); e.stopPropagation();
+            App._treeToggle(this.closest('li'));
+        });
+        $('#storage-list').on('click', '.st-folder', function(e) {
+            e.preventDefault(); e.stopPropagation();
+            const li = this.closest('li.st-node');
+            if (li) App._treeGo(li.getAttribute('data-sid'), li.getAttribute('data-path') || '');
+        });
+        App._treeBindDnd();   // ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 폴더 이동·폴더에서 파일 이동')
         
         // 브레드크럼 클릭 (이벤트 위임)
         $('#breadcrumb').on('click', 'a', function(e) {
@@ -9273,6 +9345,9 @@ const App = {
             e.preventDefault();
             this.showNoticeModal();
         });
+        // ★ (2026-12-06 22:46, 422차 펜닐 요청) 미디어·음악 사용 권한(실제 관리자만 — 부관리자 메뉴 목록 applySubAdminMenus 에는 없어 숨겨짐)
+        $('#menu-media-access').on('click', e => { e.preventDefault(); this.showMediaAccessModal(); });
+        $('#btn-save-media-access').on('click', () => this.saveMediaAccess());
         
         $('#menu-boards').on('click', e => {
             e.preventDefault();
@@ -9895,6 +9970,8 @@ const App = {
             if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT' || e.target.isContentEditable) return;
             
             if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Shift', 'Control', 'Meta', 'Alt'].includes(e.key)) this._flushNavSelection();   // ★ (2026-11-11 23:06, 87차 DND-2) 방향키·Home/End 바로 뒤(0.1~0.2초 안) Enter·Delete·F2 가 바로 앞 선택에 작동했음(A 클릭 → ↓ → Enter 가 A 를 엶, 재현) — 기다리는 선택 갱신을 먼저 끝냄
+            // ★ (2026-12-09 08:30, 503차 펜닐 요청 '탐색기처럼 글자를 치면 그 이름의 파일로 이동')
+            if (this._typeAheadKey(e)) { e.preventDefault(); this.selectByTyping(e.key); return; }
             switch (e.key) {
                 case 'Delete':
                     // 체크박스 또는 클릭 선택된 항목이 있으면 삭제
@@ -10136,6 +10213,12 @@ const App = {
                 
                 document.addEventListener('mousemove', onMouseMove);
                 document.addEventListener('mouseup', onMouseUp);
+                // ★ (2026-12-09 08:11, 502차 재현) 항목을 끌기 시작하면(파일 옮기기) 끌어서 선택하기는 끝냄 — 끌어 놓기가 끝나면 브라우저가 mouseup 을 주지 않아
+                //   위 mousemove 가 남았고, 놓은 뒤 버튼을 누르지 않고 마우스만 움직여도 선택 상자가 생겨 항목이 선택됐음(시험 브라우저 재현 — 옛 코드도 같음, 폴더 트리로 끌기가 생겨 더 자주 생김)
+                const onNativeDrag = () => { document.removeEventListener('dragstart', onNativeDrag, true); onMouseUp(); };
+                document.addEventListener('dragstart', onNativeDrag, true);
+                const _offNd = () => { document.removeEventListener('mouseup', _offNd); document.removeEventListener('dragstart', onNativeDrag, true); };
+                document.addEventListener('mouseup', _offNd);
             });
         }
         
@@ -11170,6 +11253,12 @@ const App = {
             $('#admin-section').hide();
         }
         
+        // ★ (2026-12-06 21:36, 420차 펜닐 요청) 미디어·음악 메뉴 — 쓸 수 있는 사람만(서버 Auth::canUseMedia 가 정해 로그인·me 응답의 media_ok·music_ok 로 줌)
+        //   ★ (2026-12-06 22:36, 421차 펜닐 요청) 사용자 편집 창 칸 대신 미디어·음악 화면의 [라이브러리 관리] 창에서 한 번에 정함
+        $('#menu-media-item').toggle(!!this.user.media_ok);
+        $('#menu-music-item').toggle(!!this.user.music_ok);
+        $('#menu-photo-item').toggle(!!this.user.photo_ok);   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진(갤러리)
+
         // WebDAV 메뉴 표시 (권한 있는 사용자만)
         if (this.user.webdav_enabled) {
             $('#menu-webdav-item').show();
@@ -12030,6 +12119,7 @@ const App = {
                             <span class="storage-name">${this.escapeHtml(translateStorageName(s.name, s.storage_type || 'home'))}</span>
                             <div class="storage-quota-mini" id="storage-quota-${s.id}"></div>
                         </a>
+                        ${this._treeRootHtml(s.id)}
                     </li>
                 `);
             });
@@ -12046,6 +12136,7 @@ const App = {
                             <span class="storage-name">${this.escapeHtml(translateStorageName(s.name, s.storage_type || 'shared'))}</span>
                             <div class="storage-quota-mini" id="storage-quota-${s.id}"></div>
                         </a>
+                        ${this._treeRootHtml(s.id)}
                     </li>
                 `);
             });
@@ -12062,6 +12153,7 @@ const App = {
                             <span class="storage-name">${this.escapeHtml(translateStorageName(s.name, s.storage_type))}</span>
                             <div class="storage-quota-mini" id="storage-quota-${s.id}"></div>
                         </a>
+                        ${this._treeRootHtml(s.id)}
                     </li>
                 `);
             });
@@ -12118,6 +12210,8 @@ const App = {
                     let _hp = '';
                     try { _hp = pathMatch ? decodeURIComponent(pathMatch[1]) : ''; } catch (e) { _hp = ''; }
                     this.currentPath = _hp;
+                    // ★ (2026-12-06 11:31, 401차) 미디어 화면(media.php)의 [재생] — 주소 끝 &play=<파일 이름> 이면 이 폴더 목록을 받은 뒤 그 동영상을 플레이어로 엶(_mediaPlayOnLoaded)
+                    try { const _mpM = hash.match(/[#&]play=([^&]*)/); if (_mpM) { const _mpN = decodeURIComponent(_mpM[1]); if (_mpN) this._mediaPlayPending = { sid: hashStorageId, path: _hp, name: _mpN }; } } catch (e) {}
                     $('#storage-list a').removeClass('active');
                     $(`#storage-list a[data-id="${hashStorageId}"]`).addClass('active');
                     
@@ -12329,7 +12423,307 @@ const App = {
     },
     
     // 스토리지 선택
-    selectStorage(id) {
+    // ===== ★ (2026-12-06 00:50, 397차 펜닐 요청) 사이드바 폴더 트리 — 스토리지 오른쪽 ▸ 로 하위 폴더를 펼치고(누를 때만 그 폴더를 읽음),
+    //   폴더 이름을 누르면 그 폴더로 이동. 이동할 때마다 지금 폴더를 표시하고, 그 스토리지 트리를 펼쳐 둔 상태면 지금 폴더까지 따라 펼침.
+    //   목록을 다시 읽으면(새 폴더·이름 바꿈·삭제 뒤) 펼친 폴더의 하위 목록도 그 결과로 바로 맞춤(따로 묻지 않음). 권한·숨김 파일 설정은 목록 API(files)와 같음
+    _TREE_MAX: 300,
+    _treeRootHtml(sid) {
+        const sidE = this.escapeHtml(String(sid));
+        return `<button type="button" class="st-caret st-root-caret" aria-expanded="false" title="${this.escapeHtml(t('tree_expand', '하위 폴더 보기'))}">${fsIco('chevron-right')}</button>`
+            + `<ul class="st-children" data-sid="${sidE}" data-path="" hidden></ul>`;
+    },
+    _treeNodeHtml(sid, path, name, depth, vault) {
+        const e = (v) => this.escapeHtml(String(v));
+        // ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 폴더 이동·폴더에서 파일 이동') 마우스(정밀 포인터)면 폴더 줄을 끌 수 있게 — 터치 화면은 길게 누르기와 겹쳐 끄지 않음. 암호화 폴더 표시(그 안으로는 놓지 않음)
+        const _dg = this._treeCanDrag() ? ' draggable="true"' : '';
+        return `<li class="st-node" data-sid="${e(sid)}" data-path="${e(path)}"${vault ? ' data-vault="1"' : ''}><div class="st-row" style="--d:${depth}"${_dg}>`
+            + `<button type="button" class="st-caret" aria-expanded="false" title="${e(t('tree_expand', '하위 폴더 보기'))}">${fsIco('chevron-right')}</button>`
+            + `<button type="button" class="st-folder" title="${e(name)}">${fsIco('folder')}<span class="st-name fs-noico">${e(name)}</span></button>`
+            + `</div><ul class="st-children" data-sid="${e(sid)}" data-path="${e(path)}" hidden></ul></li>`;
+    },
+    _treeDepth(path) { return path ? String(path).split('/').length : 0; },
+    /** li(스토리지 줄 또는 폴더 줄)의 하위 목록 칸 */
+    _treeUl(li) { return li ? li.querySelector(':scope > .st-children') : null; },
+    _treeFind(sid, path) {
+        const list = document.getElementById('storage-list');
+        if (!list) return null;
+        if (!path) { const a = list.querySelector(`a[data-id="${CSS.escape(String(sid))}"]`); return a ? a.closest('li') : null; }
+        return list.querySelector(`li.st-node[data-sid="${CSS.escape(String(sid))}"][data-path="${CSS.escape(String(path))}"]`);
+    },
+    /** 하위 폴더 칸을 dirs 로 맞춤 — 이미 있는 폴더 줄은 그대로 둬서(그 안에 펼친 것 유지) 깜빡이지 않게 */
+    _treeFill(ul, sid, parent, dirs) {
+        const depth = this._treeDepth(parent) + 1;
+        const keep = new Map();
+        ul.querySelectorAll(':scope > li.st-node').forEach(li => keep.set(li.getAttribute('data-path'), li));
+        const frag = document.createDocumentFragment();
+        dirs.slice(0, this._TREE_MAX).forEach(d => {
+            const p = d.path != null ? String(d.path) : (parent ? parent + '/' : '') + d.name;
+            let li = keep.get(p);
+            if (li) keep.delete(p);
+            else { const tmp = document.createElement('ul'); tmp.innerHTML = this._treeNodeHtml(sid, p, d.name, depth, d.is_vault === true); li = tmp.firstElementChild; }   // ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 폴더 이동·폴더에서 파일 이동') 암호화 폴더 표시
+            frag.appendChild(li);
+        });
+        ul.querySelectorAll(':scope > li:not(.st-node)').forEach(x => x.remove());
+        keep.forEach(li => li.remove());
+        ul.appendChild(frag);
+        if (!dirs.length) ul.insertAdjacentHTML('beforeend', `<li class="st-empty" style="--d:${depth}">${this.escapeHtml(t('bc_no_subfolders', '하위 폴더가 없습니다'))}</li>`);
+        else if (dirs.length > this._TREE_MAX) ul.insertAdjacentHTML('beforeend', `<li class="st-empty" style="--d:${depth}">${this.escapeHtml(tf('bc_more_folders', { n: dirs.length - this._TREE_MAX }, `외 ${dirs.length - this._TREE_MAX}개`))}</li>`);
+        ul.dataset.loaded = '1';
+        this._treeMarkCurrent();
+    },
+    async _treeLoad(li) {
+        const ul = this._treeUl(li);
+        if (!ul) return false;
+        const sid = ul.getAttribute('data-sid'), path = ul.getAttribute('data-path') || '';
+        if (ul._loading) return ul._loading;
+        ul._loading = (async () => {
+            const r = await this.api('files', { storage_id: sid, path, sort: 'name', order: 'asc', show_hidden: this._isShowHidden() ? 1 : 0 }, 'GET').catch(() => null);
+            if (!ul.isConnected) return false;
+            if (!r || !r.success) {
+                ul.innerHTML = `<li class="st-empty st-err" style="--d:${this._treeDepth(path) + 1}">${this.escapeHtml((r && r.error) || t('tree_load_fail', '폴더를 불러오지 못했습니다'))}</li>`;
+                delete ul.dataset.loaded;
+                return false;
+            }
+            this._treeFill(ul, sid, path, (r.items || r.files || []).filter(x => x && (x.is_dir || x.isDir)));
+            return true;
+        })();
+        try { return await ul._loading; } finally { ul._loading = null; }
+    },
+    _treeSetOpen(li, open) {
+        const ul = this._treeUl(li), btn = li.querySelector(':scope > .st-caret, :scope > .st-row > .st-caret');
+        if (ul) ul.hidden = !open;
+        if (btn) { btn.setAttribute('aria-expanded', open ? 'true' : 'false'); btn.title = open ? t('tree_collapse', '하위 폴더 접기') : t('tree_expand', '하위 폴더 보기'); }
+        li.classList.toggle('st-open', !!open);
+    },
+    async _treeToggle(li) {
+        if (!li) return;
+        const ul = this._treeUl(li);
+        if (!ul) return;
+        if (!ul.hidden) { this._treeSetOpen(li, false); return; }
+        this._treeSetOpen(li, true);
+        if (!ul.dataset.loaded) {
+            ul.innerHTML = `<li class="st-empty" style="--d:${this._treeDepth(ul.getAttribute('data-path')) + 1}">${this.escapeHtml(t('loading', '불러오는 중...'))}</li>`;
+            await this._treeLoad(li);
+        }
+    },
+    _treeGo(sid, path) {
+        if (String(sid) !== String(this.currentStorage)) this.selectStorage(isNaN(+sid) ? sid : +sid, path);
+        else this.navigate(path);
+        // 휴대폰 크기: 폴더를 고르면 사이드바를 닫음(스토리지 링크와 같게 — 그쪽은 .sidebar a 클릭 처리가 닫음)
+        if (window.innerWidth <= 1024) {
+            setTimeout(() => { $('.sidebar').removeClass('open'); document.body.classList.remove('sidebar-open'); this.toggleSidebarOverlay(); }, 100);
+        }
+    },
+    _treeMarkCurrent() {
+        const list = document.getElementById('storage-list');
+        if (!list) return;
+        list.querySelectorAll('.st-row.current').forEach(r => r.classList.remove('current'));
+        if (!this.currentPath) return;
+        const li = this._treeFind(this.currentStorage, this.currentPath);
+        const row = li && li.querySelector(':scope > .st-row');
+        if (row) row.classList.add('current');
+    },
+    // ===== ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 폴더 이동·폴더에서 파일 이동') =====
+    //   폴더 트리로 끌어 놓기 — 윈도우 탐색기와 같게: ① 오른쪽 목록의 파일·폴더를 트리 폴더(또는 스토리지 이름) 위에 놓으면 그 폴더로
+    //   ② 트리 폴더 줄을 끌어 다른 트리 폴더·목록의 폴더·목록 빈 곳(지금 폴더)·화면 나누기 다른 칸·다른 창에 놓으면 그리로
+    //   ③ 끄는 동안 접힌 폴더 위에 0.7초 머물면 펼침. 규칙은 창 사이 끌어 놓기(372차)와 같음 — 같은 스토리지 이동·다른 스토리지 복사,
+    //   Ctrl 늘 복사·Shift 늘 이동. 처리는 붙여넣기와 같은 길(_dndTransfer — 같은 이름 확인 창·암호화 폴더 다른 스토리지 차단·작업 큐), 권한은 서버가 다시 확인.
+    //   자기 자신·자기 하위 폴더에는 놓지 않음 · 암호화 폴더 안·쓰기 권한 없는 스토리지는 놓지 않음 · 끝나면 트리의 옮긴 쪽·받은 쪽 폴더 목록을 새로 읽음
+    _treeCanDrag() {
+        if (this._treeDragOk === undefined) { try { this._treeDragOk = !!(window.matchMedia && window.matchMedia('(pointer: fine)').matches); } catch (e) { this._treeDragOk = true; } }
+        return this._treeDragOk;
+    },
+    _treeDropTarget(e) {
+        const t0 = e && e.target && e.target.closest ? e.target : null;
+        if (!t0) return null;
+        const row = t0.closest('#storage-list .st-row');
+        if (row) {
+            const li = row.closest('li.st-node');
+            if (!li) return null;
+            let vault = false;
+            for (let x = li; x && x.matches && x.matches('li.st-node'); x = x.parentElement && x.parentElement.closest('li')) { if (x.getAttribute('data-vault') === '1') { vault = true; break; } }
+            return { el: row, li, sid: li.getAttribute('data-sid'), path: li.getAttribute('data-path') || '', vault };
+        }
+        const a = t0.closest('#storage-list > li > a[data-id]');
+        if (a) return { el: a, li: a.closest('li'), sid: String(a.getAttribute('data-id')), path: '', vault: false };
+        return null;
+    },
+    _treeWritable(sid) {
+        const st = (this.storages || []).find(s => String(s.id) === String(sid));
+        return !!(st && (st.can_write ?? 1));
+    },
+    /** 이 창에서 끌고 있는 항목(놓기 전엔 끌기 내용을 못 읽으므로 자기 안에 놓기를 미리 막는 데 씀) */
+    _treeSrcNow() {
+        if (this._treeDragSrc) return { sid: this._treeDragSrc.sid, paths: [this._treeDragSrc.path] };
+        if (this._ddInternal && Array.isArray(this.draggedItems) && this.draggedItems.length) return { sid: this.currentStorage, paths: this.draggedItems };
+        return null;
+    },
+    _treeIntoSelf(srcSid, paths, destSid, destPath) {
+        if (String(srcSid) !== String(destSid)) return false;
+        const n = p => String(p || '').replace(/^\/+|\/+$/g, '');
+        const d = n(destPath);
+        return paths.some(p => { const s0 = n(p); return s0 !== '' && (d === s0 || d.indexOf(s0 + '/') === 0); });
+    },
+    _treeDndClear(keep) {
+        const list = document.getElementById('storage-list');
+        if (list) list.querySelectorAll('.drag-over').forEach(el => { if (el !== keep) el.classList.remove('drag-over'); });
+        if (this._treeHover && (!keep || this._treeHover.el !== keep)) { clearTimeout(this._treeHover.t); this._treeHover = null; }
+    },
+    _treePutPayload(dt, sid, items) {
+        try {
+            if (!dt || !items.length) return false;
+            const key = this._dndNewKey();
+            if (!key) return false;
+            dt.setData(this._dndMime, JSON.stringify({ v: 1, key, sid, items }));
+            dt.setData(this._dndSidPrefix + String(sid).toLowerCase().replace(/[^0-9a-z_-]/g, ''), '1');
+            return true;
+        } catch (e) { return false; }
+    },
+    /** 옮기기·복사가 끝난 뒤 트리에서 읽어 둔(펼친) 폴더 목록을 새로 읽음 — 옮겨 간 쪽(원래 부모)·받은 쪽 */
+    _treeAfterMove(srcSid, items, destSid, destPath) {
+        const par = p => { const s2 = String(p || '').replace(/\/+$/, ''); const i = s2.lastIndexOf('/'); return i <= 0 ? '' : s2.slice(0, i); };
+        const seen = new Set();
+        const one = (sid, path) => {
+            const k = String(sid) + '\n' + path;
+            if (seen.has(k)) return;
+            seen.add(k);
+            const li = this._treeFind(sid, path);
+            const ul = li && this._treeUl(li);
+            if (ul && ul.dataset.loaded) this._treeLoad(li);
+        };
+        (items || []).forEach(it => { if (it && it.isDir) one(srcSid, String(par(it.path)).replace(/^\/+/, '')); });
+        one(destSid, String(destPath || '').replace(/^\/+|\/+$/g, ''));
+    },
+    /** 다른 창(화면 나누기 칸)에서 끝난 끌어 놓기 — 그 스토리지의 펼쳐 둔 폴더 목록을 새로 읽음(40개까지) */
+    _treeReloadOpen(sids) {
+        const list = document.getElementById('storage-list');
+        if (!list) return;
+        const want = new Set((sids || []).map(x => String(x)));
+        let n = 0;
+        list.querySelectorAll('ul.st-children[data-loaded="1"]:not([hidden])').forEach(ul => {
+            if (n >= 40 || !want.has(String(ul.getAttribute('data-sid')))) return;
+            const li = ul.closest('li');
+            if (li) { n++; this._treeLoad(li); }
+        });
+    },
+    _treeBindDnd() {
+        const list = document.getElementById('storage-list');
+        if (!list || list._treeDnd) return;
+        list._treeDnd = true;
+        list.addEventListener('dragstart', e => {
+            const row = e.target && e.target.closest ? e.target.closest('.st-row') : null;
+            const li = row && row.closest('li.st-node');
+            if (!li) return;
+            const sid = li.getAttribute('data-sid'), path = li.getAttribute('data-path') || '';
+            const name = path.split('/').pop();
+            const items = [{ path, name, isDir: true, isVault: li.getAttribute('data-vault') === '1', size: 0, storageId: sid }];
+            if (!path || !this._treePutPayload(e.dataTransfer, sid, items)) { e.preventDefault(); return; }
+            e.dataTransfer.effectAllowed = 'copyMove';
+            try { e.dataTransfer.setData('text/plain', name); } catch (err) {}
+            row.classList.add('dragging');
+            this._treeDragSrc = { sid, path };
+        });
+        list.addEventListener('dragend', () => {
+            list.querySelectorAll('.st-row.dragging').forEach(el => el.classList.remove('dragging'));
+            this._treeDndClear();
+            if (this._treeDragSrc) { this._treeDragSrc = null; this._dndEndKey(); }
+        });
+        list.addEventListener('dragover', e => {
+            const types = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+            if (types.indexOf(this._dndMime) === -1) { this._treeDndClear(); return; }   // 바탕화면 파일·글자는 트리에서 받지 않음
+            const tg = this._treeDropTarget(e);
+            this._treeDndClear(tg && tg.el);
+            if (!tg) return;
+            e.preventDefault();
+            const src = this._treeSrcNow();
+            if (tg.vault || !this._treeWritable(tg.sid) || (src && this._treeIntoSelf(src.sid, src.paths, tg.sid, tg.path))) { e.dataTransfer.dropEffect = 'none'; return; }
+            const mode = this._dndMode(e, this._dndSourceSid(e), tg.sid);
+            e.dataTransfer.dropEffect = mode === 'copy' ? 'copy' : 'move';
+            tg.el.classList.add('drag-over');
+            // 접힌 폴더 위에 0.7초 머물면 펼침(탐색기와 같음)
+            if (!this._treeHover || this._treeHover.el !== tg.el) {
+                const ul = this._treeUl(tg.li);
+                if (ul && ul.hidden) {
+                    const li = tg.li;
+                    this._treeHover = { el: tg.el, t: setTimeout(() => { if (this._treeHover && this._treeHover.el === tg.el) { this._treeToggle(li); } }, 700) };
+                } else this._treeHover = { el: tg.el, t: 0 };
+            }
+        });
+        list.addEventListener('dragleave', e => {
+            if (!e.relatedTarget || !list.contains(e.relatedTarget)) this._treeDndClear();
+        });
+        list.addEventListener('drop', async e => {
+            const types = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+            if (types.indexOf(this._dndMime) === -1) return;
+            const tg = this._treeDropTarget(e);
+            this._treeDndClear();
+            if (!tg) return;
+            e.preventDefault();
+            e.stopPropagation();
+            let data = null;
+            try { data = JSON.parse(e.dataTransfer.getData(this._dndMime) || 'null'); } catch (err) {}
+            if (!data || data.v !== 1 || !this._dndKeyOk(data.key) || !Array.isArray(data.items) || !data.items.length) return;   // 다른 사이트에서 온 것·지난 끌기 — 조용히 무시
+            if (tg.vault) { this.toast(t('dnd_vault_target', '암호화 폴더 안으로는 끌어 놓을 수 없습니다. 폴더를 열고 붙여넣기를 쓰세요.'), 'warning'); return; }
+            if (!this._treeWritable(tg.sid)) { this.toast(t('no_write_permission', '쓰기 권한이 없습니다.'), 'error'); return; }
+            const srcSid = data.sid;
+            const items = data.items.map(it => ({ path: String(it.path), name: String(it.name), isDir: !!it.isDir, isVault: !!it.isVault, size: parseInt(it.size) || 0, storageId: srcSid }));
+            const mode = this._dndMode(e, String(srcSid).toLowerCase(), tg.sid);
+            if (this._treeIntoSelf(srcSid, items.map(it => it.path), tg.sid, tg.path)) {
+                this.toastResponsive(t('cannot_move_to_self', '자기 자신으로 이동할 수 없습니다'), t('move_not_allowed', '이동 불가'), 'error');
+                return;
+            }
+            const _par = p => { const s2 = String(p).replace(/\/+$/, ''); const i = s2.lastIndexOf('/'); return i <= 0 ? '' : s2.slice(0, i); };
+            const _n = p => String(p || '').replace(/^\/+|\/+$/g, '');
+            if (String(srcSid) === String(tg.sid) && mode === 'cut' && items.every(it => _n(_par(it.path)) === _n(tg.path))) return;   // 같은 폴더에 그대로 = 아무 일 없음
+            const destSid = isNaN(+tg.sid) ? tg.sid : +tg.sid;
+            await this._dndTransfer(items, mode, srcSid, destSid, tg.path);
+        });
+    },
+    /** ★ (2026-12-06 11:31, 401차) 미디어 화면(media.php)의 [재생]으로 연 주소(#storage=…&path=…&play=이름) — 첫 목록을 받은 뒤 한 번만, 같은 폴더의 그 동영상이 있으면 플레이어로 엶.
+     *  주소의 &play= 는 지움(새로 고침 때 다시 열리지 않게). 동영상이 아니거나 목록에 없으면(권한·숨김·지워짐) 폴더만 보임 */
+    _mediaPlayOnLoaded(sid, path, items) {
+        const p = this._mediaPlayPending;
+        if (!p) return;
+        this._mediaPlayPending = null;
+        try { if (/[#&]play=/.test(location.hash)) history.replaceState(history.state, '', location.pathname + location.search + location.hash.replace(/&play=[^&]*/, '')); } catch (e) {}
+        if (String(p.sid) !== String(sid) || (p.path || '') !== (path || '')) return;
+        const it = (items || []).find(x => x && !(x.is_dir || x.isDir) && x.name === p.name);
+        if (!it || this.getFileType(it.name) !== 'video') return;
+        this.showPreview({ path: it.path, name: it.name, isDir: false });
+    },
+    /** 목록을 받은 뒤: 그 폴더 줄이 트리에 펼쳐져(읽혀) 있으면 하위 목록을 이 결과로 맞추고, 스토리지 트리를 펼쳐 둔 상태면 지금 폴더까지 따라 펼침 */
+    async _treeOnLoaded(sid, path, items) {
+        const node = this._treeFind(sid, path || '');
+        const ul = node && this._treeUl(node);
+        // ★ (2026-12-06 01:27, 399차 재검토) 본문이 이름 오름차순일 때만 받은 목록으로 맞춤 — 다른 정렬(날짜·크기·이름 내림)이면 트리 순서가 그 정렬로 바뀌었음(재현) → 그때는 이름순으로 다시 읽음
+        if (ul && ul.dataset.loaded) {
+            if (this.sortBy === 'name' && this.sortOrder === 'asc') this._treeFill(ul, String(sid), path || '', (items || []).filter(x => x && (x.is_dir || x.isDir)));
+            else this._treeLoad(node);
+        }
+        this._treeMarkCurrent();
+        const root = this._treeFind(sid, '');
+        const rootUl = root && this._treeUl(root);
+        if (!path || !rootUl || rootUl.hidden) return;   // 그 스토리지 트리를 펼쳐 두지 않았으면 손대지 않음
+        const seq = (this._treeRevealSeq = (this._treeRevealSeq || 0) + 1);
+        const parts = String(path).split('/');
+        let cur = root;
+        for (let i = 0; i < parts.length - 1; i++) {   // 조상 폴더들을 차례로 펼침(마지막 = 지금 폴더 자신은 펼치지 않음)
+            const u = this._treeUl(cur);
+            if (!u.dataset.loaded) { const ok = await this._treeLoad(cur); if (!ok || seq !== this._treeRevealSeq) return; }
+            this._treeSetOpen(cur, true);
+            const next = this._treeFind(sid, parts.slice(0, i + 1).join('/'));
+            if (!next) return;
+            cur = next;
+        }
+        const u = this._treeUl(cur);
+        if (!u.dataset.loaded) { const ok = await this._treeLoad(cur); if (!ok || seq !== this._treeRevealSeq) return; }
+        this._treeSetOpen(cur, true);
+        this._treeMarkCurrent();
+        const row = document.querySelector('#storage-list .st-row.current');
+        if (row) row.scrollIntoView({ block: 'nearest' });
+    },
+
+    selectStorage(id, path) {   // ★ (2026-12-06 00:50, 397차) path(선택) — 폴더 트리에서 다른 스토리지의 폴더로 바로 갈 때. 없으면 종전처럼 맨 위
         // ★ 디버그: selectStorage 호출 시점
         this._debugLog && this._debugLog('selectStorage_called', {
             requestedId: id,
@@ -12377,7 +12771,7 @@ const App = {
         $('.mobile-search-bar').removeClass('active');
         
         this.currentStorage = id;
-        this.currentPath = '';
+        this.currentPath = typeof path === 'string' ? path : '';
         
         // 사이드바 선택 표시 해제
         document.querySelectorAll('.favorite-item.active, .recent-file-item.active').forEach(el => el.classList.remove('active'));
@@ -12677,6 +13071,8 @@ const App = {
         
         _perfLog('before renderFiles');
         this.renderFiles(res.items);
+        try { this._treeOnLoaded(_reqStorageId, _reqPath, res.items); } catch (e) {}   // ★ (2026-12-06 00:50, 397차) 사이드바 폴더 트리 — 지금 폴더 표시·펼친 폴더의 하위 목록 새로
+        try { this._mediaPlayOnLoaded(_reqStorageId, _reqPath, res.items); } catch (e) {}   // ★ (2026-12-06 11:31, 401차) 미디어 화면에서 [재생]으로 온 경우만 — 아니면 아무것도 안 함
         this._okList = { key: _cacheKey, items: res.items };   // ★ (2026-11-13 07:59, 109차 재검토 RGR25-1) 마지막으로 받은 목록이 어느 스토리지·경로 것인지(탭 복귀 실패 때 다시 그려도 되는지 판단)
         this.renderBreadcrumb(res.breadcrumb);
         this.selectedItems = [];
@@ -14249,6 +14645,61 @@ const App = {
     },
     
     // Home 키: 첫 번째 아이템으로
+    // ===== ★ (2026-12-09 08:30, 503차 펜닐 요청 '탐색기처럼 글자를 치면 그 이름의 파일로 이동') =====
+    //   글자 하나(영문·숫자·한글·기호, Ctrl·Alt 없이)를 치면 그 글자로 시작하는 다음 항목을 골라 보여 줌. 1초 안에 이어 치면 이어진 이름으로(예: 'ab' → ab… 로 시작),
+    //   같은 글자를 거듭 치면 그 글자로 시작하는 항목을 차례로 돌아감. 대소문자 구분 없음 · 한글 자음(ㄱ·ㄴ…)은 그 자음으로 시작하는 글자와도 맞춤(ㄱ → 가·각·고…).
+    //   Space 는 종전대로 선택 표시, 왼쪽 폴더 트리·단추에 포커스가 있을 때는 하지 않음
+    _typeAheadKey(e) {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return false;
+        const k = e.key;
+        if (typeof k !== 'string' || [...k].length !== 1 || k === ' ') return false;
+        if (e.target && e.target.closest && e.target.closest('#storage-list, .sidebar, button, select, a')) return false;
+        return true;
+    },
+    _taMatch(name, q) {
+        const n = [...String(name || '').toLowerCase()], w = [...q];
+        if (n.length < w.length) return false;
+        const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+        for (let i = 0; i < w.length; i++) {
+            if (n[i] === w[i]) continue;
+            const ci = CHO.indexOf(w[i]);
+            const c = n[i].charCodeAt(0);
+            if (ci >= 0 && c >= 0xAC00 && c <= 0xD7A3 && Math.floor((c - 0xAC00) / 588) === ci) continue;   // 자음만 친 것 — 그 자음으로 시작하는 글자
+            return false;
+        }
+        return true;
+    },
+    selectByTyping(ch) {
+        const fileList = document.getElementById('file-list');
+        if (!fileList) return;
+        const items = fileList.children;
+        const len = items.length;
+        if (!len) return;
+        const now = Date.now();
+        const prev = this._typeAhead || { buf: '', t: 0 };
+        const buf = (now - prev.t > 1000 ? '' : prev.buf) + String(ch).toLowerCase();
+        this._typeAhead = { buf, t: now };
+        const chars = [...buf];
+        const same = chars.every(c => c === chars[0]);
+        const q = same ? chars[0] : buf;
+        // 첫 글자·같은 글자 거듭 = 지금 항목 다음부터(돌아감), 이어 친 이름 = 지금 항목부터
+        const cur = this.selectionFocus >= 0 && this.selectionFocus < len ? this.selectionFocus : -1;
+        const start = (same ? cur + 1 : Math.max(cur, 0)) % len;
+        for (let i = 0; i < len; i++) {
+            const idx = (start + i) % len;
+            const el = items[idx];
+            if (!el || !el.classList || !el.classList.contains('file-item')) continue;
+            if (!this._taMatch(el.dataset.name, q)) continue;
+            this.selectionAnchor = idx;
+            this.selectionFocus = idx;
+            this.selectSingleFast(items, len, idx);
+            this.scrollToItem(el);
+            clearTimeout(this.navUpdateTimer);
+            this.navUpdateTimer = setTimeout(() => this.updateSelection(), 200);
+            return;
+        }
+    },
+
     selectFirstItem(shiftKey) {
         const fileList = document.getElementById('file-list');
         if (!fileList) return;
@@ -15319,12 +15770,7 @@ const App = {
             html += '<table style="width:100%;border-collapse:collapse;margin-bottom:10px;">';
             sKeys.forEach(k => {
                 let v = this.escapeHtml(summary[k]);
-                // GPS 는 좌표만 보여주면 쓸모가 적어 지도 링크를 붙인다.
-                if (k === 'GPS') {
-                    const q = encodeURIComponent(summary[k]);
-                    v = v + ' <a href="https://www.google.com/maps?q=' + q + '" target="_blank" rel="noopener">'
-                      + t('exif_map', '지도') + ' ↗</a>';
-                }
+                // ★ (2026-12-08 13:47, 468차 펜닐 요청) GPS 줄은 좌표 글자만 — 지도는 표 아래 '위치' 칸(사진 화면과 같은 작은 지도 + 카카오맵·구글 지도)으로. 종전: 좌표 뒤 구글 '지도 ↗' 링크
                 html += '<tr>'
                      + '<td style="padding:3px 10px 3px 0;color:var(--fs-text-2, #666);white-space:nowrap;vertical-align:top;">'
                      + this.escapeHtml(k) + '</td>'
@@ -15332,6 +15778,8 @@ const App = {
             });
             html += '</table>';
         }
+        const exMap = this._gpsMapHtml(summary.GPS);   // ★ (2026-12-08 13:47, 468차 펜닐 요청) 위치 — 좌표가 맞을 때만
+        html += exMap;
 
         // ★ (2026-10-07) 전체 태그 보기 → 윈도우 [속성 → 자세히] 처럼 묶음별·사람이 읽는 값(펜닐 요청).
         //   서버가 details(설명·원본·이미지·카메라·고급 사진·GPS)를 만들어 준다. details 가 없는 응답(구버전 서버)은 종전 원시 표.
@@ -15349,7 +15797,7 @@ const App = {
                          + '<table style="width:100%;border-collapse:collapse;table-layout:fixed;">';   // 묶음마다 항목 칸 너비를 같게
                     g.rows.forEach(r => {
                         let v = this.escapeHtml(r.v);
-                        if (r.map) v += ' <a href="https://www.google.com/maps?q=' + encodeURIComponent(r.map) + '" target="_blank" rel="noopener">' + t('exif_map', '지도') + ' ↗</a>';
+                        if (r.map && !exMap) v += ' <a href="https://www.google.com/maps?q=' + encodeURIComponent(r.map) + '" target="_blank" rel="noopener">' + t('exif_map', '지도') + ' ↗</a>';   // ★ (2026-12-08 13:47, 468차 펜닐 요청) 위 '위치' 칸이 있으면 같은 링크를 또 달지 않음
                         html += '<tr>'
                              + '<td style="padding:2px 8px 2px 0;color:var(--fs-text-2, #666);vertical-align:top;width:9em;">' + this.escapeHtml(r.k) + '</td>'
                              + '<td style="padding:2px 0;word-break:break-all;">' + v + '</td></tr>';
@@ -15545,6 +15993,36 @@ const App = {
     //   서버(media_detail)가 ffprobe 로 읽은 묶음(일반·비디오·오디오·자막·챕터)을 만들어 주고, 여기서는 그리기만 한다.
     //   '재생 상태'(지금 재생 방식·실제 화면 해상도·버퍼·끊긴 프레임)는 브라우저 영상 요소에서 1초마다 읽는다.
     //   파일 안 글자(제목·태그·챕터 이름)는 모두 escapeHtml 로 넣는다.
+    /**
+     * ★ (2026-12-08 13:47, 468차 펜닐 요청) 위치 칸 — 사진 화면(fs-media-photo.js mapHtml, 453차)과 같은 모양:
+     *   OpenStreetMap 타일 3×3(줌 15)을 붙인 작은 지도 + 가운데 핀(누르면 OSM 새 탭) · 카카오맵 · 구글 지도 · © OpenStreetMap(OSM 조건).
+     *   지도 라이브러리 없이, 창을 열 때만 브라우저가 타일 9장을 받음. '위도, 경도' 글자를 받아 맞지 않으면(0,0·범위 밖) 빈 글자.
+     */
+    _gpsMapHtml(ll) {
+        const g = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(String(ll == null ? '' : ll));
+        if (!g) return '';
+        const la = +g[1], lo = +g[2];
+        if (!(Math.abs(la) <= 85 && Math.abs(lo) <= 180) || (la === 0 && lo === 0)) return '';
+        const z = 15, n = 1 << z, rad = la * Math.PI / 180;
+        const xt = (lo + 180) / 360 * n, yt = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * n;
+        const tx = Math.floor(xt), ty = Math.floor(yt), fx = Math.round((xt - tx) * 256), fy = Math.round((yt - ty) * 256);
+        let tiles = '';
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const y = ty + dy; if (y < 0 || y >= n) continue;
+            const x = ((tx + dx) % n + n) % n;
+            tiles += '<img alt="" draggable="false" style="left:calc(50% + ' + (dx * 256 - fx) + 'px);top:calc(50% + ' + (dy * 256 - fy) + 'px)" src="https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png">';
+        }
+        const s6 = la.toFixed(6) + ',' + lo.toFixed(6);
+        const osm = 'https://www.openstreetmap.org/?mlat=' + la.toFixed(6) + '&mlon=' + lo.toFixed(6) + '#map=16/' + la.toFixed(6) + '/' + lo.toFixed(6);
+        const ln = (href, txt) => '<a href="' + this.escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + this.escapeHtml(txt) + '</a>';
+        const lbl = t('exif_loc', '위치');
+        return '<div class="fs-gpsmap"><div class="fs-gpsmap-h">' + this.escapeHtml(lbl) + '</div>'
+            + '<a class="fs-gpsmap-box" href="' + this.escapeHtml(osm) + '" target="_blank" rel="noopener noreferrer" aria-label="' + this.escapeHtml(lbl) + '">' + tiles + '<i class="fs-gpsmap-pin"></i></a>'
+            + '<div class="fs-gpsmap-ft"><span>' + ln('https://map.kakao.com/link/map/' + encodeURIComponent(t('exif_loc_pin', '사진')) + ',' + s6, t('exif_map_kakao', '카카오맵'))
+            + ln('https://www.google.com/maps/search/?api=1&query=' + s6, t('exif_map_google', '구글 지도')) + '</span>'
+            + '<small>© ' + ln('https://www.openstreetmap.org/copyright', 'OpenStreetMap') + '</small></div></div>';
+    },
+
     _infoGroupsHtml(groups) {
         let html = '';
         (Array.isArray(groups) ? groups : []).forEach(g => {
@@ -16268,7 +16746,8 @@ const App = {
                 'new-file-hwp': !!perms.can_write && !this.vault.isVaultView,
                 'upload-file': !!perms.can_write,
                 'upload-folder': !!perms.can_write,
-                'refresh': true
+                'refresh': true,
+                'folder-perm-here': this._fpxCan() && String(this.currentPath || '').replace(/^\/+|\/+$/g, '') !== ''   // ★ (2026-12-06 01:12, 398차) 지금 폴더의 폴더 권한(루트는 규칙을 걸 수 없어 숨김)
             };
         } else {
             // 파일/폴더 선택 시
@@ -16296,6 +16775,7 @@ const App = {
                 'paste': hasClipboard && !!perms.can_write && !inVault,
                 'versions': isFile && !inVault && !isRemote,
                 'info': true,
+                'folder-perm': this._fpxCan() && selectedItems.length > 0 && selectedItems.every(it => it && it.isDir) && !inVault,   // ★ (2026-12-06 01:12, 398차) 폴더만(파일은 폴더 권한을 따름 — 펜닐 결정 '폴더만')
                 'delete': !!perms.can_delete && !isLocked,
                 'delete-all': false,
                 'extract': hasExtractable && !!perms.can_write && !isLocked && !inVault && !isRemote,
@@ -16535,6 +17015,7 @@ const App = {
             'rename': !!perms.can_write && !isLocked,
             'versions': isFile && !isRemote,
             'info': true,
+            'folder-perm': this._fpxCan() && items.length > 0 && items.every(it => it && it.isDir),   // ★ (2026-12-06 01:12, 398차) 위 우클릭 메뉴와 같음
             'delete': !!perms.can_delete && !isLocked
         };
         
@@ -16609,6 +17090,9 @@ const App = {
                 //   기존 rhwp.createEmpty()는 페이지 0개 hwp를 만들어 에디터에서 panic 발생
                 //   → 한컴오피스 정품이 만든 templates/empty.hwp를 복사하는 방식으로 변경
                 this._showNewFileDialog('hwp', 'template');
+                return;
+            case 'folder-perm-here':   // ★ (2026-12-06 01:12, 398차) 빈 곳 우클릭 — 지금 폴더
+                this.showFolderPermModal([this.currentPath]);
                 return;
             case 'refresh':
                 if (this.vault && this.vault.isVaultView) this.vaultLoadFiles();
@@ -16764,6 +17248,9 @@ const App = {
                 break;
             case 'info':
                 this.showDetailedInfo(item);
+                break;
+            case 'folder-perm':   // ★ (2026-12-06 01:12, 398차) 고른 폴더들
+                this.showFolderPermModal(items.filter(it => it && it.isDir).map(it => it.path));
                 break;
             case 'delete':
                 // vault 뷰에서는 vault 전용 삭제 (영구 삭제)
@@ -24514,6 +25001,197 @@ const App = {
         }
     },
     
+    // ★ (2026-12-06 01:12, 398차, 펜닐 요청 '관리 > 스토리지에서 폴더 권한 주기가 불편 — 탐색기에서 폴더·하위 일괄로') 탐색기에서 폴더 권한.
+    //   서버는 그대로: 목록 folder_permissions·저장 folder_permission_set(folder_paths)·삭제 folder_permission_remove(items) — 관리 권한·부관리자 제한(자기·관리자 대상 금지)은 그 API 가 판정.
+    //   규칙은 폴더 단위이고 하위 폴더에 이어짐(가장 가까운 규칙이 이김 — Storage::checkFolderPermission). '하위 규칙 정리'를 고르면 바꾼 사용자의 하위 개별 규칙을 지움
+    _fpxCan() {
+        const u = this.user || {};
+        const adm = u.role === 'admin' || (u.role === 'sub_admin' && Array.isArray(u.admin_perms) && u.admin_perms.includes('storages'));
+        return !!adm && !this.isSearchMode && !this.boardInlineMode && !(this.vault && this.vault.isVaultView) && !!this.currentStorage;
+    },
+
+    _fpxNorm(p) { return String(p == null ? '' : p).replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/^\/+|\/+$/g, ''); },
+
+    // 사용자·폴더 하나의 지금 상태: 직접 규칙, 이어받은 규칙 경로, 실제 값(규칙 없으면 전부 허용 = 스토리지 권한대로)
+    _fpxState(uid, path) {
+        let best = null, bl = -1;
+        for (const r of (this._fpx.rules || [])) {
+            if (Number(r.user_id) !== uid) continue;
+            const rp = this._fpxNorm(r.folder_path);
+            if (rp === '') continue;
+            if ((path === rp || path.startsWith(rp + '/')) && rp.length > bl) { bl = rp.length; best = r; }
+        }
+        const bit = (v) => (v === undefined || v === null) ? 1 : (Number(v) ? 1 : 0);   // 없는 값은 허용(서버 folderRuleAllows 와 같음)
+        return {
+            direct: best && this._fpxNorm(best.folder_path) === path ? best : null,
+            from: best ? this._fpxNorm(best.folder_path) : null,
+            v: best ? { can_visible: bit(best.can_visible), can_read: bit(best.can_read), can_write: bit(best.can_write) } : { can_visible: 1, can_read: 1, can_write: 1 },
+        };
+    },
+
+    _fpxSubRules(uid) {
+        const ps = this._fpx.paths;
+        return (this._fpx.rules || []).filter(r => Number(r.user_id) === uid && ps.some(p => this._fpxNorm(r.folder_path).startsWith(p + '/')));
+    },
+
+    async showFolderPermModal(paths) {
+        const ps = [...new Set((paths || []).map(p => this._fpxNorm(p)).filter(p => p !== ''))];
+        if (!ps.length) { this.toast(t('fpx_root_note', '맨 위(스토리지 루트)에는 폴더 권한을 걸 수 없습니다.'), 'info'); return; }
+        const st = (this.storages || []).find(x => x.id == this.currentStorage);
+        this._fpx = { sid: Number(this.currentStorage), paths: ps, rules: [], users: [], dirty: new Map(), home: !!(st && st.storage_type === 'home'), stName: st ? (st.name || '') : '' };
+        const tg = document.getElementById('fpx-target');
+        if (tg) {
+            const first = ps[0];
+            tg.textContent = (this._fpx.stName ? this._fpx.stName + ' / ' : '') + first + (ps.length > 1 ? ' ' + t('fpx_and_more', '외 {n}개').replace('{n}', ps.length - 1) : '');
+            tg.title = ps.join('\n');
+        }
+        const se = document.getElementById('fpx-search'); if (se) se.value = '';
+        const cs = document.getElementById('fpx-clear-sub'); if (cs) cs.checked = false;
+        const list = document.getElementById('fpx-list');
+        if (list) list.innerHTML = `<div class="fpx-msg">${t('loading', '불러오는 중...')}</div>`;
+        this._fpxBind();
+        this.showModal('modal-folder-perm');
+        await this._fpxLoad();
+    },
+
+    _fpxBind() {
+        const list = document.getElementById('fpx-list');
+        if (!list || list._fpxBound) return;
+        list._fpxBound = true;
+        list.addEventListener('change', (e) => {
+            const cb = e.target.closest('input[data-k]');
+            if (!cb || !this._fpx) return;
+            const row = cb.closest('.fpx-row');
+            const uid = Number(row.dataset.uid);
+            const d = this._fpx.dirty.get(uid) || {};
+            d[cb.dataset.k] = cb.checked ? 1 : 0;
+            this._fpx.dirty.set(uid, d);
+            cb.indeterminate = false;
+            row.classList.add('dirty');
+        });
+        list.addEventListener('click', (e) => {
+            const b = e.target.closest('.fpx-del');
+            if (b) this._fpxRemove(Number(b.closest('.fpx-row').dataset.uid));
+        });
+        const se = document.getElementById('fpx-search');
+        if (se) se.addEventListener('input', () => this._fpxRender());
+        const sv = document.getElementById('fpx-save');
+        if (sv) sv.addEventListener('click', () => this._fpxSave());
+    },
+
+    async _fpxLoad() {
+        const my = this._fpx;
+        const list = document.getElementById('fpx-list');
+        const [ur, rr] = await Promise.all([
+            this.api('users', {}, 'GET').catch(() => null),
+            this.api('folder_permissions', { storage_id: my.sid }, 'GET').catch(() => null),
+        ]);
+        if (this._fpx !== my) return;
+        if (!rr || !rr.success) { if (list) list.innerHTML = `<div class="fpx-msg fpx-err">${this.escapeHtml((rr && rr.error) || t('cannot_load_info', '정보를 불러올 수 없습니다'))}</div>`; return; }
+        my.rules = rr.permissions || [];
+        let users = (ur && ur.success && Array.isArray(ur.users)) ? ur.users : null;
+        my.usersPartial = !users;
+        if (!users) {   // 사용자 관리 권한이 없는 부관리자 — 규칙이 있는 사용자만(이름은 규칙 목록에 붙어 옴)
+            const m = new Map();
+            my.rules.forEach(r => { const id = Number(r.user_id); if (id && !m.has(id)) m.set(id, { id, username: r.username || ('#' + id), role: '' }); });
+            users = [...m.values()];
+        }
+        if (my.home) { const me = Number(this.user && this.user.id); users = users.filter(u => Number(u.id) === me); if (!users.length && this.user) users = [{ id: me, username: this.user.username, role: this.user.role }]; }   // 개인 폴더는 주인만 들어옴
+        my.users = users.map(u => ({ id: Number(u.id), username: String(u.username || ''), role: String(u.role || '') })).sort((a, b) => a.username.localeCompare(b.username));
+        my.dirty = new Map();
+        this._fpxRender();
+    },
+
+    _fpxRender() {
+        const my = this._fpx; if (!my) return;
+        const list = document.getElementById('fpx-list'); if (!list) return;
+        const q = String((document.getElementById('fpx-search') || {}).value || '').trim().toLowerCase();
+        const meId = Number(this.user && this.user.id);
+        const isAdm = this.user && this.user.role === 'admin';
+        const keys = ['can_visible', 'can_read', 'can_write'];
+        let html = '';
+        if (my.usersPartial) html += `<div class="fpx-msg">${t('fpx_users_partial', '사용자 관리 권한이 없어 이미 규칙이 있는 사용자만 보입니다.')}</div>`;
+        let shown = 0;
+        for (const u of my.users) {
+            if (q && !u.username.toLowerCase().includes(q)) continue;
+            shown++;
+            const sts = my.paths.map(p => this._fpxState(u.id, p));
+            const d = my.dirty.get(u.id) || {};
+            const nDirect = sts.filter(x => x.direct).length;
+            let state;
+            if (nDirect === sts.length) state = t('fpx_st_direct', '직접 설정');
+            else if (nDirect > 0) state = t('fpx_st_mixed', '일부 직접 설정');
+            else if (sts.every(x => x.from === sts[0].from)) state = sts[0].from ? t('fpx_st_from', '상위 규칙: {p}').replace('{p}', sts[0].from) : t('fpx_st_default', '규칙 없음(스토리지 권한)');
+            else state = t('fpx_st_inherit_mixed', '상위 규칙 따름');
+            const nSub = this._fpxSubRules(u.id).length;
+            if (nSub) state += ' · ' + t('fpx_st_sub', '하위 규칙 {n}개').replace('{n}', nSub);
+            const locked = !isAdm && (u.id === meId || u.role === 'admin');   // 서버도 거부(folder_permission_set·remove)
+            const cells = keys.map(k => {
+                let val, mixed = false;
+                if (k in d) val = d[k];
+                else { const vs = sts.map(x => x.v[k]); val = vs[0]; mixed = vs.some(v => v !== vs[0]); }
+                return `<span class="fpx-c"><input type="checkbox" data-k="${k}"${val ? ' checked' : ''}${mixed ? ' data-mixed="1"' : ''}${locked ? ' disabled' : ''} aria-label="${this.escapeHtml(u.username)} ${k}"></span>`;
+            }).join('');
+            const roleTag = u.role === 'admin' ? ` <em class="fpx-role">${t('role_admin_short', '관리자')}</em>` : '';
+            html += `<div class="fpx-row${my.dirty.has(u.id) ? ' dirty' : ''}${locked ? ' locked' : ''}" data-uid="${u.id}">
+                <div class="fpx-user"><span class="fpx-name">${this.escapeHtml(u.username)}${roleTag}</span><span class="fpx-state">${this.escapeHtml(state)}</span></div>
+                ${cells}
+                <span class="fpx-c">${nDirect && !locked ? `<button type="button" class="fpx-del" title="${this.escapeHtml(t('fpx_del_title', '이 폴더에 직접 건 규칙 지우기(상위 규칙을 따름)'))}">&times;</button>` : ''}</span>
+            </div>`;
+        }
+        if (!shown) html += `<div class="fpx-msg">${t('fpx_no_users', '사용자가 없습니다.')}</div>`;
+        list.innerHTML = html;
+        list.querySelectorAll('input[data-mixed]').forEach(cb => { cb.indeterminate = true; });
+    },
+
+    async _fpxSave() {
+        const my = this._fpx; if (!my) return;
+        if (!my.dirty.size) { this.toast(t('fpx_nothing', '바꾼 것이 없습니다.'), 'info'); return; }
+        const clearSub = !!(document.getElementById('fpx-clear-sub') || {}).checked;
+        const btn = document.getElementById('fpx-save'); if (btn) btn.disabled = true;
+        let ok = 0, fail = 0, removed = 0; const errs = [];
+        try {
+            for (const [uid, d] of my.dirty) {
+                const groups = new Map();
+                for (const p of my.paths) {   // 바꾸지 않은 칸(여러 폴더에서 값이 다른 칸)은 폴더마다 지금 값을 그대로
+                    const v = Object.assign({}, this._fpxState(uid, p).v, d);
+                    const key = `${v.can_visible}${v.can_read}${v.can_write}`;
+                    if (!groups.has(key)) groups.set(key, { v, paths: [] });
+                    groups.get(key).paths.push(p);
+                }
+                for (const g of groups.values()) {
+                    const r = await this.api('folder_permission_set', Object.assign({ storage_id: my.sid, user_id: uid, folder_paths: g.paths }, g.v)).catch(() => null);
+                    if (r && r.success) { ok += Number(r.count) || 0; fail += Number(r.failed) || 0; }
+                    else { fail += g.paths.length; if (r && r.error) errs.push(r.error); }
+                }
+                if (clearSub) {
+                    const items = this._fpxSubRules(uid).map(r => ({ folder_path: String(r.folder_path), user_id: uid }));
+                    if (items.length) {
+                        const r = await this.api('folder_permission_remove', { storage_id: my.sid, items }).catch(() => null);
+                        if (r && r.success) removed += Number(r.deleted) || 0; else if (r && r.error) errs.push(r.error);
+                    }
+                }
+            }
+        } finally { if (btn) btn.disabled = false; }
+        let msg = t('fpx_saved', '저장됨 — {n}개 적용').replace('{n}', ok);
+        if (removed) msg += ', ' + t('fpx_removed_sub', '하위 규칙 {n}개 정리').replace('{n}', removed);
+        if (fail) msg += ', ' + t('fpx_failed', '{n}개 실패').replace('{n}', fail) + (errs.length ? ' (' + [...new Set(errs)].join(', ') + ')' : '');
+        this.toast(msg, fail ? 'warning' : 'success');
+        if (this._fpx === my) await this._fpxLoad();
+        try { if (!this.isSearchMode) this.loadFiles(); } catch (e) {}   // 내 계정 규칙이면 목록(숨김·쓰기 표시)이 바뀜
+    },
+
+    async _fpxRemove(uid) {
+        const my = this._fpx; if (!my) return;
+        if (!await this.confirmDanger(t('fpx_del_confirm', '이 폴더에 직접 건 규칙을 지울까요? 지우면 상위 규칙(없으면 스토리지 권한)을 따릅니다.'))) return;
+        const items = my.paths.filter(p => this._fpxState(uid, p).direct).map(p => ({ folder_path: String(this._fpxState(uid, p).direct.folder_path), user_id: uid }));
+        const r = await this.api('folder_permission_remove', { storage_id: my.sid, items }).catch(() => null);
+        if (r && r.success) this.toast(t('fpx_deleted', '규칙 {n}개를 지웠습니다.').replace('{n}', Number(r.deleted) || 0), 'success');
+        else this.toast((r && r.error) || t('nt_delete_failed', '삭제 실패'), 'error');
+        if (this._fpx === my) await this._fpxLoad();
+        try { if (!this.isSearchMode) this.loadFiles(); } catch (e) {}
+    },
+
     async browseFolderForPerm(browsePath) {
         const storageId = this._permStorageId;
         if (!storageId) { this.toast(t('fperm_save_storage_first', '스토리지를 먼저 저장하세요.'), 'warning'); return; }
@@ -32990,6 +33668,61 @@ const App = {
         startY: 80
     },
     
+    // ★ (2026-12-06 22:46, 422차 펜닐 요청) 미디어·음악 사용 권한 창 — 두 칸(미디어(동영상)·음악) 각각 모든 사용자 / 관리자만 / 고른 사용자만, 고른 사용자만이면 사용자 목록(체크)
+    async showMediaAccessModal() {
+        const body = document.getElementById('media-access-body');
+        if (!body) return;
+        body.innerHTML = '<div style="padding:12px;color:var(--fs-text-3,#888)">…</div>';
+        this.showModal('modal-media-access');
+        const res = await this.api('media_access', {}, 'GET');
+        if (!res || !res.success) { body.innerHTML = '<div style="padding:12px;color:var(--fs-danger,#d33)">' + this.escapeHtml((res && res.error) || t('load_failed', '불러오지 못했습니다.')) + '</div>'; return; }
+        const ko = (document.documentElement.lang || 'ko').startsWith('ko');
+        const L = ko ? { video: '미디어(동영상)', music: '음악', photo: '사진', all: '모든 사용자', admin: '관리자만', users: '고른 사용자만', none: '관리자 말고 다른 사용자가 없습니다.', name: '메뉴 이름', who: '쓸 수 있는 사람', dv: '미디어', dm: '음악', dp: '사진' }
+                     : { video: 'Media (video)', music: 'Music', photo: 'Photos', all: 'All users', admin: 'Admins only', users: 'Selected users', none: 'There are no users other than admins.', name: 'Menu name', who: 'Who can use it', dv: 'Media', dm: 'Music', dp: 'Photos' };   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진
+        const names = res.names || {};   // ★ (2026-12-06 23:11, 424차 펜닐 요청) 메뉴 이름(비면 기본)
+        const users = res.users || [];
+        body.innerHTML = ['video', 'music', 'photo'].map((k) => {   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진
+            const a = (res.access && res.access[k]) || { mode: 'admin', users: [] };
+            return '<div class="media-access-sec" data-kind="' + k + '"><h4 style="margin:14px 0 6px">' + this.escapeHtml(L[k]) + '</h4>'
+                + '<div class="form-group" style="margin-bottom:10px"><label>' + this.escapeHtml(L.name) + '</label><input type="text" class="media-access-name" maxlength="20" placeholder="' + this.escapeHtml(k === 'music' ? L.dm : (k === 'photo' ? L.dp : L.dv)) + '" value="' + this.escapeHtml(names[k] || '') + '"></div>'   // ★ (2026-12-06 23:11, 424차 펜닐 요청)
+                + '<label style="display:block;font-size:13px;margin:0 0 4px">' + this.escapeHtml(L.who) + '</label>'
+                + '<div style="display:flex;flex-wrap:wrap;gap:6px 16px">' + ['all', 'admin', 'users'].map((m) => '<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><input type="radio" style="width:auto;margin:0" name="ma-' + k + '" value="' + m + '"' + (a.mode === m ? ' checked' : '') + '> ' + this.escapeHtml(L[m]) + '</label>').join('') + '</div>'
+                + '<div class="media-access-users" style="' + (a.mode === 'users' ? '' : 'display:none;') + 'margin-top:8px;max-height:200px;overflow-y:auto;border:1px solid var(--fs-border,#ddd);border-radius:6px;padding:6px 10px">'
+                + (users.length ? users.map((u) => '<label style="display:flex;align-items:center;gap:8px;min-height:30px;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" value="' + u.id + '"' + ((a.users || []).includes(u.id) ? ' checked' : '') + '> ' + this.escapeHtml(u.name) + (u.username && u.username !== u.name ? ' <span style="color:var(--fs-text-3,#888);font-size:12px">(' + this.escapeHtml(u.username) + ')</span>' : '') + '</label>').join('')
+                    : '<span style="color:var(--fs-text-3,#888);font-size:13px">' + this.escapeHtml(L.none) + '</span>')
+                + '</div></div>';
+        }).join('');
+        body.querySelectorAll('.media-access-sec').forEach((sec) => {
+            sec.addEventListener('change', (e) => { if (e.target && e.target.type === 'radio') sec.querySelector('.media-access-users').style.display = e.target.value === 'users' ? '' : 'none'; });
+        });
+    },
+    async saveMediaAccess() {
+        const body = document.getElementById('media-access-body');
+        if (!body) return;
+        const data = { names: {} };   // ★ (2026-12-06 23:11, 424차 펜닐 요청) 메뉴 이름도 함께
+        let ok = true;
+        body.querySelectorAll('.media-access-sec').forEach((sec) => {
+            const m = sec.querySelector('input[type=radio]:checked');
+            if (!m) { ok = false; return; }
+            data[sec.dataset.kind] = { mode: m.value, users: Array.from(sec.querySelectorAll('.media-access-users input:checked')).map((x) => parseInt(x.value, 10)) };
+            const nm = sec.querySelector('.media-access-name');
+            if (nm) data.names[sec.dataset.kind] = nm.value.trim();
+        });
+        if (!ok || Object.keys(data).length < 2) return;
+        const res = await this.api('media_access_save', data);
+        if (res && res.success) {
+            this.toast(t('toast_saved', '저장되었습니다.'), 'success');   // 창은 그대로(설정 창 원칙)
+            // ★ (2026-12-06 23:11, 424차 펜닐 요청) 왼쪽 메뉴 이름을 바로 바꿈(새로 고침 없이) — 비면 기본
+            const ko = (document.documentElement.lang || 'ko').startsWith('ko');
+            [['#menu-media', 'video', ko ? '미디어' : 'Media'], ['#menu-music', 'music', ko ? '음악' : 'Music'], ['#menu-photo', 'photo', ko ? '사진' : 'Photos']].forEach(([sel, k, d]) => {
+                const a = document.querySelector(sel); if (!a) return;
+                const tn = Array.from(a.childNodes).reverse().find((n) => n.nodeType === 3 && n.textContent.trim() !== '');
+                if (tn) tn.textContent = ' ' + ((data.names[k] || '').trim() || d);
+            });
+        }
+        else this.toast((res && res.error) || t('save_failed', '저장하지 못했습니다.'), 'error');
+    },
+
     async showNoticeModal() {
         this.showModal('modal-notice');
         
@@ -39992,7 +40725,7 @@ const App = {
         }
         const existingNames = new Set((listRes.items || []).map(f => String(f.name).toLowerCase()));
         const duplicates = items.filter(item => existingNames.has(String(item.name).toLowerCase()));
-        const opts = { keepClipboard: true, onDone: () => this._dndAnnounce(sourceStorageId, destStorageId) };
+        const opts = { keepClipboard: true, onDone: () => { this._dndAnnounce(sourceStorageId, destStorageId); try { this._treeAfterMove(sourceStorageId, items, destStorageId, destPath); } catch (e) {} } };   // ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 폴더 이동·폴더에서 파일 이동') 트리의 옮긴 쪽·받은 쪽도 새로
         if (duplicates.length > 0) {
             this.showDuplicateModal(duplicates, items, mode, sourceStorageId, destPath, destStorageId, opts);
         } else {
@@ -40009,6 +40742,7 @@ const App = {
                     const m = ev && ev.data;
                     if (!m || m.t !== 'changed' || !Array.isArray(m.s)) return;
                     // 다른 창에서 끝난 끌어 놓기 — 이 창이 그 스토리지를 보고 있으면 목록을 새로 읽음(옮겨 간 항목이 옛 자리에 남지 않게)
+                    try { this._treeReloadOpen(m.s); } catch (e) {}   // ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 폴더 이동·폴더에서 파일 이동') 이 창 트리에서 펼쳐 둔 그 스토리지 폴더도 새로
                     if (this.isSearchMode || (this.vault && this.vault.isVaultView) || this.boardInlineMode) return;
                     if (m.s.map(String).indexOf(String(this.currentStorage)) === -1) return;
                     try { this.loadFiles(); } catch (e) {}
@@ -40317,17 +41051,15 @@ const App = {
             if (info.exif.aperture) html += `<tr><th>${t('il_exif_aperture', '조리개')}</th><td>${this.escapeHtml(info.exif.aperture)}</td></tr>`;
             if (info.exif.iso) html += `<tr><th>ISO</th><td>${this.escapeHtml(String(info.exif.iso))}</td></tr>`;
             if (info.exif.focal_length) html += `<tr><th>${t('il_exif_focal_length', '초점거리')}</th><td>${this.escapeHtml(info.exif.focal_length)}</td></tr>`;
+            // ★ (2026-12-08 13:47, 468차 펜닐 요청) GPS 줄은 좌표 글자만, 지도는 표 아래 '위치' 칸(사진 화면 방식). 종전: 도·분·초 글자 전체가 구글 지도 링크 + 🗺️
+            let diMap = '';
             if (info.exif.gps) {
-                const lat = parseFloat(info.exif.gps.latitude) || 0;
-                const lng = parseFloat(info.exif.gps.longitude) || 0;
-                html += `<tr><th>GPS</th><td>
-                    <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank">
-                        ${this.escapeHtml(info.exif.gps.formatted || '')} 🗺️
-                    </a>
-                </td></tr>`;
+                const lat = parseFloat(info.exif.gps.latitude), lng = parseFloat(info.exif.gps.longitude);
+                html += `<tr><th>GPS</th><td>${this.escapeHtml(info.exif.gps.formatted || (isFinite(lat) && isFinite(lng) ? lat.toFixed(6) + ', ' + lng.toFixed(6) : ''))}</td></tr>`;
+                if (isFinite(lat) && isFinite(lng)) diMap = this._gpsMapHtml(lat + ', ' + lng);
             }
             
-            html += `</table></div>`;
+            html += `</table>${diMap}</div>`;
         }
         
         // ★ (2026-10-07) 동영상이면 아래에 '동영상 정보'(일반·비디오·오디오·자막·챕터) — 서버 응답을 기다리지 않고 창을 먼저 띄운 뒤 채운다.
@@ -43839,6 +44571,9 @@ const App = {
                 };
                 if (previewModal) {
                     _fsCleanup = new MutationObserver(() => {
+                        // ★ (2026-12-06 15:18, 407차) PIP 들어갈 때 모달을 잠깐 숨기는 것(_hidePreviewForPip)을 '닫힘'으로 보고 전체화면 버튼을 지워,
+                        //   PIP 에서 돌아오면 전체화면 버튼(껍데기 ⛶ 도 이 버튼을 누름)이 듣지 않았음 → PIP 로 숨긴 동안은 정리하지 않음(실제로 닫을 땐 hideModal 이 표시를 먼저 끔)
+                        if (App._pipModalHidden && document.body.contains(wrap)) return;
                         if (previewModal.style.display === 'none' || !document.body.contains(wrap)) {
                             _fsPosCleanup();
                         }
