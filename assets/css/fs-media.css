@@ -508,6 +508,13 @@ body.mx-playing .mx-main { padding-bottom: 0; }
   .mx-tabs a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mx-tabs a.on { color: #fff; font-weight: 700; }
   .mx-tabs a.on svg { color: var(--mx-accent); }
+  /* ★ (2026-12-13 14:32, 580차 펜닐 제보 '휴대폰 세로에서 좌우 스크롤이 안 됨') 라이브러리를 모두 넣음 — 다 들어가면 고르게 나누고, 넘치면 옆으로 밀어 봄 */
+  .mx-tabs { display: flex; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .mx-tabs::-webkit-scrollbar { display: none; }
+  .mx-tabs a { flex: 1 0 72px; }   /* 넘칠 때 끝 탭이 반쯤 보여 밀 수 있음을 알림 */
+  /* ★ (2026-12-13 16:07, 581차 펜닐 제보 '모바일 세로에서 하단에 설정 버튼 안 보임') 아래 탭의 [설정](관리자) — 다른 탭과 같은 모양 */
+  .mx-tabs .mx-tabbtn { flex: 1 0 72px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; font: inherit; font-size: 11px; color: var(--mx-muted); padding: 0 2px; min-width: 0; background: none; border: 0; cursor: pointer; }
+  .mx-tabs .mx-tabbtn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mx-top { padding: 16px 16px 4px; }
   .mx-top h1 { font-size: 22px; }
   .mx-tools { padding: 8px 16px 12px; }

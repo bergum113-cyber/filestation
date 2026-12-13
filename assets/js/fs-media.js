@@ -177,12 +177,14 @@
         const wh = $('#mx-to-webhard');
         wh.innerHTML = ico('exit') + '<span class="mx-t">' + esc(T('mx_to_webhard')) + '</span>';
         wh.title = T('mx_to_webhard');
-        // 휴대폰 아래 탭: 홈 + 라이브러리(3개까지) + 웹하드
+        // 휴대폰 아래 탭: 홈 + 라이브러리(580차부터 모두 — 넘치면 옆으로 밀기) + 웹하드
         let t = '<a href="#/" class="' + (r.name === 'home' ? 'on' : '') + '">' + ico(PH ? 'photo' : 'home') + '<span>' + esc(T('mx_home')) + '</span></a>';
         if (PH) t += '<a href="#/albums" class="' + (r.name === 'albums' || r.name === 'palbum' ? 'on' : '') + '">' + ico('albums') + '<span>' + esc(T('ph_albums')) + '</span></a>';   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 휴대폰: 사진·앨범·웹하드
-        (PH ? [] : S.libs.slice(0, 3)).forEach((l) => { t += '<a href="#/lib/' + l.id + '" class="' + (activeLib === String(l.id) ? 'on' : '') + '">' + typeIcon(l.type, l.label) + '<span>' + esc(l.name) + '</span></a>'; });
+        (PH ? [] : S.libs).forEach((l) => { t += '<a href="#/lib/' + l.id + '" class="' + (activeLib === String(l.id) ? 'on' : '') + '">' + typeIcon(l.type, l.label) + '<span>' + esc(l.name) + '</span></a>'; });
+        if (S.isAdmin) t += '<button type="button" class="mx-tabbtn" data-act="manage">' + ico('gear') + '<span>' + esc(T('mx_manage')) + '</span></button>';   // ★ (2026-12-13 16:07, 581차 펜닐 제보 '모바일 세로 모드일 경우 하단에 설정 버튼 안 보임') 재현: 휴대폰 세로는 옆 메뉴(설정 단추가 있는 곳)를 숨기고 아래 탭엔 설정이 없었음 → 관리자면 웹하드로 앞에 [설정]
         t += '<a href="index.php">' + ico('exit') + '<span>' + esc(T('mx_to_webhard')) + '</span></a>';
-        $('#mx-tabs').innerHTML = t;
+        $('#mx-tabs').innerHTML = t;   // ★ (2026-12-13 14:32, 580차 펜닐 제보·화면 '휴대폰 세로에서 좌우 스크롤이 안 됨') 재현: 아래 탭에 라이브러리를 3개까지만 넣어 4번째부터는 갈 수 없었음 → 모두 넣고 넘치면 옆으로 밀어 봄(CSS), 지금 탭이 보이게
+        { const tb = $('#mx-tabs'), on = tb && tb.querySelector('a.on'); if (tb) tb.scrollLeft = S.tabSL || 0; if (on && tb.scrollWidth > tb.clientWidth && (on.offsetLeft < tb.scrollLeft || on.offsetLeft + on.offsetWidth > tb.scrollLeft + tb.clientWidth)) { const x = on.offsetLeft - (tb.clientWidth - on.offsetWidth) / 2; tb.scrollLeft = Math.max(0, x); } if (tb && !tb.dataset.slw) { tb.dataset.slw = '1'; tb.addEventListener('scroll', () => { S.tabSL = tb.scrollLeft; }, { passive: true }); } }   // ★ (2026-12-13 16:18, 582차 580차 재점검 재현) 화면을 다시 그릴 때마다(조용히 다시 그리기 포함) 밀어 둔 탭 줄이 처음(0)이나 가운데로 튀었음 → 밀던 자리 그대로, 지금 탭이 안 보일 때만 가운데로
     }
 
     // ===== 카드 =====
@@ -308,7 +310,7 @@
 
     // ===== 홈 =====
     // ★ (2026-12-07 17:57, 430차 펜닐 요청) 미디어 홈 맨 위 큰 배경 — 배경 그림(fanart)이 있는 작품을 먼저, 없으면 포스터가 있는 작품. 그림이 하나도 없으면 그리지 않음(단색 큰 상자는 보기 싫음)
-    function heroHtml(libs) {
+    function heroHtml(libs, keep) {
         const withFan = [], withPoster = [];
         libs.forEach((l) => {
             if (l.type === 'home' || l.type === 'music' || l.type === 'photo') return;
@@ -320,9 +322,17 @@
                 if (it.fanart || tmdbImg(it.tbackdrop, 'w1280') || it.mbackdrop) withFan.push([l, it]); else if (it.poster || tmdbImg(it.tposter, 'w342') || it.mposter) withPoster.push([l, it]);
             });
         });
-        const pool = withFan.length ? withFan : withPoster;
+        // ★ (2026-12-13 14:32, 580차 펜닐 제보·화면 '홈 맨 위가 바뀌는 기준? 보던 게 계속 보이는 게 많네') 재현: 후보가 라이브러리마다 '최근 추가'(늘 같은 16~20편) + 무작위 12편이라
+        //   절반 넘게 늘 같은 최근 작품에서 뽑혔음 → 무작위 쪽(그림 있는 것)에서 먼저 고르고, 없을 때만 최근 쪽 · 바로 전에 보인 작품은 다른 후보가 있으면 피함
+        const rnd = new Set(); libs.forEach((l) => (l.random || []).forEach((it) => { if (it && it.key) rnd.add(l.id + '|' + it.key); }));
+        const pref = (arr) => { const r = arr.filter(([l, it]) => rnd.has(l.id + '|' + it.key)); return r.length ? r : arr; };
+        let pool = pref(withFan.length ? withFan : withPoster);
         if (!pool.length) return '';
+        const same = keep && S.heroLast ? withFan.concat(withPoster).filter(([l, it]) => l.id + '|' + it.key === S.heroLast) : [];   // 조용히 다시 그릴 때(받은 정보 반영)는 보던 그림 그대로 — 보는 중에 바뀌지 않게
+        if (same.length) pool = same;
+        else if (pool.length > 1 && S.heroLast) { const p2 = pool.filter(([l, it]) => l.id + '|' + it.key !== S.heroLast); if (p2.length) pool = p2; }
         const [l, it] = pool[Math.floor(Math.random() * pool.length)];
+        S.heroLast = l.id + '|' + it.key;
         const fan = it.fanart ? fileUrl(l.storage_id, it.fanart, true) : (tmdbImg(it.tbackdrop, 'w1280') || it.mbackdrop || '');
         const pst = it.poster ? thumbUrl(l.storage_id, it.poster, 400) : (tmdbImg(it.tposter, 'w342') || it.mposter || '');
         const bg = fan || (it.poster ? fileUrl(l.storage_id, it.poster, true) : pst);
@@ -352,7 +362,7 @@
             return;
         }
         let h = '<div class="mx-top"><h1>' + esc(T('mx_home')) + '</h1></div>';
-        if (SEC === 'video') h += heroHtml(r.libs || []);   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 큰 배경(그림이 있는 작품 하나)
+        if (SEC === 'video') h += heroHtml(r.libs || [], quiet);   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 큰 배경(그림이 있는 작품 하나)
         const cont = r.continue || [];
         if (cont.length) {
             h += '<section class="mx-row"><div class="mx-row-head"><h2>' + esc(T('mx_continue')) + '</h2></div><div class="mx-strip wide">';
@@ -897,6 +907,16 @@
     }
 
     // ===== 상세 =====
+    // ★ (2026-12-13 16:07, 581차 펜닐 제보 '휴대폰 세로에서 상세의 다른 배우 출연 작품·제작사·시리즈를 눌러도 맨 위로 안 감(대부분)')
+    //   상세·모아 보기는 내용을 그린 뒤에도 맨 위로 한 번 더(다음 그림 틀·조금 뒤) — 종전엔 내용을 그리기 전(빈 '읽는 중' 화면)에만 맨 위로 올려,
+    //   휴대폰(주소창이 접혔다 펴지며 화면 높이가 바뀌는 동안·손가락으로 밀던 관성)에는 그 뒤에 그린 긴 내용 가운데에 머물 수 있었음. 그 사이 손으로 밀면 그대로 둠
+    function toTop(seq) {
+        window.scrollTo(0, 0);
+        let moved = false; const mv = () => { moved = true; };
+        window.addEventListener('touchstart', mv, { once: true, passive: true }); window.addEventListener('wheel', mv, { once: true, passive: true });
+        requestAnimationFrame(() => { if (!moved && seq === S.renderSeq) window.scrollTo(0, 0); });
+        setTimeout(() => { window.removeEventListener('touchstart', mv); window.removeEventListener('wheel', mv); if (!moved && seq === S.renderSeq && window.scrollY > 0) window.scrollTo(0, 0); }, 250);
+    }
     async function viewItem(seq, libId, key) {
         main.innerHTML = '<div class="mx-loading"><div class="mx-spin"></div></div>';
         const r = await api('media_item', { lib: libId, key });
@@ -1063,6 +1083,7 @@
         // ★ (2026-12-11 13:07, 522차 펜닐 요청 '파일 정보에 내려받기 제거') [내려받기]도 뺌 — 단추 줄 없음
         h += '</div></aside></div>';
         main.innerHTML = h;
+        toTop(seq);   // ★ (2026-12-13 16:07, 581차 펜닐 제보 '휴대폰 세로에서 상세의 다른 배우 출연 작품·제작사·시리즈를 눌러도 맨 위로 안 감(대부분)')
         it._lib = lib.id;
         S.curItem = it;   // ★ (2026-12-10 13:02, 508차 펜닐 요청 '정보 고치기')
         if (it.is_series) bindSeasons(sid, it, prog);
@@ -1111,6 +1132,7 @@
             + (kind === 'a' ? '<span class="mx-face mx-relface" data-i="' + esc(String(r.name || '').slice(0, 1)) + '" style="background:hsl(' + hue(r.name || '') + ' 25% 28%)">' + (im ? '<img alt="" onerror="this.parentNode.textContent=this.parentNode.dataset.i" src="' + esc(im) + '">' : esc(String(r.name || '').slice(0, 1))) + '</span>' : '')
             + '<div class="mx-relname"><span class="mx-sub">' + esc(relLabel(kind)) + '</span><h1>' + esc(r.name) + '</h1><span class="mx-sub">' + esc(T(lib.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: Number(r.n || 0).toLocaleString() })) + '</span></div></div>'
             + '<div class="mx-libbody">' + ((r.items || []).length ? '<div class="mx-grid' + (lib.type === 'home' ? ' wide' : '') + '">' + r.items.map((x) => relCard(lib, r.storage_id, x)).join('') + '</div>' : '<div class="mx-msg" style="flex:1">' + esc(T('mx_no_result')) + '</div>') + '</div>';
+        toTop(seq);   // ★ (2026-12-13 16:07, 581차 펜닐 제보 '휴대폰 세로에서 상세의 다른 배우 출연 작품·제작사·시리즈를 눌러도 맨 위로 안 감(대부분)') 모아 보기도
     }
 
     function episodesHtml(sid, it, prog) {
@@ -2371,6 +2393,7 @@
         main.classList.remove('mx-selmode');   // ★ (2026-12-11 08:20, 516차 재점검 재현) 라이브러리 [선택] 중 다른 화면으로 가면 홈 카드에도 선택 동그라미가 남았음(515차)
         playerLeave();   // 재생 화면을 떠나면 이어 보기 저장·변환 멈춤
         const r = parseRoute();
+        S.prevRoute = S.route;   // ★ (2026-12-13 16:25, 583차) 바로 전 화면 — 상세 [뒤로] 가 라이브러리에서 바로 왔는지 볼 때
         S.route = r;
         const seq = ++S.renderSeq;
         main.onclick = null;
@@ -2387,7 +2410,7 @@
         else if (MU && r.name === 'artist') MU.viewArtist(seq, r.lib, r.key);
         else if (MU && r.name === 'now') { window.scrollTo(0, 0); MU.viewNow(seq); }
         else if (r.name === 'lib') viewLib(seq, r.id);
-        else if (r.name === 'item') viewItem(seq, r.lib, r.key);
+        else if (r.name === 'item') { window.scrollTo(0, 0); viewItem(seq, r.lib, r.key); }   // ★ (2026-12-13 16:07, 581차 펜닐 제보 '휴대폰 세로에서 상세의 다른 배우 출연 작품·제작사·시리즈를 눌러도 맨 위로 안 감(대부분)') 다른 화면처럼 읽기 전에도
         else if (r.name === 'rel') { window.scrollTo(0, 0); viewRel(seq, r.lib, r.kind, r.val); }   // ★ (2026-12-11 10:28, 519차 펜닐 요청 '배우의 다른 작품·시리즈 연동이 자동으로 · 정보 고치기 시리즈 검색 · 다른 작품 항목' · 펜닐 결정: 배우 화면으로 이동·같은 시리즈/배우/제작사·레이블·같은 라이브러리만)
         else if (r.name === 'play') { window.scrollTo(0, 0); viewPlay(seq, r.lib, r.key, r.file, !!r.fromStart); }
         else { window.scrollTo(0, 0); viewHome(seq); }
@@ -2402,7 +2425,8 @@
             e.preventDefault();
             // ★ (2026-12-07 23:45, 445차 펜닐 제보) 음악 앨범·아티스트 화면은 그 라이브러리로(보던 탭·폴더·스크롤 그대로) — 종전엔 브라우저 뒤로가기라 다른 앨범을 여러 번 눌러 들어오면 앨범을 하나씩 되짚었음. 영화·TV 상세는 종전대로
             if (S.route && (S.route.name === 'album' || S.route.name === 'artist') && S.route.lib) location.hash = '#/lib/' + S.route.lib;
-            else if (S.cameFromApp) history.back(); else location.hash = '#/lib/' + (S.route && S.route.lib);
+            else if (S.cameFromApp && S.prevRoute && S.prevRoute.name === 'lib' && String(S.prevRoute.id) === String(S.route && S.route.lib)) history.back();   // ★ (2026-12-13 16:25, 583차 펜닐 제보 '상세 위 뒤로 단추는 그 라이브러리로 가야 하는데, 출연 작품·제작자·시리즈를 누른 다음엔 브라우저 뒤로처럼 됨')
+            else location.hash = '#/lib/' + (S.route && S.route.lib);   //   재현: 상세 → 배우·제작사·시리즈·관련 작품 → 상세에서 [‹ 라이브러리] 를 누르면 history.back() 이라 바로 전 화면(모아 보기·앞 작품)으로 감 → 바로 전이 그 라이브러리일 때만 뒤로(기록이 쌓이지 않게), 아니면 그 라이브러리로(보던 자리·폴더·찾기 그대로)
         }
         else if (act === 'retry') route();
         else if (act === 'manage') openManage();
@@ -2411,6 +2435,16 @@
     $('#mx-btn-manage').addEventListener('click', () => openManage());
     let firstRoute = true;
     window.addEventListener('hashchange', () => { if (!firstRoute) S.cameFromApp = true; route(); });
+    // ★ (2026-12-13 14:32, 580차 펜닐 제보 '홈을 다시 누르면 반응이 없네') 재현: 지금 화면과 같은 주소(홈에서 홈·같은 라이브러리)를 누르면 주소가 안 바뀌어 아무 일도 없었음 →
+    //   홈은 새로 받아 다시 그리고(맨 위 큰 그림·골라 보기가 바뀜) 맨 위로, 라이브러리는 맨 위로
+    document.addEventListener('click', (e) => {
+        const a = e.target.closest('#mx-nav a[href^="#/"], #mx-tabs a[href^="#/"], a.mx-brand');
+        if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const want = (a.getAttribute('href') || '').replace(/^#\/?/, ''), now = (location.hash || '').replace(/^#\/?/, '');
+        if (want !== now) return;
+        e.preventDefault();
+        if (want === '') { window.scrollTo(0, 0); route(); } else window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
 
     // ===== 라이브러리 관리(실제 관리자) — 좁고 세로로 긴 창, 저장해도 닫지 않음 =====
     const modal = $('#mx-modal');
