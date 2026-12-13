@@ -232,6 +232,48 @@
     const qualityOf = (t) => [String(t.ext || '').toUpperCase(), t.sr ? (Math.round(t.sr / 100) / 10) + 'kHz' : ''].filter(Boolean).join(' · ');
 
     // ===== 앨범 상세(시안 H) =====
+    // ★ (2026-12-11 15:01, 529차 펜닐 요청 '음악에서도 상세에 미디어처럼 배경이 있었으면')
+    //   앨범·가수 상세 위쪽 배경 — 폴더의 가로 배경 그림(fanart·backdrop·background — 앨범 폴더 → 가수 폴더)을 선명하게(미디어 상세와 같은 진하기),
+    //   없거나 못 열면 위쪽 그림 칸에 실제로 뜬 그림(앨범 그림 · 재생 중 곡 그림 · 인터넷 그림)을 크게 흐리게. 같은 주소라 새로 받지 않음(브라우저가 이미 받아 둠).
+    //   그림이 하나도 없으면 종전 색 바탕 그대로
+    function bgTag(sid, fan) {
+        return '<img class="mu-bg" alt="" aria-hidden="true"' + (fan ? ' data-fan="1" src="' + C.esc(C.fileUrl(sid, fan, true)) + '"' : ' hidden') + '>';
+    }
+    // ★ (2026-12-11 15:20, 531차 펜닐 요청·화면 '음악 상세 배경 — 내가 원하는 건 미디어 상세 배경처럼(흐리게가 아니라)')
+    //   529차는 앨범 그림(400px)을 크게 흐려 깔아 미디어 상세(선명한 배경 그림 + 어둡게)와 달랐음 → 흐리지 않고 미디어와 같은 진하기로.
+    //   400px 썸네일을 넓게 늘리면 뭉개지므로 원본 그림으로 — 폴더 그림은 원본 파일, 곡 안 그림은 크기 줄이지 않은 것(sz 없음). 원본을 못 받으면 위쪽 그림 그대로
+    function bigOf(src) {
+        const u = String(src || '');
+        if (/action=audio_cover/.test(u)) return u.replace(/&sz=\d+/, '');
+        const m = /action=thumbnail&storage_id=([^&]+)&path=([^&]+)/.exec(u);
+        if (m) {
+            try { const p = decodeURIComponent(escape(atob(decodeURIComponent(m[2])))); return 'api.php?action=download&storage_id=' + m[1] + '&path=' + encodeURIComponent(p) + '&inline=1'; } catch (e) { return u; }
+        }
+        return u;   // 인터넷 그림 등은 그대로
+    }
+    function bgFollow(main, cov) {
+        const bg = main.querySelector('.mu-head > .mu-bg');
+        if (!bg) return;
+        const head = bg.parentNode;
+        const sync = () => {
+            if (bg.dataset.fan) return;   // 배경 그림 파일을 쓰는 중
+            const im = cov && cov.querySelector('img');
+            if (!im || !im.complete || !im.naturalWidth) return;
+            const small = im.currentSrc || im.src;
+            if (bg.dataset.small === small) return;
+            bg.dataset.small = small;
+            bg.src = bigOf(small);
+        };
+        bg.addEventListener('load', () => { bg.hidden = false; head.classList.add('mu-hasbg'); });
+        bg.addEventListener('error', () => {
+            if (bg.dataset.fan) { delete bg.dataset.fan; bg.hidden = true; head.classList.remove('mu-hasbg'); bg.removeAttribute('src'); sync(); return; }   // 배경 파일을 못 열면 앨범 그림으로
+            const small = bg.dataset.small || '';
+            if (small && bg.getAttribute('src') !== small) { bg.src = small; return; }   // 원본을 못 받으면 위쪽 그림 그대로
+            bg.hidden = true; head.classList.remove('mu-hasbg');
+        });
+        if (cov) cov.addEventListener('load', sync, true);   // 위쪽 그림이 (다시) 뜰 때마다 — 재생 중 곡이 바뀌면 같이 바뀜
+        sync();
+    }
     async function viewAlbum(seq, libId, key) {
         const main = C.main;
         main.innerHTML = '<div class="mx-loading"><div class="mx-spin"></div></div>';
@@ -260,7 +302,7 @@
         const fmts = Array.from(new Set(tracks.map((t) => String(t.ext || '').toUpperCase()))).join(' · ');
         const h0 = C.hue(al.title);
         const artistLink = al.various || !al.artist ? C.esc(artistName(al)) : '<a href="#/artist/' + lib.id + '/' + encodeURIComponent(al.artist) + '">' + C.esc(al.artist) + '</a>';
-        let h = '<section class="mu-head" style="--mu-h:' + h0 + '">'
+        let h = '<section class="mu-head" style="--mu-h:' + h0 + '">' + bgTag(sid, al.fanart || al.afanart)   // ★ (2026-12-11 15:01, 529차 펜닐 요청 '음악에서도 상세에 미디어처럼 배경이 있었으면') 배경
             + '<div class="mx-dtop"><button type="button" class="mx-btn" data-act="back">' + C.ico('back') + C.esc(lib.name) + '</button></div>'
             + '<div class="mu-headin">' + coverHtml(sid, al, 'big', 400)
             + '<div class="mu-hinfo"><span class="mu-kind">' + C.esc(C.T('mu_album')) + '</span><h1>' + C.esc(al.title) + '</h1>'
@@ -306,6 +348,7 @@
         // ★ (2026-12-08 00:08, 449차 펜닐 제보) 위쪽 큰 그림 — 이 앨범 곡을 재생 중이면 그 곡 그림(곡 안 그림 → 폴더 그림), 아니면 앨범 그림. 종전엔 첫 곡 그림으로 고정이라
         //   곡마다 그림이 다른 모음 폴더(TOP100 등)에서 재생해도 바뀌지 않았음. 보통 앨범은 곡 그림이 같아 보이는 차이 없음
         const headCov = main.querySelector('.mu-headin .mu-cover');
+        bgFollow(main, headCov);   // ★ (2026-12-11 15:01, 529차 펜닐 요청 '음악에서도 상세에 미디어처럼 배경이 있었으면') 배경 그림 파일이 없으면 위쪽 앨범 그림(재생 중이면 그 곡 그림·인터넷 그림)을 흐리게 따라감
         let headKey = '';   // 처음엔 앨범 그림(서버가 그린 그대로)
         const drawHead = (cur) => {
             if (!headCov) return;
@@ -504,7 +547,8 @@
         window.scrollTo(0, 0);
         const dirs = Array.from(new Set(ar.albums.map((a) => C.parentOf(a.path))));
         const h0 = C.hue(ar.name);
-        main.innerHTML = '<section class="mu-head artist" style="--mu-h:' + h0 + '">'
+        const arFan = (ar.albums.find((a) => a.afanart) || {}).afanart || (ar.albums.length === 1 ? ar.albums[0].fanart || '' : '');   // ★ (2026-12-11 15:01, 529차 펜닐 요청 '음악에서도 상세에 미디어처럼 배경이 있었으면') 가수 폴더 배경 → (앨범 하나면) 앨범 배경
+        main.innerHTML = '<section class="mu-head artist" style="--mu-h:' + h0 + '">' + bgTag(sid, arFan)
             + '<div class="mx-dtop"><button type="button" class="mx-btn" data-act="back">' + C.ico('back') + C.esc(lib.name) + '</button></div>'
             + '<div class="mu-headin">' + coverHtml(sid, ar.albums[0], 'big round', 400)
             + '<div class="mu-hinfo"><span class="mu-kind">' + C.esc(C.T('mu_artist')) + '</span><h1>' + C.esc(ar.name) + '</h1>'
@@ -516,6 +560,7 @@
             + '<div id="mu-arnet"></div>'   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 아티스트 정보(MusicBrainz) — 받으면 채움
             + '<h2 class="mx-h2">' + C.esc(C.T('mu_albums')) + '</h2><div class="mx-grid mu-grid">' + ar.albums.map((a) => albumCard(lib, sid, a)).join('') + '</div>'
             + '</div></div>';
+        bgFollow(main, main.querySelector('.mu-headin .mu-cover'));   // ★ (2026-12-11 15:01, 529차 펜닐 요청 '음악에서도 상세에 미디어처럼 배경이 있었으면')
         netArtist(seq, lib, ar.name);   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 아티스트 정보
         main.onclick = async (e) => {
             const a = e.target.closest('[data-mu-act]');

@@ -15972,6 +15972,33 @@ class FileManager {
         return ['out' => is_string($o) ? substr($o, 0, $maxBytes) : '', 'err' => '', 'timeout' => false];
     }
 
+    /**
+     * ★ (2026-12-11 14:28, 526차 펜닐 요청 '파일 이름을 고치라는 건가 — 문제없이 매칭되게 개선')
+     *   미디어 라이브러리 인터넷 정보 고르기용 — 동영상 길이(초). 모르면 0. 서버 안에서만 씀(권한 검사 없음 — 부르는 쪽이 라이브러리 작품만 넘김).
+     *   ffprobe 가 있으면 format=duration 한 줄, 없으면 ffmpeg -i 의 'Duration:' 글자. 20초 넘으면 멈춤. 원격(FTP·SFTP·WebDAV·S3)은 0
+     */
+    public function mediaDurationSec(int $storageId, string $relativePath): int {
+        if ($relativePath === '') return 0;
+        $st = $this->storage->getStorageById($storageId);
+        if (!$st) return 0;
+        $stType = $st['storage_type'] ?? 'local';
+        if (in_array($stType, self::REMOTE_TYPES) && $stType !== 'smb') return 0;
+        $basePath = $this->storage->getRealPath($storageId);
+        if (!$basePath) return 0;
+        $fullPath = $this->buildPath($basePath, $relativePath);
+        if (!$this->isPathSafe($basePath, $fullPath) || !is_file($fullPath)) return 0;
+        $probe = $this->findFfprobeOnly();
+        if ($probe !== '') {
+            $r = $this->runCmdLimited([$probe, '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', $fullPath], 20, 65536);
+            if (empty($r['timeout']) && preg_match('/^\s*(\d+(?:\.\d+)?)/', (string)$r['out'], $m)) return (int)round((float)$m[1]);
+        }
+        $bin = $this->findProbeBin();
+        if ($bin === '') return 0;
+        $r = $this->runCmdLimited([$bin, '-hide_banner', '-i', $fullPath], 20, 1048576);
+        if (preg_match('/Duration:\s*(\d+):(\d{2}):(\d{2})(?:\.\d+)?/', (string)$r['out'] . "\n" . (string)$r['err'], $m)) return (int)$m[1] * 3600 + (int)$m[2] * 60 + (int)$m[3];
+        return 0;
+    }
+
     public function getVideoDetails(int $storageId, string $relativePath): array {
         if ($relativePath === '') return ['success' => false, 'error' => 'Path required'];
         if (!$this->storage->checkPermission($storageId, 'can_read')) return ['success' => false, 'error' => __('api_err_no_permission', '권한이 없습니다.')]   /* ★ (2026-11-11 01:12, 70차) 67차 R67-1 과 같은 거부 문구 번역(종전 영어 'Permission denied', 판정·구조 그대로) */;

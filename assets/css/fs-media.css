@@ -83,6 +83,10 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-card:hover .mx-poster { box-shadow: inset 0 0 0 2px var(--mx-accent); }
 .mx-card .mx-ct { font-size: 13px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mx-card .mx-cs { font-size: 12px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ★ (2026-12-12 21:51, 559차 펜닐 요청 '드라마·애니·시리즈물 포스터 보기 개선' · 펜닐 결정: 시리즈 하나로 묶기) 묶은 시리즈 카드 — 뒤에 한 장 더 겹친 모양 · 회차 수 표시 크게 */
+.mx-grpcard .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22); }
+.mx-grpcard:hover .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22), inset 0 0 0 2px var(--mx-accent); }
+.mx-grpcard .mx-poster .mx-badge { top: auto; bottom: 8px; right: 8px; padding: 3px 9px; border-radius: 999px; background: var(--mx-accent); color: #fff; font-size: 12px; }
 
 /* ===== 홈 ===== */
 .mx-row { padding: 14px 0 6px; }
@@ -95,6 +99,13 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-strip > * { scroll-snap-align: start; }
 
 /* ===== 라이브러리 ===== */
+/* ★ (2026-12-13 11:44, 575차 펜닐 요청 '목록에 스크롤해도 상단 고정') 제목·도구·선택 줄 덩어리를 위에 붙임 · A–Z와 표 머리 줄은 그 아래에 붙음 */
+.mx-libhead { position: sticky; top: 0; z-index: 8; background: var(--mx-bg); }
+.mx-libbody .mx-az { top: calc(var(--mx-lhh, 0px) + 10px); --mx-azh: min(17px, calc((100vh - var(--mx-lhh, 0px) - 24px) / 41 - 1px)); }
+.mx-libbody .mx-az button { height: var(--mx-azh); line-height: var(--mx-azh); }   /* 41글자가 붙은 위쪽 아래 남은 높이에 다 들어가게 */
+.mx-libbody .mx-table { overflow: clip; }
+.mx-libbody .mx-tr.head { position: sticky; top: var(--mx-lhh, 0px); z-index: 2; }
+.mx-libbody :is(a, button, [tabindex]) { scroll-margin-top: calc(var(--mx-lhh, 0px) + 8px); }   /* ★ (2026-12-13 12:02, 576차 575차 재점검) Tab·Shift+Tab 으로 옮긴 초점 카드·줄이 붙은 위쪽 밑에 가리지 않게 */
 .mx-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 28px 14px; }
 .mx-tools .mx-gap { flex: 1 1 auto; }
 .mx-libbody { display: flex; gap: 6px; padding: 0 8px 0 28px; }
@@ -170,6 +181,47 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-ep .mx-et b { font-weight: 500; overflow-wrap: anywhere; }
 .mx-ep .mx-et span { font-size: 12px; color: var(--mx-muted); }
 .mx-ep .mx-et p { margin: 2px 0 0; font-size: 13px; color: var(--mx-text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* ★ (2026-12-12 23:22, 562차 펜닐 요청 '회차 목록 — 한 줄 말고 여러 개씩, 썸네일·몇화·파일명, 위아래 여백 살짝, 파란 테두리 없음') */
+.mx-epgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 12px; padding: 6px 0 10px; }
+.mx-epc { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 6px; border-radius: 10px; }
+.mx-epc:hover { background: #151a22; }
+.mx-grphd { display: flex; align-items: center; justify-content: space-between; gap: 10px; }   /* ★ (2026-12-13 00:49, 565차) 회차 목록 머리 + [묶음에서 빼기] */
+.mx-grphd .mx-btn { min-height: 30px; padding: 0 10px; font-size: 12px; }
+.mx-epc.cur b { color: var(--mx-accent, #5b8cff); }   /* ★ (2026-12-13 00:20, 563차) 지금 상세에 보이는 회차 — 글자만 */
+/* ★ (2026-12-13 11:14, 573차 펜닐 요청 '지금 몇 화를 고르고 있는지 체크 · 목록에 인터넷 정보·묶음 상태 · 팝업 작업') */
+.mx-epnow { font-style: normal; display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; padding: 1px 7px; border-radius: 99px; background: var(--mx-accent, #5b8cff); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 1px; }
+.mx-epc.cur .mx-poster { box-shadow: 0 0 0 2px var(--mx-accent, #5b8cff); }
+.mx-epcnt { font-size: 13px; font-weight: 500; color: var(--mx-muted); margin-left: 6px; }
+.mx-chip { font-style: normal; display: inline-block; margin-right: 5px; padding: 0 6px; border-radius: 99px; font-size: 11px; line-height: 17px; border: 1px solid var(--mx-line-2); color: var(--mx-muted); vertical-align: 1px; }
+.mx-chip.on { border-color: rgba(91, 140, 255, .6); color: #9db8ff; }
+.mx-chip.off { border-color: rgba(255, 120, 120, .55); color: #ff9c9c; }
+.mx-chip.grp { border-color: rgba(120, 200, 140, .55); color: #8fd6a3; }
+.mx-ask { display: flex; flex-direction: column; gap: 12px; }
+.mx-askgrp { display: flex; flex-direction: column; gap: 6px; }
+.mx-askopt { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--mx-line-2); border-radius: 8px; cursor: pointer; }
+.mx-askopt:has(input:checked) { border-color: var(--mx-accent, #5b8cff); background: rgba(91, 140, 255, .1); }
+.mx-askopt input { margin: 2px 0 0; flex: none; width: 16px; height: 16px; accent-color: var(--mx-accent, #5b8cff); }
+.mx-askopt span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mx-askopt b { font-size: 14px; }
+.mx-askopt small { font-size: 12px; color: var(--mx-muted); line-height: 1.4; }
+.mx-eact.end { justify-content: flex-end; }
+/* ★ (2026-12-13 11:34, 574차) 작업 창의 대상 목록 */
+.mx-asktgt { display: flex; flex-direction: column; gap: 6px; }
+.mx-asktgt ul { list-style: none; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--mx-surface); display: flex; flex-direction: column; gap: 6px; }
+.mx-asktgt ul { gap: 4px; }
+.mx-asktgt li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.mx-asktgt li b { flex: 0 1 auto; max-width: 60%; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-asktgt li span { flex: 1 1 0; min-width: 0; }
+.mx-asktgt li em { font-style: normal; color: var(--mx-accent, #5b8cff); margin-left: 4px; }
+.mx-asktgt li span { font-size: 12px; color: var(--mx-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-asktgt li.more { font-size: 12px; color: var(--mx-muted); }
+.mx-asknote { margin: -4px 0 0; font-size: 12px; color: var(--mx-muted); }
+.mx-ask { gap: 10px; }
+.mx-askopt { padding: 6px 10px; }
+.mx-askgrp { gap: 5px; }
+.mx-epc .mx-poster { margin-bottom: 4px; }
+.mx-epc b { font-size: 14px; font-weight: 600; }
+.mx-epc span:not(.mx-poster):not(.mx-poster *) { font-size: 12px; color: var(--mx-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mx-seasons { display: flex; flex-wrap: wrap; gap: 6px; }
 .mx-seasons button { min-height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--mx-line-2); background: var(--mx-surface); color: var(--mx-text-2); }
 .mx-seasons button[aria-pressed="true"] { background: var(--mx-accent); border-color: var(--mx-accent); color: var(--mx-on-accent); font-weight: 700; }
@@ -407,6 +459,10 @@ body.mx-playing .mx-main { padding-bottom: 0; }
 @media (max-width: 1023px) and (orientation: portrait), (max-width: 599px) {
   .mx-player { height: auto; aspect-ratio: 16 / 9; }
   .mx-player:fullscreen, .mx-player:-webkit-full-screen { height: 100%; aspect-ratio: auto; }
+  /* ★ (2026-12-11 09:29, 517차 펜닐 요청 '미디어에서 동영상 재생 시 하단에 제목 및 파일명이 나오는데 안 나오게 · 모바일 세로 모드일 때 플레이어를 가운데로')
+     세로 화면은 16:9 플레이어를 화면 위아래 가운데로(위 여백 = 화면 높이의 반 − 플레이어 높이의 반, 플레이어 높이 = 너비×9/16 → 여백 %는 너비 기준). 회차 목록은 그 아래로 */
+  body.mx-playing .mx-player { margin-top: max(0px, calc(50vh - 28.125%)); margin-top: max(0px, calc(50dvh - 28.125%)); }
+  body.mx-playing .mx-player:fullscreen, body.mx-playing .mx-player:-webkit-full-screen { margin-top: 0; }
   .mx-ptop { padding: 6px 8px 28px; }
   .mx-ptitle b { font-size: 14px; }
   .mx-pbottom { padding: 24px 8px 4px; gap: 0; }
@@ -479,6 +535,7 @@ body.mx-playing .mx-main { padding-bottom: 0; }
   .mx-aside { min-width: 0; flex-basis: 100%; }
   .mx-ep { grid-template-columns: 120px minmax(0, 1fr); }
   .mx-ep .mx-tplay { display: none; }
+  .mx-epgrid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 6px; }   /* ★ (2026-12-12 23:36, 562차) 휴대폰은 두 개씩 */
   .mx-modal { align-items: flex-end; padding: 0; }
   .mx-modal-box { width: 100%; border-radius: 14px 14px 0 0; max-height: 92vh; max-height: 92dvh; }
 }
@@ -506,6 +563,13 @@ body.mx-playing .mx-main { padding-bottom: 0; }
 /* 앨범·아티스트 머리 */
 .mu-head { position: relative; background: linear-gradient(hsl(var(--mu-h) 40% 30%), hsl(var(--mu-h) 30% 14%) 85%, var(--mx-bg)); padding-bottom: 8px; }
 .mu-headin { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 24px; padding: 8px 28px 20px; }
+/* ★ (2026-12-11 15:01, 529차 펜닐 요청 '음악에서도 상세에 미디어처럼 배경이 있었으면') 앨범·가수 상세 위쪽 배경 — 배경 그림 파일은 미디어 상세와 같은 진하기, 앨범 그림은 크게 흐리게. 아래쪽은 화면 바탕색으로 이어지게 */
+.mu-head { overflow: hidden; }
+.mu-head > .mu-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%; opacity: .35; pointer-events: none; }   /* ★ (2026-12-11 15:20, 531차 펜닐 요청 '미디어 상세 배경처럼') 흐리지 않고 미디어 상세(.mx-backdrop)와 같은 진하기 · 바탕도 미디어와 같은 색(.mu-hasbg) */
+.mu-head.mu-hasbg { background: #1a1f2c; }
+.mu-head > .mu-bg[hidden] { display: none; }
+.mu-head:has(> .mu-bg:not([hidden]))::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 60%; background: linear-gradient(rgba(16,19,24,0), var(--mx-bg)); pointer-events: none; }
+.mu-head > .mx-dtop, .mu-head > .mu-headin { position: relative; z-index: 1; }
 .mu-cover.big { flex: none; width: 232px; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
 .mu-hinfo { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 320px; }
 .mu-kind { font-size: 13px; font-weight: 600; }
@@ -1091,3 +1155,134 @@ a.mx-ftile { text-decoration: none; }
 .mx-bgtxt > span { color: var(--mx-muted); font-size: 12px; }
 .mx-bgtxt > span.run { color: var(--mx-accent); }
 .mx-bgfill .mx-hint { margin-top: 4px; font-size: 11px; }
+
+/* ★ (2026-12-10 13:02, 508차 펜닐 요청 '정보 고치기') 고치기 창 — 좁고 세로로 긴 창(탭 4개로 나눠 스크롤 없이), 휴대폰은 아래에서 올라오는 창(기존 그대로) */
+.mx-modal[data-kind="edit"] .mx-modal-body { gap: 9px; }
+.mx-etabs { display: flex; width: 100%; flex: none; }
+.mx-etabs button { flex: 1 1 0; justify-content: center; min-height: 34px; }
+.mx-modal[data-kind="edit"] .mx-hint { margin: 0; font-size: 12px; color: var(--mx-muted); }
+.mx-modal[data-kind="edit"] .mx-field { gap: 4px; }
+.mx-modal[data-kind="edit"] .mx-input { height: 34px; }
+.mx-modal[data-kind="edit"] .mx-input::placeholder { color: var(--mx-muted); opacity: .75; }
+.mx-frow { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: 8px; }
+textarea.mx-input.mx-etext { height: auto; min-height: 84px; padding: 7px 10px; resize: vertical; font: inherit; line-height: 1.45; }
+.mx-eimg { display: flex; gap: 12px; align-items: center; }
+.mx-eprev { flex: none; width: 64px; height: 96px; border-radius: 6px; border: 1px solid var(--mx-line-2); background: var(--mx-surface) center / cover no-repeat; display: grid; place-items: center; font-size: 11px; color: var(--mx-muted); text-align: center; padding: 4px; }
+.mx-eprev.wide { width: 128px; height: 72px; }
+.mx-eact { display: flex; flex-wrap: wrap; gap: 6px; }
+.mx-eact label.mx-btn { cursor: pointer; }
+/* ★ (2026-12-11 14:41, 527차 펜닐 요청 '정보 고치기 자세히 시리즈 고르기 방식 개선') 시리즈 — 고르기 + 이름 칸(한 줄) · 적는 대로 찾는 목록(칸 위에 뜸) */
+.mx-esetrow { display: flex; gap: 8px; min-width: 0; }
+.mx-esetrow > .mx-select { flex: 1 1 auto; min-width: 0; }
+.mx-esetrow.own > .mx-select { flex: 0 0 116px; }
+.mx-ssug-w { position: relative; flex: 1 1 auto; min-width: 0; display: flex; }
+.mx-ssug-w > .mx-input { flex: 1 1 auto; width: 100%; }
+.mx-ssug { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 6; display: flex; flex-direction: column; max-height: 264px; overflow-y: auto; padding: 4px; background: #1b2130; border: 1px solid var(--mx-line-2); border-radius: 10px; box-shadow: 0 12px 28px rgba(0,0,0,.45); }
+.mx-ssug[hidden] { display: none; }
+.mx-ssug-i { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 6px; background: none; color: var(--mx-text); font: inherit; text-align: left; cursor: pointer; }
+.mx-ssug-i > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-ssug-i > small { flex: none; color: var(--mx-muted); font-size: 12px; }
+.mx-ssug-i:hover, .mx-ssug-i.on { background: rgba(91, 149, 255, .18); }
+.mx-ssug-x { padding: 6px 10px; color: var(--mx-muted); font-size: 12px; }
+.mx-estills { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.mx-estills > span, .mx-eadd { position: relative; aspect-ratio: 16 / 9; border-radius: 5px; background: var(--mx-surface) center / cover no-repeat; border: 1px solid var(--mx-line-2); }
+.mx-eadd { display: grid; place-items: center; cursor: pointer; color: var(--mx-text-2); border-style: dashed; }
+.mx-ex { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; display: grid; place-items: center; padding: 0; }
+.mx-ex .mx-i { width: 14px; height: 14px; }
+.mx-ecast { display: flex; flex-direction: column; gap: 6px; max-height: min(320px, 42dvh); overflow-y: auto; }
+.mx-erow { display: grid; grid-template-columns: 36px minmax(0, 1.2fr) minmax(0, 1fr) 34px; gap: 6px; align-items: center; }
+.mx-erow .mx-icon-btn { width: 34px; height: 34px; }
+.mx-eface { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--mx-line-2); background: var(--mx-surface) center / cover no-repeat; display: grid; place-items: center; cursor: pointer; color: var(--mx-muted); }
+.mx-eface .mx-i { width: 16px; height: 16px; }
+
+/* ★ (2026-12-10 23:11, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화') 고치기 창 [연결] 탭 — 검색 결과는 창 안에서만 내려 봄(창은 스크롤 없이) */
+.mx-elnow { font-size: 13px; line-height: 1.45; }
+.mx-elnow a { color: var(--mx-accent, #5b8cff); text-decoration: none; margin-left: 4px; }
+.mx-elq { display: grid; grid-template-columns: minmax(0, 1fr) 64px auto; gap: 6px; }
+.mx-elq.noy { grid-template-columns: minmax(0, 1fr) auto; }   /* ★ (2026-12-12 23:22, 562차) MetaTube·AniList 찾기 — 연도 칸 없음 */
+/* ★ (2026-12-12 23:22, 562차 펜닐 문의 '지금 연결된 정보에 다른 것들은 안 뜸') 정보처마다 한 줄 — 지금 보이는 것은 굵게 */
+.mx-elinks { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.mx-elink { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; color: var(--mx-muted); }
+.mx-elink.on { color: var(--mx-text, #e8ecf2); }
+.mx-elink > span { min-width: 0; overflow-wrap: anywhere; }
+.mx-elink a { color: var(--mx-accent, #5b8cff); text-decoration: none; }
+.mx-elink em { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 99px; border: 1px solid var(--mx-line-2); white-space: nowrap; }
+.mx-elink em.on { border-color: var(--mx-accent, #5b8cff); color: var(--mx-accent, #5b8cff); }
+.mx-elink i { font-style: normal; display: flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
+.mx-elp { align-self: flex-start; margin-bottom: 6px; }
+.mx-elall { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 6px 10px; border-radius: 8px; background: var(--mx-surface); }   /* ★ (2026-12-13 00:20, 563차) 묶음 회차 모두에 */
+/* ★ (2026-12-13 00:36, 564차 펜닐 요청 '눈에 안 띔') 강조 상자 · 굵은 글자 · 아래 설명 한 줄 */
+.mx-elall { align-items: flex-start; gap: 10px; padding: 9px 12px; border: 1px solid var(--mx-accent, #5b8cff); background: rgba(91, 140, 255, .12); cursor: pointer; }
+.mx-elall input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: var(--mx-accent, #5b8cff); }
+.mx-elall span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mx-elall b { font-size: 14px; color: var(--mx-text, #e8ecf2); }
+.mx-elall small { font-size: 12px; color: var(--mx-muted); line-height: 1.4; }
+.mx-ehint { font-size: 12px; line-height: 1.45; color: var(--mx-muted); padding: 7px 10px; border-radius: 8px; background: var(--mx-surface); }
+.mx-elrow.noi { grid-template-columns: minmax(0, 1fr) auto; min-height: 40px; }
+.mx-elist { display: flex; flex-direction: column; gap: 6px; max-height: min(300px, 36dvh); overflow-y: auto; }
+.mx-elrow { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.mx-elrow img, .mx-elnoimg { width: 34px; height: 51px; object-fit: cover; border-radius: 4px; background: var(--mx-surface); border: 1px solid var(--mx-line-2); display: block; }
+.mx-elrow > span { min-width: 0; }
+.mx-elrow b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-elrow > span > span { display: block; font-size: 12px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-etabs button { padding-left: 4px; padding-right: 4px; }
+/* ★ (2026-12-11 07:52, 515차 펜닐 요청 '체크·선택해서 목록에서 일괄로 처리') 목록에서 골라 한 번에 — 위 줄(내려도 위에 붙음)·고른 작품 표시 */
+.mx-selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 28px 12px; padding: 8px 12px; border: 1px solid var(--mx-accent); border-radius: var(--mx-radius); background: var(--mx-surface); position: sticky; top: 0; z-index: 6; }
+.mx-selbar .mx-selnum { flex: 1 1 auto; min-width: 0; font-size: 13px; }
+.mx-selmode a.mx-card .mx-poster::after { content: ''; position: absolute; top: 6px; left: 6px; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.35); }
+.mx-selmode a.mx-card.mx-picked .mx-poster { box-shadow: inset 0 0 0 3px var(--mx-accent); }
+.mx-selmode a.mx-card.mx-picked .mx-poster::after { border-color: var(--mx-accent); background: var(--mx-accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b1020' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E") center / 14px no-repeat; }
+.mx-selmode .mx-tr:not(.head) { cursor: pointer; }
+.mx-selmode .mx-tr.mx-picked { background: rgba(91,149,255,.16); box-shadow: inset 3px 0 0 var(--mx-accent); }
+@media (max-width: 1023px) { .mx-selbar { margin: 0 20px 12px; } }
+@media (max-width: 599px) { .mx-selbar { margin: 0 16px 10px; padding: 8px 10px; gap: 6px; } .mx-selbar .mx-selnum { flex-basis: 100%; } }
+/* ★ (2026-12-11 10:28, 519차 펜닐 요청 '배우의 다른 작품·시리즈 연동') 출연·시리즈·제작사·레이블 누르면 모아 보기 · 상세 아래 '다른 작품' 줄 · 모아 보기 화면 머리 */
+a.mx-person { color: inherit; text-decoration: none; }
+a.mx-person:hover b, a.mx-person:focus-visible b { color: var(--mx-accent); }
+.mx-rellink { color: inherit; text-decoration: underline; text-decoration-color: rgba(255,255,255,.28); text-underline-offset: 3px; }
+.mx-rellink:hover { color: var(--mx-accent); }
+#mx-related { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#mx-related:empty { display: none; }
+.mx-relrow { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mx-relhead { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.mx-relhead .mx-h2 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-relhead a { color: var(--mx-muted); font-size: 13px; white-space: nowrap; }
+.mx-relhead a:hover { color: #fff; }
+.mx-strip.mx-relstrip { grid-auto-columns: 128px; gap: 14px; padding: 6px 0 8px; }
+.mx-strip.mx-relstrip.wide { grid-auto-columns: 220px; }
+/* ★ (2026-12-11 13:07, 522차 펜닐 요청 '시리즈도 주연 배우 나오는 것처럼') 시리즈 줄의 지금 보는 작품 — 테두리 + 제목 강조 */
+.mx-relstrip a.mx-card.mx-relcur .mx-poster { box-shadow: inset 0 0 0 2px var(--mx-accent); }
+.mx-relstrip a.mx-card.mx-relcur .mx-ct { color: var(--mx-accent); font-weight: 600; }
+.mx-reltop { flex-wrap: nowrap; padding-bottom: 18px; }
+.mx-reltop .mx-relface { width: 72px; height: 72px; font-size: 24px; }
+.mx-relname { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mx-relname h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-relname .mx-sub { font-size: 13px; }
+@media (max-width: 599px) { .mx-strip.mx-relstrip { grid-auto-columns: 112px; gap: 12px; } .mx-reltop .mx-relface { width: 60px; height: 60px; } }
+/* ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리') 라이브러리 설정 정보처 — '애니 먼저'는 AniList 옆 칸(애니·TMDB 둘 다 켰을 때만) */
+#mx-f-net label[hidden] { display: none; }
+/* ★ (2026-12-12 10:34, 547차 펜닐 요청 '섞는 방식에 Shoko 도 쓸 수 있게') 공통 설정 — Shoko 서버(접어 둠) */
+.mx-skbox > summary { cursor: pointer; display: flex; align-items: center; gap: 6px; min-height: 30px; list-style: none; }
+.mx-skbox > summary::-webkit-details-marker { display: none; }
+.mx-skbox > summary::after { content: '▾'; margin-left: 8px; opacity: .6; }
+/* ★ (2026-12-12 11:50, 548차 펜닐 요청 'Shoko 연결 시험·설정 방법 등 추가') 접는 줄 오른쪽에 [설정 방법] */
+.mx-skbox > summary .mx-sksum { display: flex; align-items: center; gap: 6px; }
+.mx-skbox > summary .mx-linkbtn { margin-left: auto; }
+.mx-skbox[open] > summary::after { content: '▴'; }
+.mx-skbox[open] > summary { margin-bottom: 6px; }
+
+/* ★ (2026-12-12 15:32, 557차 펜닐 요청 '알아서 문제없이 안전하게 개선') 연결 점검 — 애매하게 붙은 연결 목록(목록만 안에서 스크롤 · 창은 그대로) */
+.mx-rvhelp { margin: 4px 0 8px; font-size: 12px; }
+.mx-rvlist { max-height: min(52vh, 440px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 6px; }
+.mx-rv { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(127,127,127,.08); }
+.mx-rvt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.mx-rvt a { color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-rvt a:hover b { text-decoration: underline; }
+.mx-rvt a span { color: var(--mx-muted); }
+.mx-rvw { color: var(--mx-accent); font-size: 12px; }
+.mx-rvf { color: var(--mx-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-rvb { flex: none; display: flex; gap: 4px; }
+.mx-rvb .mx-btn { min-height: 30px; padding: 0 10px; font-size: 12px; }
+/* ★ (2026-12-12 15:32, 557차) 전체 받기 상자 안 '연결 점검' 한 줄 */
+.mx-rvrow { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(127,127,127,.18); font-size: 12px; color: var(--mx-muted); }
+.mx-rvrow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

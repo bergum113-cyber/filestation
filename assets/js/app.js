@@ -1197,6 +1197,7 @@ class FSAudioPlayer {
             lyricsModalTrack: this.container.querySelector('.fap-lyrics-modal-track'),
             lyricsModalText: this.container.querySelector('.fap-lyrics-modal-text'),
         };
+        this._setupArtReport();   // ★ (2026-12-10 11:12, 507차 진단) 아이폰 '표지 이상' 기록 단추(진단 기록이 켜져 있을 때만)
         // ★ (2026-10-25) Tab 키로 플레이어 안 버튼이 하나씩 선택되지 않게(펜닐 요청 — Tab 을 누르면 버튼에 흰 테두리가 생김).
         //   플레이어(.fap) 안 버튼·막대·입력칸을 tabindex=-1 — 마우스·터치·단축키(스페이스·방향키 등, 문서 전체에서 받음)와
         //   코드가 직접 옮기는 포커스는 그대로. 나중에 생기는 버튼(설정 메뉴·이퀄라이저 팝업·재생목록 줄 등)도 같은 처리(destroy 때 감시 해제)
@@ -2329,6 +2330,48 @@ class FSAudioPlayer {
                 if (this._reacqSeq && this._reacqRestored !== this._reacqSeq) return;
                 if (!navigator.mediaSession.metadata) return;   // 비었으면 1초 점검이 복구한다
                 const _now = Date.now();
+                // ★ (2026-12-11 22:32, 535차 펜닐 '로그가 부족하면 로그가 더 생기게') 잠긴 동안 재생 이벤트(timeupdate)가 얼마나 끊겼는지 잰다 —
+                //   iOS 가 잠긴 페이지의 스크립트를 멈추면 아래 30초 다시 걸기도 못 돌아 빈칸이 오래 남을 수 있어서. 동작은 바꾸지 않음(기록용 숫자만)
+                const _hs = this._msHidStat;
+                if (_hs) { if (_hs.tu && _now - _hs.tu > _hs.tuGap) _hs.tuGap = _now - _hs.tu; _hs.tu = _now; }
+                // ★ (2026-12-11 19:37, 534차 펜닐 제보 '잠긴 채 음악 재생 중 잠금화면 썸네일이 사라짐 → 잠금 해제 뒤 탭에서 표지 이상 표시를 누르니 다시 생김 —
+                //   짧은 곡도 랜덤으로 사라짐' · 진단 기록 2026-12-11.log 08:20·18:00 '사라짐' 2건)
+                //   [로그] 두 건 모두 잠긴 채 같은 곡이 8~14분 이어진 뒤였고, 그동안 아래 2초 제목 바꾸기는 1분마다 계속 돌았는데도 안 돌아옴.
+                //   잠금 해제 때 521차 '새 주소로 다시 걸기'(18:00:50 vis_resync art=new)로 바로 돌아옴 → 521차 원인과 같음:
+                //   잠금화면은 표지 주소의 해시로 곡을 구별해, 같은 주소로는 몇 번을 보내도(제목만 바꿔도) 잃은 그림을 다시 그리지 않는다.
+                //   웹페이지는 iOS 가 그림을 버렸는지 알 수 없다(페이지 쪽 metadata 는 그대로) → 잠긴 동안 30초마다 521차와 같은 방법으로
+                //   주소 끝 _mv 만 바꿔 다시 건다(그림을 먼저 받아 두고 받은 뒤 넣음 — 빈칸 깜빡임 줄이기). 사라져도 30초 안에 돌아옴.
+                //   (간격 30초 — 펜닐 선택. 짧은 곡·긴 곡 모두. 화면이 켜져 있을 때·멈춤·안드로이드·PC·기본 음표 그림은 종전대로)
+                //   기준 시각: 화면이 잠긴 때·곡이 바뀐 때부터 다시 셈. 받는 중이면 겹쳐 시작하지 않음. 비용: 30초에 표지 요청 1번(약 40KB)
+                {
+                    const _bt = this._msBgArt || (this._msBgArt = { idx: -1, at: 0, busy: 0, hid: 0 });
+                    if (_bt.idx !== this.currentIndex || _bt.hid !== this._msHidSeq) { _bt.idx = this.currentIndex; _bt.hid = this._msHidSeq; _bt.at = _now; _bt.busy = 0; }
+                    else if ((!_bt.busy || _now - _bt.busy > 5000) && _now - _bt.at >= 30000) {   // busy: 받기 시작 시각(답이 안 오는 경우 5초 뒤 풀림 — _msVisNewArt 는 그 사이 곡이 바뀌면 답을 안 줌)
+                        _bt.at = _now;
+                        const _trk = this.playlist ? this.playlist[this.currentIndex] : null;
+                        if (_trk) {
+                            const _idx = this.currentIndex;
+                            const _started = this._msVisNewArt(_trk, (_art) => {
+                                _bt.busy = 0;
+                                _bt.at = Date.now();
+                                // ★ (2026-12-11 22:32, 535차) 결과를 모두 센다(종전엔 성공만 1분에 1번 기록·실패는 기록 없음) — 잠긴 동안 다시 걸기가 끊김 없이 됐는지,
+                                //   실패했다면 왜(same = 그림 받기 실패·3초 넘음 / gone = 그 사이 화면 켬·곡 바뀜·멈춤)인지 로그로 가를 수 있게. 동작은 종전 그대로
+                                const _st = this._msHidStat, _ld = _bt.at - _now;
+                                if (_st && _ld > _st.maxLoad) _st.maxLoad = _ld;
+                                if (_art !== 'new' || !document.hidden || this.currentIndex !== _idx || !this.audio || this.audio.paused) {
+                                    if (_st && document.hidden) { _st.fail++; this._msLog('bg_newart_fail', { r: _art !== 'new' ? 'same' : 'gone', ms: _ld, online: navigator.onLine }, 10000); }
+                                    return;
+                                }
+                                this._updateMediaSession(_trk, true);
+                                if (_st) { _st.ok++; const _g = _bt.at - _st.okAt; if (_g > _st.maxGap) _st.maxGap = _g; _st.okAt = _bt.at; }
+                                // 1분에 1번만 — 그 사이 성공·실패 수, 가장 긴 성공 간격(ms), 가장 느린 받기(ms), 재생 이벤트가 가장 오래 끊긴 시간(ms)을 함께
+                                this._msLog('bg_newart', _st ? { ok: _st.ok, fail: _st.fail, gap: _st.maxGap, load: _st.maxLoad, tuGap: _st.tuGap } : null, 60000);
+                            });
+                            if (_started) { _bt.busy = _now; if (this._msHidStat) this._msHidStat.tries++; return; }
+                            if (this._msHidStat) { this._msHidStat.noArt++; this._msHidStat.okAt = _now; }   // 기본 음표·blob 등 다시 걸 대상이 아님(★ (2026-12-11 22:55, 537차 재검토) 되살릴 것이 없으니 간격도 새로 셈)
+                        }
+                    }
+                }
                 if (this._msMetaSetAt && _now - this._msMetaSetAt < 2000) return;
                 try {
                     const _m = navigator.mediaSession.metadata;
@@ -2341,6 +2384,20 @@ class FSAudioPlayer {
 
             // ★ (2026-09-17) 탐색이 실제로 반영됐는지 기록 — '요청은 왔는데 되돌아갔다'를 구분한다.
             //   조작할 때만 발생하므로 평소 부하가 없다.
+            // ★ (2026-12-11 22:55, 537차 재검토) 잠긴 동안 요약(535차 hid_sum)에서 **멈춰 있던 시간**을 빼고 잰다 — 종전엔 잠금화면에서 멈췄다 다시 재생하면
+            //   멈춘 시간이 '재생 이벤트 끊김(tuGap)'·'되살리기 간격(gap)'으로 잡혀 iOS 가 페이지를 멈춘 것처럼 보였음(재현: 멈춤 45초 → tuGap 45405·gap 50172,
+            //   멈춘 채 잠금 해제 → gap 44891). 멈출 때까지의 간격만 넣고, 다시 재생하면 그때부터 새로 셈. 기록 숫자만 — 동작 변경 없음
+            a.addEventListener('pause', () => {
+                const _s = this._msHidStat;
+                if (!_s || _s.pAt) return;
+                _s.pAt = Date.now();
+                if (_s.pAt - _s.okAt > _s.maxGap) _s.maxGap = _s.pAt - _s.okAt;
+            });
+            a.addEventListener('play', () => {
+                const _s = this._msHidStat;
+                if (!_s) return;
+                _s.pAt = 0; _s.okAt = Date.now(); _s.tu = 0;
+            });
             a.addEventListener('seeked', () => {
                 this._msLog('seeked', {
                     at: Math.round((a.currentTime || 0) * 100) / 100,
@@ -2372,6 +2429,24 @@ class FSAudioPlayer {
                 if (this._destroyed) return;
                 // 백그라운드로 '들어가는' 순간도 기록한다 — 재현 절차상 이 구간에서 썸네일이 사라짐
                 this._msLog(document.hidden ? 'vis_hidden' : 'vis_visible');
+                if (document.hidden) this._msHidSeq = (this._msHidSeq || 0) + 1;   // ★ (2026-12-11 19:37, 534차) 잠긴 동안 30초 표지 다시 걸기의 '잠긴 때부터 셈' 기준(timeupdate 쪽 534차 주석)
+                // ★ (2026-12-11 22:32, 535차) 잠긴 동안 요약 기록 — 잠길 때 세기 시작, 켜질 때 'hid_sum' 한 줄(아이폰·아이패드만, 기록 켰을 때만 남음).
+                //   잠긴 시간·다시 걸기 시도/성공/실패·가장 긴 성공 간격·가장 느린 받기·재생 이벤트 최대 끊김·망 바뀜(online/offline) 횟수·곡 수.
+                //   '표지 이상'을 누르지 않아도 잠긴 동안 되살리기가 30초마다 끊김 없이 됐는지 매번 남는다. 동작 변경 없음
+                if (this._isIOS) {
+                    if (document.hidden) {
+                        const _t = Date.now();
+                        this._msHidStat = { t0: _t, okAt: _t, tu: 0, tuGap: 0, tries: 0, ok: 0, fail: 0, noArt: 0, maxGap: 0, maxLoad: 0, net: 0, idx0: this.currentIndex, trk: 0,
+                            pAt: (this.audio && this.audio.paused) ? _t : 0 };   // ★ (2026-12-11 22:55, 537차 재검토) pAt: 멈춘 시각(멈춘 동안은 간격에 안 셈 — 위 pause·play 주석)
+                    } else if (this._msHidStat) {
+                        const _s = this._msHidStat, _t = Date.now();
+                        this._msHidStat = null;
+                        this._msLog('hid_sum', { sec: Math.round((_t - _s.t0) / 1000), tries: _s.tries, ok: _s.ok, fail: _s.fail, noArt: _s.noArt,
+                            gap: Math.max(_s.maxGap, (_s.pAt || _t) - _s.okAt), load: _s.maxLoad, tuGap: _s.tuGap, net: _s.net, trk: _s.trk, online: navigator.onLine,
+                            playing: !!(this.audio && !this.audio.paused) });
+                    }
+                }
+                if (!document.hidden) this._msVisAt = Date.now();   // ★ (2026-12-10 11:12, 507차 진단) '표지 이상' 기록에 복귀 뒤 몇 초인지 남기려고 — 동작 변경 없음
                 // ★ 탭을 벗어나 있는 동안 다른 탭(동영상 등)이 미디어 세션을 가져갔을 수 있다.
                 //   복귀 후 첫 재생에서 다시 세션을 잡도록 '트랙당 1회' 가드를 푼다.
                 //   (가드가 없으면 같은 곡을 이어 재생할 때 재획득이 건너뛰어졌음 — 로그로 확인)
@@ -2414,17 +2489,31 @@ class FSAudioPlayer {
                         if (this._destroyed) return;
                         const track = this.playlist[this.currentIndex];
                         if (track) {
+                            const _resync = (_art) => {
                             // ★ (2026-12-08 09:17, 461차) 복귀 때는 값이 같아도 새로 설정(force) — 사람이 화면을 보고 있는 때라 깜빡임 걱정이 없다.
                             this._updateMediaSession(track, true);
                             try {
                                 navigator.mediaSession.playbackState = a.paused ? 'paused' : 'playing';
                             } catch(e) {}
-                            this._msLog('vis_resync');
+                            this._msLog('vis_resync', _art ? { art: _art } : null);   // ★ (2026-12-11 10:59, 521차) art: new = 새 표지 주소로 다시 넣음 / same = 그림을 못 받아 종전 주소
+                            };
+                            // ★ (2026-12-11 10:59, 521차) 아이폰은 표지 주소를 바꿔 다시 넣는다 — _msVisNewArt 주석
+                            if (!this._msVisNewArt(track, _resync)) _resync(null);
                         }
                     }, 500);
                 }
             };
             document.addEventListener('visibilitychange', this._mediaSessionVisHandler);
+            // ★ (2026-12-11 22:32, 535차) 망 끊김·연결(online/offline) 기록 — 대중교통 이동 중 표지가 사라지는지 가르려고. 기록만(동작 변경 없음), 닫을 때 뗌
+            if (this._isIOS) {
+                this._msNetHandler = (e) => {
+                    if (this._destroyed) return;
+                    if (this._msHidStat) this._msHidStat.net++;
+                    this._msLog('net', { type: e && e.type, online: navigator.onLine });
+                };
+                window.addEventListener('online', this._msNetHandler);
+                window.addEventListener('offline', this._msNetHandler);
+            }
         }
     }
 
@@ -2511,6 +2600,7 @@ class FSAudioPlayer {
         this._msLogAt = this._msLogAt || {};
         delete this._msLogAt['trk_waiting'];   // 곡이 바뀌면 throttle 도 초기화(전환 직후 끊김을 놓치지 않기 위함)
         delete this._msLogAt['trk_stalled'];
+        if (this._msHidStat) { this._msHidStat.trk++; this._msHidStat.okAt = Date.now(); }   // ★ (2026-12-11 22:32, 535차) 잠긴 동안 넘어간 곡 수(hid_sum) · ★ (2026-12-11 22:55, 537차 재검토) 곡이 바뀌면 새 표지 주소가 들어가므로 간격도 새로 셈
         this._msLog('trk_start', {
             idx: idx,
             shuffle: !!this.shuffle,
@@ -5575,6 +5665,69 @@ class FSAudioPlayer {
         } catch(e) {}
     }
 
+    // ★ (2026-12-10 11:12, 507차 진단, 펜닐 요청 '로그가 아직도 부족 — 문제는 있는데') 아이폰 잠금화면 표지 '이상 표시' 단추.
+    //   [왜] 잠금화면에 그림이 실제로 떠 있는지는 iOS 가 웹페이지에 알려 주지 않아, 로그에는 '맞는 그림을 넘겼다'까지만 남는다
+    //   (12-10 로그: 33곡 모두 맞는 표지·받기 실패 0 인데 펜닐은 빈칸·이전 곡 그림·사라짐을 봄). 그래서 사람이 본 순간을 직접 찍는다.
+    //   [어떻게] 아이폰·아이패드이고 진단 기록이 켜져 있을 때만 제목 줄 오른쪽에 작은 단추 → 누르면 증상 3가지 중 고름 →
+    //   `ms_user_art_report` { kind, sinceVisMs(복귀 뒤 몇 ms — 복귀하면 461차 재설정으로 표지가 돌아올 수 있음), sinceMetaMs, cur, name } 1줄.
+    //   잠금화면 동작·표지·재생은 바꾸지 않는다(로그 1줄만). 진단 기록이 꺼져 있으면 단추 자체가 없다.
+    _setupArtReport() {
+        // ★ (2026-12-11 22:49, 536차 펜닐 요청 '자동으로 로그가 남으면 탐색기 음악 플레이어에 표지 이상 기능 안 나오게') 단추를 만들지 않는다.
+        //   535차 ms_hid_sum(잠금 해제마다 잠긴 동안 되살리기 요약)이 자동으로 남음. 다시 필요하면 아래 줄만 지우면 됨(코드는 그대로 둠)
+        return;
+        try {
+            if (!this._isIOS || !this.$ || !this.$.root) return;
+            if (typeof App === 'undefined' || !App._debugLog || App._debugLogDisabled) return;
+            const now = this.$.root.querySelector('.fap-now');
+            if (!now || now.querySelector('.fap-diag-art')) return;
+            const box = document.createElement('div');
+            box.className = 'fap-diag-art';
+            box.style.cssText = 'flex:none;display:flex;gap:4px;align-items:center;';
+            const _b = (label) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.textContent = label;
+                b.style.cssText = 'font-size:11px;line-height:1.2;padding:3px 7px;border:1px solid currentColor;border-radius:10px;background:transparent;color:inherit;opacity:.75;cursor:pointer;white-space:nowrap;';
+                return b;
+            };
+            const main = _b('표지 이상');
+            main.title = '잠금화면 표지가 이상할 때 눌러 주세요(진단 기록용)';
+            const kinds = [['blank', '빈칸'], ['prev', '이전 곡 그림'], ['gone', '사라짐']];
+            const choices = kinds.map(([k, label]) => { const b = _b(label); b.dataset.kind = k; b.style.display = 'none'; return b; });
+            let _back = 0;
+            const _show = (open) => {
+                main.style.display = open ? 'none' : '';
+                choices.forEach((b) => { b.style.display = open ? '' : 'none'; });
+                clearTimeout(_back);
+                if (open) _back = setTimeout(() => _show(false), 8000);
+            };
+            main.addEventListener('click', (e) => { e.stopPropagation(); _show(true); });
+            choices.forEach((b) => b.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const _n = Date.now();
+                const tr = this.playlist ? this.playlist[this.currentIndex] : null;
+                this._msLog('user_art_report', {
+                    kind: b.dataset.kind,
+                    sinceVisMs: this._msVisAt ? _n - this._msVisAt : null,
+                    sinceMetaMs: this._msMetaSetAt ? _n - this._msMetaSetAt : null,
+                    cur: this.audio ? Math.round((this.audio.currentTime || 0) * 10) / 10 : null,
+                    name: String((tr && tr.name) || '').slice(0, 40)
+                });
+                try { App._debugLogFlush(false); } catch (x) {}
+                _show(false);
+                try { if (typeof App.toast === 'function') App.toast('기록했습니다 — 로그에 표지 이상(' + b.textContent + ')', 'success'); } catch (x) {}
+            }));
+            box.appendChild(main);
+            choices.forEach((b) => box.appendChild(b));
+            now.appendChild(box);
+            // 진단 기록 꺼짐은 첫 전송 응답(약 2초 뒤)에야 알 수 있다 — 그보다 먼저 열렸으면 그 뒤 꺼짐이면 단추를 치운다
+            const _gone = () => { try { if (App._debugLogDisabled && box.parentNode) box.parentNode.removeChild(box); } catch (x) {} };
+            setTimeout(_gone, 5000);
+            setTimeout(_gone, 15000);
+            main.addEventListener('click', _gone, true);
+        } catch (e) {}
+    }
+
     // ★ AudioContext 복구 (2026-08-05)
     //   비주얼라이저가 createMediaElementSource로 오디오를 Web Audio에 '영구' 연결하므로
     //   (요소당 1회만 가능, 되돌릴 수 없음) 오디오 출력이 항상 AudioContext를 거친다.
@@ -5744,6 +5897,57 @@ class FSAudioPlayer {
         } catch(e) {}
     }
 
+    // ★ (2026-12-11 10:59, 521차, 펜닐 제보·캡처 5장·진단 기록 2026-12-11.log) 아이폰 잠금화면 표지가 빈칸이 된 뒤 탭에 돌아와도 안 돌아오던 것.
+    //   [로그] 08:06 잠긴 채 넘어간 2시간짜리 곡 — 08:19 잠금화면 빈칸 → 08:20:17·08:20:34 복귀 때 461차 강제 재설정 2번(같은 표지 주소, 받기 성공)
+    //   → 08:20:37 제어센터 캡처 여전히 빈칸 → 08:21 다음 곡(주소 바뀜)에서 바로 나옴. 앱·서버 쪽 실패 0.
+    //   [원인 — WebKit 소스 MediaSessionManagerCocoa.mm] 잠금화면에 보내는 곡 구별 번호가 **표지 주소의 해시**이고,
+    //   소스 메모대로 "제어센터는 같은 번호로 다시 보내도 표지를 다시 그리지 않는다". 그래서 iOS 가 그 번호의 그림을 한 번 잃으면
+    //   같은 주소로 몇 번을 넣어도 곡(주소)이 바뀔 때까지 빈칸 — 긴 곡일수록 오래 남아 '간헐적'으로 보임.
+    //   [처방] 탭 복귀 재설정(461차) 때만 주소 끝에 _mv=시각 을 붙여 번호를 바꾼다. 그림을 먼저 받아 두고(엔진 메모리 캐시)
+    //   받은 뒤 넣어 빈 칸 깜빡임을 피한다(08-20 '주소 바꾸면 깜빡임' 회귀 방지). 바꾼 주소는 그 곡이 끝날 때까지 계속 쓴다
+    //   (원래 주소로 돌아가면 잃은 번호로 돌아가므로) — _updateMediaSession 에서 같은 원래 주소면 바꾼 주소로 바꿔 넣음.
+    //   곡이 바뀌면 원래 주소가 달라 저절로 안 씀. 받기 실패·3초 넘음이면 종전 그대로(같은 주소로 재설정).
+    //   아이폰·아이패드만 · 기본 음표 그림은 안 함 · 비용: 복귀 1번에 표지 요청 1번.
+    _msVisNewArt(track, cb) {
+        try {
+            if (!this._isIOS || !('mediaSession' in navigator)) return false;
+            const _m = this._currentMetadata;
+            const cur = (_m && _m.artwork && _m.artwork[0]) ? String(_m.artwork[0].src || '') : '';
+            if (!cur || cur.indexOf('blob:') === 0 || cur.indexOf('data:') === 0 || cur.indexOf('default-music-artwork') !== -1) return false;
+            let orig = cur;
+            if (this._msArtKeep && this._msArtKeep.url === cur) {
+                orig = this._msArtKeep.orig;
+            } else if (/[?&]_(ms|mv)=/.test(cur)) {
+                // 재획득 1회용 값(_ms)·지난번 바꾼 값(_mv)은 떼고 다시 붙인다(누적 방지)
+                const _q = cur.indexOf('?');
+                const _rest = cur.slice(_q + 1).split('&').filter((s) => !/^_(ms|mv)=/.test(s));
+                orig = cur.slice(0, _q) + (_rest.length ? '?' + _rest.join('&') : '');
+            }
+            const url = orig + (orig.indexOf('?') === -1 ? '?' : '&') + '_mv=' + Date.now();
+            const idx = this.currentIndex;
+            const seq = this._msVisArtSeq = (this._msVisArtSeq || 0) + 1;
+            const img = new Image();
+            let fin = false, to = null;
+            const go = (ok) => {
+                if (fin) return;
+                fin = true;
+                clearTimeout(to);
+                img.onload = img.onerror = null;
+                // 그 사이 곡이 바뀌었으면(새 곡이 이미 새 주소로 들어감) 또는 더 나중 복귀가 있으면 아무것도 안 함
+                if (this._destroyed || seq !== this._msVisArtSeq || this.currentIndex !== idx) return;
+                if (ok) this._msArtKeep = { orig: orig, url: url, img: img };   // img 를 쥐고 있어야 엔진 메모리 캐시에 남음
+                // 망이 느려 그 사이 강한 재획득(정보를 비운 250ms)이 시작됐으면 끼어들지 않는다 — 복원이 바꾼 주소로 넣는다
+                if (this._reacqSeq && this._reacqRestored !== this._reacqSeq) return;
+                cb(ok ? 'new' : 'same');
+            };
+            to = setTimeout(() => go(false), 3000);
+            img.onload = () => go(true);
+            img.onerror = () => go(false);
+            img.src = url;
+            return true;
+        } catch (e) { return false; }
+    }
+
     // ── Media Session (잠금화면/백그라운드 컨트롤) ──
     // ★ (2026-12-08 09:17, 461차) force=true 이면 값이 같아도 MediaMetadata 를 새로 만든다 — 탭으로 돌아올 때만 쓴다.
     //   잠금화면에서 iOS 가 표지 그림만 버린 경우, 같은 값이라고 건너뛰면 곡이 바뀔 때까지 표지가 안 돌아왔다.
@@ -5816,6 +6020,8 @@ class FSAudioPlayer {
                 //   (여기 도달한 resolved 는 이미 역조회로 원본 http(s) URL 로 바뀐 상태).
                 if (String(resolved).indexOf('blob:') !== 0) this._lastGoodArtworkUrl = resolved;
                 this._warmArtwork(resolved);   // ★ (2026-12-01 09:32, 377차) _warmArtwork 주석
+                // ★ (2026-12-11 10:59, 521차) 탭 복귀 때 바꾼 표지 주소가 있으면 같은 곡 동안은 그 주소를 쓴다 — _msVisNewArt 주석
+                if (this._msArtKeep && resolved === this._msArtKeep.orig) resolved = this._msArtKeep.url;
                 // 이미지 MIME 자동 감지 (z_music/simple_mp3_player 참조)
                 // FileStation은 주로 API URL이라 확장자 못 보지만, fallback으로 jpeg
                 let imgType = 'image/jpeg';
@@ -6361,6 +6567,11 @@ class FSAudioPlayer {
         if (this._mediaSessionVisHandler) {
             document.removeEventListener('visibilitychange', this._mediaSessionVisHandler);
             this._mediaSessionVisHandler = null;
+        }
+        if (this._msNetHandler) {   // ★ (2026-12-11 22:32, 535차) 망 바뀜 기록 리스너 해제
+            window.removeEventListener('online', this._msNetHandler);
+            window.removeEventListener('offline', this._msNetHandler);
+            this._msNetHandler = null;
         }
         // ★ (2026-09-22) positionState 즉시 갱신용 리스너 해제 — document 에 붙이므로
         //   플레이어를 닫았다 여는 매 회 쌓이지 않도록 반드시 떼어낸다.
@@ -9546,6 +9757,10 @@ const App = {
             const _boardNoDrop = () => this.boardInlineMode && document.getElementById('board-inline-form')?.style.display === 'none';
             fileArea.addEventListener('dragover', e => {
                 if (this._dndOnDragOver(e)) return;   // ★ (2026-11-30 15:47, 372차) 다른 창에서 끌어온 웹하드 항목(_dndOnDragOver 주석) — 업로드 강조 대신 복사·이동 표시
+                // ★ (2026-12-11 16:29, 532차) 이 화면 안에서 끄는 항목이면 '여기에 올리기' 강조(테두리 점선)를 하지 않음 — 종전엔 폴더 위·빈 곳 어디서나 화면 전체에 점선이 떠
+                //   빈 곳에 놓으면 무언가 되는 것처럼 보였지만 실제로는 아무 일도 없었음(재현). 폴더 위 놓기는 #file-list 처리가 먼저 받아 그대로 됨
+                //   바탕화면 파일('Files')이 실린 끌기는 끌기 상태가 남아 있어도 종전처럼 올리기(374차 두 번째 방어와 같은 기준)
+                if (this._ddInternal && Array.from((e.dataTransfer && e.dataTransfer.types) || []).indexOf('Files') === -1) { $('.file-area').removeClass('dragover'); return; }
                 e.preventDefault();
                 if (_boardNoDrop()) return;
                 if (!this.currentPermissions?.can_write) return;
@@ -40452,6 +40667,7 @@ const App = {
         if (fileList._ddBound) return;
         fileList._ddBound = true;
         this._dndChannel();   // ★ (2026-11-30 15:47, 372차) 다른 창 끌어 놓기가 끝나면 이 창 목록도 새로 읽게(_dndChannel 주석)
+        this._bcBindDnd();   // ★ (2026-12-11 16:29, 532차) 위쪽 경로 줄(홈 › 가폴더 …)의 상위 폴더에 끌어 놓기(_bcBindDnd 주석)
         
         // 이벤트 위임: file-list에 1번만 바인딩
         fileList.addEventListener('dragstart', e => {
@@ -40461,7 +40677,12 @@ const App = {
             e.dataTransfer.setData('text/plain', item.dataset.path);
             
             const selected = document.querySelectorAll('.file-item.selected');
-            if (selected.length > 0 && item.classList.contains('selected')) {
+            // ★ (2026-12-11 16:29, 532차 펜닐 요청 '윈도우 탐색기처럼 마우스로 옮기기·복사') 체크칸으로 고른 항목도 함께 끈다 — 종전엔 클릭 선택(.selected)만 봐서
+            //   체크칸으로 2개 고르고(위 '선택 삭제 (2)') 그중 하나를 끌면 **그 하나만** 옮겨졌음(실제 마우스로 재현). 끈 항목이 체크돼 있을 때만(탐색기와 같음 — 고르지 않은 항목을 끌면 그것만)
+            const _ddChecked = Array.from(fileList.querySelectorAll('.file-checkbox:checked')).map(cb => cb.closest('.file-item')).filter(Boolean);
+            if (_ddChecked.length > 0 && _ddChecked.indexOf(item) !== -1) {
+                this.draggedItems = _ddChecked.map(el => el.dataset.path);
+            } else if (selected.length > 0 && item.classList.contains('selected')) {
                 this.draggedItems = Array.from(selected).map(el => el.dataset.path);
             } else {
                 this.draggedItems = [item.dataset.path];
@@ -40529,6 +40750,24 @@ const App = {
             
             // ★ (2026-10-29 23:35, 24차 점검) 끌던 항목을 먼저 복사해 둠 — 응답을 기다리는 사이 dragend(24차 3회차)가 draggedItems 를 비워 완료 알림이 늘 '0개'로 나왔음(4회차 재검토)
             const _ddItems = this.draggedItems.slice();
+            // ★ (2026-12-11 16:29, 532차) 받는 폴더에 같은 이름이 있으면 왼쪽 트리·다른 창에 놓을 때와 같은 길(같은 이름 확인 창 — 건너뛰기·덮어쓰기)로 — 종전엔 이 길만 묻지 않고
+            //   '파일1 (2).txt' 로 조용히 이름을 바꿔 넣었음(재현, 트리 폴더에 놓으면 물음). 같은 이름이 없으면 종전 drag_drop 그대로. 보통 폴더 화면에서만(검색·암호화 폴더·게시판은 종전대로)
+            if (!this.isSearchMode && !(this.vault && this.vault.isVaultView) && !this.boardInlineMode && item.dataset.vault !== 'true') {
+                const _ddObjs = this._ddItemObjs(_ddItems);
+                if (_ddObjs) {
+                    const _ddList = await this.api('files', { storage_id: this.currentStorage, path: destPath, show_hidden: 1 }, 'GET');
+                    if (_ddList && _ddList.success) {
+                        const _ddHave = new Map((_ddList.items || []).map(f => [String(f.name).toLowerCase(), !!(f.is_dir || f.isDir)]));
+                        const _ddDup = _ddObjs.filter(it => _ddHave.has(String(it.name).toLowerCase()));
+                        // ★ (2026-12-11 16:56, 532차 재검토) 겹치는 것이 **파일끼리일 때만** 확인 창으로 — 그 창의 [덮어쓰기]는 같은 이름 폴더를 합치지 않고 통째로 바꿔
+                        //   받는 쪽 폴더 안 파일이 지워졌음(실제 마우스로 재현: 가폴더/다폴더/기존.txt 사라짐). 폴더가 하나라도 겹치면(파일↔폴더 포함) 종전처럼 '이름 (2)' 로 넣어 아무것도 지우지 않음
+                        if (_ddDup.length && _ddDup.every(it => !it.isDir && !_ddHave.get(String(it.name).toLowerCase()))) {
+                            await this._dndTransfer(_ddObjs, action === 'copy' ? 'copy' : 'cut', this.currentStorage, this.currentStorage, destPath);
+                            return;
+                        }
+                    }
+                }
+            }
             const res = await this.api('drag_drop', {
                 storage_id: this.currentStorage,
                 sources: _ddItems,
@@ -40573,6 +40812,76 @@ const App = {
         this._ddInternal = false;   // ★ (2026-10-29 23:24, 24차 점검) 끌기가 끝나면 끌던 항목도 비움
         this._dndEndKey();   // ★ (2026-11-30 15:47, 372차) 1회용 끌기 키 정리(_dndNewKey 주석)
         this.draggedItems = [];
+    },
+    /** ★ (2026-12-11 16:29, 532차) 지금 목록에서 끈 경로들 → 붙여넣기 길(_dndTransfer)이 받는 항목 모양. 목록에 없는 항목이 하나라도 있으면 null(_dndPutPayload 와 같은 기준) */
+    _ddItemObjs(paths) {
+        const list = document.getElementById('file-list');
+        if (!list || !Array.isArray(paths) || !paths.length) return null;
+        const out = [];
+        for (const p of paths) {
+            let el = null;
+            try { el = list.querySelector(`.file-item[data-path="${CSS.escape(p)}"]`); } catch (e) {}
+            if (!el) return null;
+            const d = el.dataset;
+            out.push({ path: d.path, name: d.name, isDir: d.isDir === 'true' || d.isDir === '1', isVault: d.vault === 'true', size: parseInt(d.size) || 0, storageId: this.currentStorage });
+        }
+        return out;
+    },
+    // ===== ★ (2026-12-11 16:29, 532차 펜닐 요청 '화면 나누기 말고 보통 화면에서도 윈도우 탐색기처럼 마우스로 옮기기·복사') 경로 줄에 끌어 놓기 =====
+    //   탐색기 주소 표시줄처럼 위쪽 경로 줄의 상위 폴더(홈 › 가폴더 › …)에 놓으면 그 폴더로 옮김(같은 스토리지) — 종전엔 놓아도 아무 일 없었음(재현).
+    //   목록 항목·왼쪽 트리 폴더·다른 창에서 끈 것 모두 받음(끌기 정보 _dndMime 이 실린 끌기만 — 바탕화면 파일·글자는 받지 않음).
+    //   규칙은 트리와 같음: Ctrl=복사 · Shift=이동 · 그냥=이동(같은 스토리지)/복사(다른 스토리지) · 같은 이름이면 확인 창 · 자기 안·같은 폴더는 아무 일 없음.
+    //   지금 폴더(끝 글자)·검색·암호화 폴더·게시판 화면은 받지 않음. 권한은 서버가 다시 확인
+    _bcDropTarget(e) {
+        const a = e && e.target && e.target.closest ? e.target.closest('#breadcrumb a[data-path]') : null;
+        if (!a || this.isSearchMode || (this.vault && this.vault.isVaultView) || this.boardInlineMode || !this.currentStorage) return null;
+        return { el: a, sid: String(this.currentStorage), path: a.getAttribute('data-path') || '' };
+    },
+    _bcBindDnd() {
+        const bc = document.getElementById('breadcrumb');
+        if (!bc || bc._bcDnd) return;
+        bc._bcDnd = true;
+        const clear = () => bc.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+        bc.addEventListener('dragover', e => {
+            const types = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+            const tg = types.indexOf(this._dndMime) !== -1 ? this._bcDropTarget(e) : null;
+            clear();
+            if (!tg) return;   // 받지 않는 곳 — 종전 처리(file-area) 그대로
+            e.preventDefault();
+            e.stopPropagation();
+            $('.file-area').removeClass('dragover');
+            const src = this._treeSrcNow();
+            if (!this._treeWritable(tg.sid) || (src && this._treeIntoSelf(src.sid, src.paths, tg.sid, tg.path))) { e.dataTransfer.dropEffect = 'none'; return; }
+            const mode = this._dndMode(e, this._dndSourceSid(e), tg.sid);
+            e.dataTransfer.dropEffect = mode === 'copy' ? 'copy' : 'move';
+            tg.el.classList.add('drag-over');
+        });
+        bc.addEventListener('dragleave', e => { if (!e.relatedTarget || !bc.contains(e.relatedTarget)) clear(); });
+        bc.addEventListener('drop', async e => {
+            const types = Array.from((e.dataTransfer && e.dataTransfer.types) || []);
+            const tg = types.indexOf(this._dndMime) !== -1 ? this._bcDropTarget(e) : null;
+            clear();
+            if (!tg) return;
+            e.preventDefault();
+            e.stopPropagation();
+            $('.file-area').removeClass('dragover');
+            let data = null;
+            try { data = JSON.parse(e.dataTransfer.getData(this._dndMime) || 'null'); } catch (err) {}
+            if (!data || data.v !== 1 || !this._dndKeyOk(data.key) || !Array.isArray(data.items) || !data.items.length) return;   // 다른 사이트에서 온 것·지난 끌기 — 조용히 무시
+            if (!this._treeWritable(tg.sid)) { this.toast(t('no_write_permission', '쓰기 권한이 없습니다.'), 'error'); return; }
+            const srcSid = data.sid;
+            const items = data.items.map(it => ({ path: String(it.path), name: String(it.name), isDir: !!it.isDir, isVault: !!it.isVault, size: parseInt(it.size) || 0, storageId: srcSid }));
+            if (this._treeIntoSelf(srcSid, items.map(it => it.path), tg.sid, tg.path)) {
+                this.toastResponsive(t('cannot_move_to_self', '자기 자신으로 이동할 수 없습니다'), t('move_not_allowed', '이동 불가'), 'error');
+                return;
+            }
+            const mode = this._dndMode(e, String(srcSid).toLowerCase(), tg.sid);
+            const _par = p => { const s2 = String(p).replace(/\/+$/, ''); const i = s2.lastIndexOf('/'); return i <= 0 ? '' : s2.slice(0, i); };
+            const _n = p => String(p || '').replace(/^\/+|\/+$/g, '');
+            if (String(srcSid) === tg.sid && mode === 'cut' && items.every(it => _n(_par(it.path)) === _n(tg.path))) return;   // 같은 폴더에 그대로 = 아무 일 없음
+            const destSid = isNaN(+tg.sid) ? tg.sid : +tg.sid;
+            await this._dndTransfer(items, mode, srcSid, destSid, tg.path);
+        });
     },
     _dndMime: 'application/x-filestation-items',
     _dndSidPrefix: 'application/x-filestation-sid-',

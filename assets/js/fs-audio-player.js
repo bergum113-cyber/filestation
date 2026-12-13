@@ -1470,11 +1470,15 @@ class FSAudioPlayer {
                         if (this._destroyed) return;
                         const track = this.playlist[this.currentIndex];
                         if (track) {
+                            const _resync = () => {
                             // ★ (2026-12-08 09:17, 461차) 복귀 때는 값이 같아도 새로 설정(force) — 사람이 화면을 보고 있는 때라 깜빡임 걱정이 없다.
                             this._updateMediaSession(track, true);
                             try {
                                 navigator.mediaSession.playbackState = a.paused ? 'paused' : 'playing';
                             } catch(e) {}
+                            };
+                            // ★ (2026-12-11 10:59, 521차) 아이폰은 표지 주소를 바꿔 다시 넣는다 — _msVisNewArt 주석(app.js 와 같은 코드)
+                            if (!this._msVisNewArt(track, _resync)) _resync();
                         }
                     }, 500);
                 }
@@ -4359,6 +4363,46 @@ class FSAudioPlayer {
         });
     }
 
+    // ★ (2026-12-11 10:59, 521차) 아이폰 잠금화면 표지가 빈칸이 된 뒤 탭에 돌아와도 안 돌아오던 것 — app.js _msVisNewArt 와 같은 코드(진단 기록만 뺌).
+    //   잠금화면 곡 구별 번호가 표지 주소의 해시라(WebKit) iOS 가 그 번호의 그림을 잃으면 같은 주소로는 안 돌아옴
+    //   → 탭 복귀 재설정 때만 주소 끝에 _mv=시각 을 붙여 번호를 바꾸고, 그림을 먼저 받아 둔 뒤 넣는다(깜빡임 방지).
+    //   바꾼 주소는 그 곡 동안 계속 씀. 받기 실패·3초 넘음이면 종전 그대로. 아이폰·아이패드만.
+    _msVisNewArt(track, cb) {
+        try {
+            if (!this._isIOS || !('mediaSession' in navigator)) return false;
+            const _m = this._currentMetadata;
+            const cur = (_m && _m.artwork && _m.artwork[0]) ? String(_m.artwork[0].src || '') : '';
+            if (!cur || cur.indexOf('blob:') === 0 || cur.indexOf('data:') === 0 || cur.indexOf('default-music-artwork') !== -1) return false;
+            let orig = cur;
+            if (this._msArtKeep && this._msArtKeep.url === cur) {
+                orig = this._msArtKeep.orig;
+            } else if (/[?&]_(ms|mv)=/.test(cur)) {
+                const _q = cur.indexOf('?');
+                const _rest = cur.slice(_q + 1).split('&').filter((s) => !/^_(ms|mv)=/.test(s));
+                orig = cur.slice(0, _q) + (_rest.length ? '?' + _rest.join('&') : '');
+            }
+            const url = orig + (orig.indexOf('?') === -1 ? '?' : '&') + '_mv=' + Date.now();
+            const idx = this.currentIndex;
+            const seq = this._msVisArtSeq = (this._msVisArtSeq || 0) + 1;
+            const img = new Image();
+            let fin = false, to = null;
+            const go = (ok) => {
+                if (fin) return;
+                fin = true;
+                clearTimeout(to);
+                img.onload = img.onerror = null;
+                if (this._destroyed || seq !== this._msVisArtSeq || this.currentIndex !== idx) return;
+                if (ok) this._msArtKeep = { orig: orig, url: url, img: img };
+                cb(ok ? 'new' : 'same');
+            };
+            to = setTimeout(() => go(false), 3000);
+            img.onload = () => go(true);
+            img.onerror = () => go(false);
+            img.src = url;
+            return true;
+        } catch (e) { return false; }
+    }
+
     // ── Media Session (잠금화면/백그라운드 컨트롤) ──
     // ★ (2026-12-08 09:17, 461차) force=true 이면 값이 같아도 MediaMetadata 를 새로 만든다 — 탭으로 돌아올 때만 쓴다.
     //   잠금화면에서 iOS 가 표지 그림만 버린 경우, 같은 값이라고 건너뛰면 곡이 바뀔 때까지 표지가 안 돌아왔다.
@@ -4423,6 +4467,8 @@ class FSAudioPlayer {
                 //   메우는 데 쓴다. blob: 는 잠금화면이 해석 못 하므로 저장하지 않는다
                 //   (여기 도달한 resolved 는 이미 역조회로 원본 http(s) URL 로 바뀐 상태).
                 if (String(resolved).indexOf('blob:') !== 0) this._lastGoodArtworkUrl = resolved;
+                // ★ (2026-12-11 10:59, 521차) 탭 복귀 때 바꾼 표지 주소가 있으면 같은 곡 동안은 그 주소를 쓴다 — _msVisNewArt 주석
+                if (this._msArtKeep && resolved === this._msArtKeep.orig) resolved = this._msArtKeep.url;
                 // 이미지 MIME 자동 감지 (z_music/simple_mp3_player 참조)
                 // FileStation은 주로 API URL이라 확장자 못 보지만, fallback으로 jpeg
                 let imgType = 'image/jpeg';

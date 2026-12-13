@@ -780,6 +780,7 @@ $rateLimitExclude = [
     'thumbnail',
     'media_net_img',   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 그림(GET, 이미지 출력 — 썸네일과 같음)
     'media_frame',   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림(GET, 이미지 출력 — 썸네일과 같음)
+    'media_edit_img',   // ★ (2026-12-10 12:59, 508차 펜닐 요청 '정보 고치기') 직접 올린 그림(GET, 이미지 출력 — 썸네일과 같음)
     'mu_net_cover',   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 앨범 그림(GET, 이미지 출력)
     'video_frame',   // ★ (2026-10-02) 재생바 미리보기 장면 — 마우스 이동·끌기로 연달아 요청(썸네일과 같은 이유)
     'video_frames',  // ★ (2026-10-02) 재생바 미리보기 장면 묶음(미리 받기 — 영상당 최대 150장을 20장씩)
@@ -900,6 +901,7 @@ $csrfExclude = [
     'thumbnail',
     'media_net_img',   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 그림(GET, 이미지 출력 — 썸네일과 같음)
     'media_frame',   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림(GET, 이미지 출력)
+    'media_edit_img',   // ★ (2026-12-10 12:59, 508차 펜닐 요청 '정보 고치기') 직접 올린 그림(GET, 이미지 출력)
     'mu_net_cover',   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 앨범 그림(GET, 이미지 출력)
     'video_frame',   // ★ (2026-10-02) 재생바 미리보기 장면(GET, 이미지 출력 — 썸네일과 같음)
     'video_frames',  // ★ (2026-10-02) 재생바 미리보기 장면 묶음(GET, 캐시만 만들고 결과 JSON — 상태를 바꾸는 요청이 아님)
@@ -9321,6 +9323,7 @@ try {
                                 'p' => substr((string)($_GET['path'] ?? ''), -16),   // 경로(b64) 끝 16자 — 크기·시각이 같은 곡을 구분
                                 'probe' => isset($_GET['_pr']),
                                 'bust' => isset($_GET['_ms']),
+                                'mv' => isset($_GET['_mv']),   // ★ (2026-12-11 22:32, 535차) 새 주소로 다시 건 표지 요청(탭 복귀 521차·잠긴 동안 30초 534차)인지
                                 'cond' => (isset($_SERVER['HTTP_IF_NONE_MATCH']) || isset($_SERVER['HTTP_IF_MODIFIED_SINCE'])),
                                 'aborted' => (bool)connection_aborted(),
                             ],
@@ -17558,6 +17561,9 @@ try {
         case 'media_play':   // ★ (2026-12-06 13:06, 403차)
         case 'media_refresh':   // ★ (2026-12-06 21:32, 420차 펜닐 요청) 낡은 캐시를 화면이 뒤에서 따로 다시 읽게
         case 'media_net_fill':   // ★ (2026-12-09 00:10, 488차 펜닐 요청 '동영상 파일을 클릭해야 tmdb/MetaTube 정보를 불러오는데 미리 불러오게')
+        case 'media_related':    // ★ (2026-12-11 10:25, 519차 펜닐 요청 '배우의 다른 작품·시리즈 연동 · 정보 고치기 시리즈 검색 · 다른 작품 항목') 상세 아래 '다른 작품' 줄
+        case 'media_rel_list':   //   배우·시리즈·제작사·레이블 모아 보기
+        case 'media_rel_names':  //   정보 고치기 고르기 목록(관리자)
         case 'media_search':   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 음악 곡 제목·곡 가수로 찾기(목록에는 곡 목록이 없어서)
             $auth->requireLogin();
             $mlUid = (int)$auth->getUserId();
@@ -17584,7 +17590,7 @@ try {
                     foreach (array_filter($ml->allLibs(), $mlIn) as $l) {
                         $mlS = $storage->getStorageById((int)$l['storage_id']);
                         $mlAll[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'],
-                                    'storage_name' => (string)($mlS['name'] ?? ''), 'path' => (string)$l['path'], 'paths' => MediaLibrary::libFolders($l),   /* ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 여러 개 */ 'refresh' => (int)($l['refresh'] ?? 30),   /* ★ (2026-12-07 23:42, 444차 펜닐 요청) 자동 다시 읽기 주기(분) */ 'group' => (string)($l['group'] ?? 'auto'),   /* ★ (2026-12-08 00:04, 448차 펜닐 요청) 음악 앨범 묶기 */ 'net' => (string)($l['net'] ?? 'tmdb'),   /* ★ (2026-12-08 12:41, 464차 펜닐 요청) 인터넷 정보 종류 */ 'usable' => $ml->storageRoot((int)$l['storage_id']) !== null];
+                                    'storage_name' => (string)($mlS['name'] ?? ''), 'path' => (string)$l['path'], 'paths' => MediaLibrary::libFolders($l),   /* ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 여러 개 */ 'refresh' => (int)($l['refresh'] ?? 30),   /* ★ (2026-12-07 23:42, 444차 펜닐 요청) 자동 다시 읽기 주기(분) */ 'group' => (string)($l['group'] ?? 'auto'),   /* ★ (2026-12-08 00:04, 448차 펜닐 요청) 음악 앨범 묶기 */ 'net' => (string)($l['net'] ?? 'tmdb'),   /* ★ (2026-12-08 12:41, 464차 펜닐 요청) 인터넷 정보 종류 */ 'an' => (int)!empty($l['an']), 'an_first' => (int)!empty($l['an_first']),   /* ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리') 애니(AniList) 켬·애니 먼저 */ 'usable' => $ml->storageRoot((int)$l['storage_id']) !== null];
                     }
                     $mlSt = [];
                     foreach ($storage->getAllStorages() as $s) {
@@ -17606,11 +17612,12 @@ try {
                 foreach ($mlLibs as $l) {
                     $mlU = $ml->userItems($l);
                     if (in_array((string)$l['type'], ['movie', 'tv', 'home'], true)) $mlU['items'] = MediaLibrary::applyFrames((int)$l['id'], MediaNet::applyCached($l, $mlU['items']));   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면   // ★ (2026-12-08 01:01, 454차) · ★ (2026-12-08 12:41, 464차 펜닐 요청) 라이브러리마다 TMDB·MetaTube
+                    if (in_array((string)$l['type'], ['movie', 'home'], true)) $mlU['items'] = MediaNet::markEp($mlU['items']);   // ★ (2026-12-12 21:51, 559차) 홈 '새로 추가' 줄도 같은 시리즈를 한 장으로(화면이 묶음)
                     $mlItems = $mlU['items'];
                     usort($mlItems, function ($a, $b) { return (int)$b['mtime'] - (int)$a['mtime']; });
                     $mlRand = $mlU['items'];   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 홈 '골라 보기'·'오늘의 앨범' — 라이브러리마다 무작위 12개
                     shuffle($mlRand);
-                    $mlOut[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'], 'count' => count($mlU['items']), 'recent' => array_slice($mlItems, 0, 16),
+                    $mlOut[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'], 'count' => count($mlU['items']), 'recent' => array_slice($mlItems, 0, in_array((string)$l['type'], ['movie', 'home'], true) ? 48 : 16),   /* ★ (2026-12-12 21:51, 559차) 영화·홈 비디오는 48개 — 회차를 묶어도 16장이 차게 */
                                 'random' => array_slice($mlRand, 0, 12)];
                     // ★ (2026-12-08 13:54, 469차 펜닐 제보) 음악 — 그림을 고른 앨범(지금 사용자가 볼 수 있는 것만): 열쇠 → [곡 t, 그림 i]. 홈 '최근 들은 앨범'(이 기기에 저장된 기록)을 서버 기준 그림으로 그리게
                     if ((string)$l['type'] === 'music') {
@@ -17639,9 +17646,58 @@ try {
                 $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')];
                 break;
             }
+            if ($action === 'media_related' || $action === 'media_rel_list' || $action === 'media_rel_names') {   // ★ (2026-12-11 10:25, 519차 펜닐 요청 '배우의 다른 작품·시리즈 연동 · 정보 고치기 시리즈 검색 · 다른 작품 항목')
+                //   같은 라이브러리에서 이 사용자가 볼 수 있는 작품만(목록과 같은 권한). 카드 모양도 목록과 같게(받아 둔 인터넷 정보·정한 장면·정보 고치기)
+                if (!in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                if ($action === 'media_rel_names' && !$auth->isAdmin()) { $result = ['success' => false, 'error' => __('api_admin_required', '관리자 권한이 필요합니다.')]; break; }
+                $mrVis = [];
+                foreach ($ml->userItems($mlLib)['items'] as $mrX) $mrVis[(string)($mrX['key'] ?? '')] = $mrX;
+                unset($mrVis['']);
+                // ★ (2026-12-11 13:59, 524차 펜닐 요청 '리스트업이 그 라이브러리에서만인가 · 클릭해서 다른 라이브러리로 못 넘어가나' · 펜닐 결정: 모든 라이브러리(볼 수 있는 것))
+                //   이 사용자가 볼 수 있는 영화·TV·홈 비디오 라이브러리 모두(지금 라이브러리가 먼저). 열쇠는 '라이브러리번호:열쇠', 카드에 그 작품의 라이브러리(_lib·_sid·_type)를 붙여 누르면 그쪽 상세로
+                $mrSets = [[$mlLib, $mrVis]]; $mrLibs = [(int)$mlLib['id'] => $mlLib]; $mrAllVis = [(int)$mlLib['id'] => $mrVis];
+                $ml->allowEmpty = true;   // 다른 라이브러리는 읽어 둔 목록만(아직 안 읽은 라이브러리를 이 요청에서 통째로 읽지 않음 — 뒤의 연결 색인·컬렉션 채우기도 같게)
+                foreach (array_filter($ml->visibleLibs(), $mlIn) as $mrO) {
+                    $mrOid = (int)($mrO['id'] ?? 0);
+                    if (isset($mrLibs[$mrOid]) || !in_array((string)($mrO['type'] ?? ''), ['movie', 'tv', 'home'], true)) continue;
+                    $mrOv = [];
+                    foreach ($ml->userItems($mrO)['items'] as $mrX) $mrOv[(string)($mrX['key'] ?? '')] = $mrX;
+                    unset($mrOv['']);
+                    $mrSets[] = [$mrO, $mrOv]; $mrLibs[$mrOid] = $mrO; $mrAllVis[$mrOid] = $mrOv;
+                }
+                if ($action === 'media_rel_names') { $result = ['success' => true] + MediaNet::relNames($ml, $mrSets); break; }   // ★ (2026-12-11 14:41, 527차 펜닐 요청 '정보 고치기 자세히 시리즈 고르기 방식 개선 — 스틸컷처럼 · 자동·직접 입력·목록 모두 만족') 고르기 목록도 모든 라이브러리(묶음이 524차부터 모든 라이브러리라서) — 종전엔 이 라이브러리만
+                $mrCards = function (array $keys, int $max, bool $asc) use ($mrLibs, $mrAllVis): array {
+                    $by = [];
+                    foreach ($keys as $k) { [$lid, $kk] = explode(':', (string)$k, 2) + [1 => '']; $lid = (int)$lid; if (isset($mrAllVis[$lid][$kk])) $by[$lid][] = $mrAllVis[$lid][$kk]; }
+                    $its = [];
+                    foreach ($by as $lid => $g) foreach (MediaLibrary::applyFrames($lid, MediaNet::applyCached($mrLibs[$lid], $g)) as $x) { $x['_lib'] = $lid; $x['_sid'] = (int)$mrLibs[$lid]['storage_id']; $x['_type'] = (string)$mrLibs[$lid]['type']; $its[] = $x; }
+                    usort($its, function ($a, $b) use ($asc) { $ya = (int)($a['year'] ?? 0); $yb = (int)($b['year'] ?? 0); if ($ya !== $yb) { if (!$ya || !$yb) return $ya ? -1 : 1; return $asc ? $ya <=> $yb : $yb <=> $ya; } return strcmp((string)($a['title'] ?? ''), (string)($b['title'] ?? '')); });   // ★ (2026-12-11 13:59, 524차 시험 재현) 연도 모르는 작품은 뒤로 — 종전엔 0 이라 시리즈 줄(오래된 순) 맨 앞에 옴(존윅4.mp4 가 1편 앞)
+                    return array_slice($its, 0, $max);
+                };
+                $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type']], 'storage_id' => (int)$mlLib['storage_id']];
+                if ($action === 'media_related') {
+                    $mrKey = (string)($_GET['key'] ?? '');
+                    if (!isset($mrVis[$mrKey])) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                    MediaNet::collFill($ml, $mlLib, $mrKey, array_values($mrLibs));   // ★ (2026-12-11 13:59, 524차) 다른 영화 라이브러리의 같은 컬렉션 작품도   // ★ (2026-12-11 13:47, 523차 펜닐 제보 '시리즈 쪽이 자동으로 갱신되지 않고 다른 작품을 눌러야 갱신') 같은 컬렉션의 옛 기록 작품들을 한 번에 채움 — MediaNet::collFill 주석
+                    $mrR = MediaNet::related($ml, $mrSets, (int)$mlLib['id'], $mrKey);   // ★ (2026-12-11 13:59, 524차) 모든 라이브러리
+                    $mrRows = [];
+                    if (!empty($mrR['s'])) $mrRows[] = ['kind' => 's', 'name' => $mrR['s']['name'], 'n' => count($mrR['s']['keys']), 'items' => $mrCards($mrR['s']['keys'], 20, true)];
+                    foreach ((array)($mrR['a'] ?? []) as $mrA) $mrRows[] = ['kind' => 'a', 'name' => $mrA['name'], 'img' => $mrA['img'], 'n' => count($mrA['keys']), 'items' => $mrCards($mrA['keys'], 20, false)];
+                    foreach (['st', 'lb'] as $mrK) if (!empty($mrR[$mrK])) $mrRows[] = ['kind' => $mrK, 'name' => $mrR[$mrK]['name'], 'n' => count($mrR[$mrK]['keys']), 'items' => $mrCards($mrR[$mrK]['keys'], 20, false)];
+                    $result['rows'] = $mrRows;
+                    break;
+                }
+                $mrKind = (string)($_GET['kind'] ?? '');
+                $mrName = trim((string)($_GET['name'] ?? ''));
+                if (!in_array($mrKind, ['a', 's', 'st', 'lb'], true) || $mrName === '' || mb_strlen($mrName, 'UTF-8') > 200) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                $mrL = MediaNet::relList($ml, $mrSets, $mrKind, $mrName);   // ★ (2026-12-11 13:59, 524차) 모든 라이브러리
+                $result += ['kind' => $mrKind, 'name' => $mrL['name'], 'img' => $mrL['img'], 'n' => count($mrL['keys']), 'items' => $mrCards($mrL['keys'], 2000, $mrKind === 's')];
+                break;
+            }
             if ($action === 'media_items') {
                 $mlU = $ml->userItems($mlLib);
                 if (in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) $mlU['items'] = MediaLibrary::applyFrames((int)$mlLib['id'], MediaNet::applyCached($mlLib, $mlU['items']));   // ★ (2026-12-08 01:01, 454차) 받아 둔 TMDB 포스터·제목(바깥 접속 없음) · ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면
+                if (in_array((string)$mlLib['type'], ['movie', 'home'], true)) $mlU['items'] = MediaNet::markEp($mlU['items']);   // ★ (2026-12-12 21:51, 559차 펜닐 요청 '드라마·애니·시리즈물 포스터 보기 개선' · 펜닐 결정: 시리즈 하나로 묶기) 회차 파일 표시(화면이 묶음)
                 $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type']],
                            'storage_id' => (int)$mlLib['storage_id'], 'items' => $mlU['items'], 'scanned_at' => $mlU['scanned_at'], 'truncated' => $mlU['truncated'],
                            'stale' => !empty($ml->staleIds), 'scanning' => !empty($ml->emptyIds)];   // ★ (2026-12-06 21:32, 420차 펜닐 요청)
@@ -17695,6 +17751,33 @@ try {
                 $mlC = $ml->scanned($mlLib, false, true);
                 $result = ['success' => true, 'changed' => $mlBefore !== md5(json_encode($mlC['items'] ?? [])), 'pending' => (int)($mlC['stat']['tags_pending'] ?? 0) + (int)($mlC['stat']['walk_pending'] ?? 0),
                            'walking' => !empty($mlC['stat']['walk_pending']), 'visited' => (int)($mlC['stat']['visited'] ?? 0)];   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더를 다 못 훑었으면 이어 읽기(읽은 파일 수)
+                // ★ (2026-12-11 09:55, 518차 펜닐 요청 '신규 파일이 갱신되면 메타정보도 자동으로 같이 갱신')
+                //   다시 읽어 새로 생긴 작품(영화·TV·홈 비디오)·앨범(음악)이 있으면 줄에 넣고, 이 응답을 먼저 보낸 뒤 서버가 그 인터넷 정보를 받음(화면을 닫아도 — 전체 받기와 같은 방식).
+                //   이미 받은 작품은 건너뜀. 줄에 남은 것이 있으면(지난번에 10분·300편을 넘긴 것) 다음 다시 읽기 때 이어서
+                $mlNewK = [];
+                if (!empty($result['changed'])) {
+                    $mlOldK = [];
+                    foreach ((array)($mlOld['items'] ?? []) as $mlX) if (is_array($mlX)) $mlOldK[(string)($mlX['key'] ?? '')] = true;
+                    foreach ((array)($mlC['items'] ?? []) as $mlX) { $mlK = is_array($mlX) ? (string)($mlX['key'] ?? '') : ''; if ($mlK !== '' && !isset($mlOldK[$mlK])) $mlNewK[] = $mlK; }
+                }
+                if (MediaNet::autoWants($mlLib) && MediaNet::autoQueue((int)$mlLib['id'], $mlNewK)) {
+                    $result['auto'] = count($mlNewK);
+                    ignore_user_abort(true);
+                    @set_time_limit(0);
+                    $mlResp = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+                    if (function_exists('fastcgi_finish_request')) { header('Content-Type: application/json; charset=utf-8'); echo $mlResp; fastcgi_finish_request(); }
+                    else {
+                        while (ob_get_level() > 0) ob_end_clean();
+                        header('Content-Type: application/json; charset=utf-8');
+                        header('Connection: close');
+                        header('Content-Length: ' . strlen($mlResp));
+                        echo $mlResp;
+                        flush();
+                    }
+                    $ml->allowStale = true;   // 받는 동안 폴더는 다시 읽지 않음
+                    MediaNet::autoFill($ml, $mlLib);
+                    exit;
+                }
                 break;
             }
             if ($action === 'media_search') {   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 곡이 맞는 앨범 열쇠만(볼 수 있는 곡만)
@@ -17711,8 +17794,19 @@ try {
                 $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')];
                 break;
             }
-            $mlD = MediaNet::enrich($mlLib, $mlD);   // ★ (2026-12-08 01:01, 454차 펜닐 요청) 영화·TV — nfo 가 없고 TMDB 키가 있으면 인터넷 정보(그 밖엔 그대로)
+            $mlD = MediaNet::enrich($mlLib, $mlD, true);   // ★ (2026-12-08 01:01, 454차 펜닐 요청) 영화·TV — nfo 가 없고 TMDB 키가 있으면 인터넷 정보(그 밖엔 그대로)   // ★ (2026-12-11 10:25, 519차 펜닐 요청 '배우의 다른 작품·시리즈 연동 · 정보 고치기 시리즈 검색 · 다른 작품 항목') true = 상세 화면(TMDB 컬렉션 없는 옛 기록은 이때 한 번 다시 받음)
+            $mlEOrig = null;   // ★ (2026-12-10 12:59, 508차 펜닐 요청 '정보 고치기') 고치기 창 빈칸에 흐리게 보일 원래 값(파일·NFO·인터넷 — 고친 것을 입히기 전)
+            if ($auth->isAdmin() && in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) $mlEOrig = array_intersect_key($mlD, array_flip(array_merge(MediaLibrary::EDIT_TEXT, MediaLibrary::EDIT_LIST)));
             if (in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) $mlD = MediaLibrary::applyFrames((int)$mlLib['id'], [$mlD])[0];   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면
+            if ($mlEOrig !== null) {
+                $mlD['edit'] = MediaLibrary::editForForm((int)$mlLib['id'], (string)$mlD['key']);
+                $mlD['edit']['src'] = MediaNet::srcOf($mlLib);   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화') [연결] 탭 — TMDB 로 찾을 수 있는 라이브러리인지
+                $mlD['edit']['tmdb_on'] = MediaNet::tmdbOn();
+                $mlD['edit']['mt_on'] = in_array(MediaNet::srcOf($mlLib), ['mt', 'both'], true) && MediaNet::mtOn() && empty($mlD['is_series']);   // ★ (2026-12-12 23:18, 562차 펜닐 요청 '정보 고치기에서 다른 것(MetaTube·AniList)도 직접 바꾸게') 이 작품에 쓸 수 있는 정보처
+                $mlD['edit']['an_on'] = MediaNet::anLib($mlLib);
+                $mlD['edit']['links'] = MediaNet::linkInfo($mlLib, $mlD);   // ★ (2026-12-12 23:18, 562차 펜닐 제보 '지금 연결된 정보에 다른 것들은 다 안 뜸') 정보처마다 받아 둔 연결
+                $mlD['edit_orig'] = (object)$mlEOrig;
+            }
             $mlProg = [];
             $mlFiles = !empty($mlD['is_series']) ? array_column($mlD['eps'], 'path') : [(string)$mlD['path']];
             $mlFileSet = array_flip($mlFiles);
@@ -17724,7 +17818,7 @@ try {
                 $isNew = $rawP !== $rp;
                 if (isset($mlFileSet[$rp]) && (!isset($mlProg[$rp]) || ($isNew && empty($mlProg[$rp]['n'])))) $mlProg[$rp] = ['pos' => (float)($r['pos'] ?? 0), 'dur' => (float)($r['dur'] ?? 0), 'at' => (string)($r['updated_at'] ?? ''), 'n' => $isNew];
             }
-            $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type']], 'item' => $mlD, 'progress' => (object)$mlProg];
+            $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type'], 'net' => MediaNet::srcOf($mlLib), 'an' => MediaNet::anLib($mlLib) ? 1 : 0 /* ★ (2026-12-13 11:13, 573차 펜닐 요청 '상세에 인터넷 정보를 쓰는 상태인지') */], 'item' => $mlD, 'progress' => (object)$mlProg];
             break;
 
         // ★ (2026-12-06 22:36, 421차 펜닐 요청) 미디어·음악을 쓸 수 있는 사람 — 실제 관리자만
@@ -17797,6 +17891,10 @@ try {
                     && $ml->visibleItem($mniLib, $mniKey)) {
                     $mniOk = MediaNet::serveImg((int)$mniLib['id'], $mniKey, $mniK, max(0, min(29, (int)($_GET['i'] ?? 0))));
                 }
+                // ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리') ap·ab = 애니(AniList) 포스터·배경 — 애니를 켠 라이브러리만
+                elseif ($mniLib && in_array($mniK, ['ap', 'ab'], true) && preg_match('/^[0-9a-f]{16}$/', $mniKey) && MediaNet::anLib($mniLib) && $ml->visibleItem($mniLib, $mniKey)) {
+                    $mniOk = MediaNet::serveAnImg((int)$mniLib['id'], $mniKey, $mniK);
+                }
             }
             if ($mniOk) exit;
             http_response_code(404);
@@ -17805,6 +17903,33 @@ try {
             exit;
 
         // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림 — media_frame_set(시각으로 만들기)·media_frame_clear(자동으로 되돌리기)는 실제 관리자·POST, media_frame 은 그 항목을 볼 수 있는 사용자
+        case 'media_net_review':   // ★ (2026-12-12 15:32, 557차 펜닐 요청 '알아서 문제없이 안전하게 개선' — 연결 점검: 애매하게 붙은 연결만 모아 보기·[맞음](실제 관리자, POST)
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $rvMl = new MediaLibrary($db, $storage, $auth);
+            $rvMl->allowStale = true;   // 점검은 받아 둔 목록만(폴더를 다시 읽지 않음)
+            $rvMl->allowEmpty = true;
+            if ((string)($input['op'] ?? 'list') === 'ok') {   // [맞음] — 지금 연결을 확인함으로(연결은 그대로)
+                $rvLib = $rvMl->getLib((int)($input['lib'] ?? 0));
+                $rvKey = (string)($input['key'] ?? '');
+                $rvIt = null;
+                if ($rvLib && in_array((string)$rvLib['type'], ['movie', 'tv'], true) && preg_match('/^[0-9a-f]{16}$/', $rvKey) && $rvMl->visibleItem($rvLib, $rvKey)) {
+                    foreach (($rvMl->scanned($rvLib)['items'] ?? []) as $rvX) if (is_array($rvX) && ($rvX['key'] ?? '') === $rvKey) { $rvIt = $rvX; break; }
+                }
+                if (!$rvIt) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                $result = MediaNet::reviewMark($rvLib, $rvIt) ? ['success' => true] : ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')];
+                break;
+            }
+            $rvRows = []; $rvTotal = 0;
+            foreach ($rvMl->allLibs() as $rvL) {
+                if (!in_array((string)($rvL['type'] ?? ''), ['movie', 'tv'], true) || !$rvMl->canSeeLib($rvL)) continue;
+                [$rvR, $rvN] = MediaNet::reviewRows($rvL, $rvMl->scanned($rvL)['items'] ?? [], max(0, 300 - count($rvRows)));
+                foreach ($rvR as $rvX) $rvRows[] = $rvX;
+                $rvTotal += $rvN;
+            }
+            $result = ['success' => true, 'rows' => $rvRows, 'total' => $rvTotal];
+            break;
         case 'media_net_bg':       // ★ (2026-12-09 01:53, 499차 펜닐 요청 '파일이 수만 개 — 개선 필요' · 펜닐 결정: 창 닫아도 서버가 끝까지 · TMDB 4편 동시 · MetaTube 한 편씩+1초) 전체 받기 시작·멈춤·상태
         case 'media_net_bg_run':   //   한 갈래 돌리기 — 응답을 먼저 보내고 끝까지(작업 큐 job_create 와 같은 방식)
             $auth->requireRealAdmin();
@@ -17880,6 +18005,278 @@ try {
             $result = ['success' => true, 'cframe' => 'api.php?action=media_frame&lib=' . (int)$mfLib['id'] . '&key=' . $mfKey . '&v=' . $mfNow];
             break;
 
+        // ★ (2026-12-10 12:59, 508차 펜닐 요청 '정보 고치기 버튼을 눌러서 다 수동으로 추가할 수 있어야') 작품 정보 직접 고치기 —
+        //   media_edit_save(고친 칸 저장, JSON) · media_edit_upload(그림 하나 올리기 — 다시 그려 JPEG 로만 저장) · media_edit_clear(이 작품 원래대로)는 실제 관리자·POST(토큰),
+        //   media_edit_img(GET 그림)는 그 항목을 볼 수 있는 사용자. 저장 위치·입히는 방식은 MediaLibrary::applyEdits 주석
+        case 'media_edit_link_bulk':   // ★ (2026-12-11 07:50, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리')
+            //   목록에서 고른 작품들(한 번에 500편까지) — mode off: 인터넷 정보 안 씀 · auto: 안 씀·직접 고름을 풀고 받아 둔 것을 지워 다시 찾음. 실제 관리자·POST(토큰)
+            $auth->requireRealAdmin();
+            session_write_close();
+            @set_time_limit(120);
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $mbMl = new MediaLibrary($db, $storage, $auth);
+            $mbLib = $mbMl->getLib((int)($_GET['lib'] ?? ($input['lib'] ?? 0)));
+            $mbMode = (string)($input['mode'] ?? '');
+            $mbKeys = $input['keys'] ?? null;
+            if (!$mbLib || !in_array((string)$mbLib['type'], ['movie', 'tv', 'home'], true)) { $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')]; break; }
+            if (!in_array($mbMode, ['off', 'auto', 'grp', 'ungrp', 'autogrp'], true)) { $result = ['success' => false, 'error' => 'bad mode']; break; }   // ★ (2026-12-13 00:49, 565차 펜닐 요청 '수동으로 묶음 추가·빼기') grp 묶기 · ungrp 묶음에서 빼기 · autogrp 자동대로
+            if (!is_array($mbKeys) || !$mbKeys || count($mbKeys) > 500) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+            $mbHave = [];
+            foreach ($mbMl->userItems($mbLib)['items'] as $mbX) $mbHave[(string)($mbX['key'] ?? '')] = true;
+            $mbOk = [];
+            foreach ($mbKeys as $mbK) { $mbK = is_string($mbK) ? $mbK : ''; if (preg_match('/^[0-9a-f]{16}$/', $mbK) && isset($mbHave[$mbK])) $mbOk[$mbK] = true; }
+            $mbOk = array_keys($mbOk);
+            if (!$mbOk) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+            if (in_array($mbMode, ['grp', 'ungrp', 'autogrp'], true)) {   // ★ (2026-12-13 00:49, 565차) 묶음만 바꿈(받아 둔 정보는 그대로) · 묶기는 2편 이상 — 머리는 고른 것 중 경로가 가장 앞선 것
+                if ($mbMode === 'grp' && count($mbOk) < 2) { $result = ['success' => false, 'error' => __('media_grp_two', '두 편 이상 골라 주세요.')]; break; }
+                $mbHead = '';
+                if ($mbMode === 'grp') { $mbP = []; foreach ($mbMl->userItems($mbLib)['items'] as $mbX) if (in_array((string)($mbX['key'] ?? ''), $mbOk, true)) $mbP[(string)$mbX['key']] = (string)($mbX['path'] ?? ''); asort($mbP, SORT_STRING); $mbHead = 'k:' . (string)array_key_first($mbP); }
+                if (!MediaLibrary::putEditGrp((int)$mbLib['id'], $mbOk, $mbMode === 'grp' ? $mbHead : ($mbMode === 'ungrp' ? '-' : ''))) { $result = ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')]; break; }
+                $result = ['success' => true, 'n' => count($mbOk)];
+                break;
+            }
+            if (!MediaLibrary::putEditNet((int)$mbLib['id'], $mbOk, $mbMode)) { $result = ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')]; break; }
+            if ($mbMode === 'auto') MediaNet::forgetMany((int)$mbLib['id'], $mbOk);
+            else foreach (glob((defined('DATA_PATH') ? DATA_PATH : (__DIR__ . '/data')) . '/media_meta/left_' . (int)$mbLib['id'] . '_*.json') ?: [] as $mbF) @unlink($mbF);
+            $result = ['success' => true, 'n' => count($mbOk)];
+            break;
+        case 'media_edit_save':
+        case 'media_edit_upload':
+        case 'media_edit_clear':
+        case 'media_edit_find':   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야')
+        case 'media_edit_link':
+            $auth->requireRealAdmin();
+            session_write_close();
+            @set_time_limit(60);
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $meMl = new MediaLibrary($db, $storage, $auth);
+            $meLib = $meMl->getLib((int)($_GET['lib'] ?? ($input['lib'] ?? 0)));
+            $meKey = (string)($_POST['key'] ?? ($input['key'] ?? ''));
+            if (!$meLib || !in_array((string)$meLib['type'], ['movie', 'tv', 'home'], true) || !preg_match('/^[0-9a-f]{16}$/', $meKey) || !$meMl->visibleItem($meLib, $meKey)) {
+                $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')];
+                break;
+            }
+            $meLibId = (int)$meLib['id'];
+            if ($action === 'media_edit_clear') {
+                $meOld = MediaLibrary::editRecord($meLibId, $meKey);
+                $result = MediaLibrary::putEdit($meLibId, $meKey, null) ? ['success' => true] : ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')];
+                if (!empty($result['success']) && is_array($meOld) && (!empty($meOld['pin']) || !empty($meOld['pin_an']) || !empty($meOld['pin_mt']))) MediaNet::forgetRec($meLibId, $meKey);   /* ★ (2026-12-12 23:18, 562차) 직접 고른 AniList·MetaTube 도 */   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야') 직접 고른 작품이었으면 받아 둔 것도 지워 처음부터 다시 찾음
+                break;
+            }
+            if ($action === 'media_edit_find' || $action === 'media_edit_link') {   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야')
+                //   find: TMDB 에서 찾아 목록(고르기용) · link: mode=tmdb(번호로 고정)·off(인터넷 정보 안 씀)·auto(고정·안 씀을 풀고 받아 둔 것을 지워 다시 찾음)
+                $meSrc = MediaNet::srcOf($meLib);
+                $meTv = (string)$meLib['type'] === 'tv';
+                $meItem = $meMl->detail($meLib, $meKey);
+                if (is_array($meItem) && !empty($meItem['is_series'])) $meTv = true;
+                if (is_array($meItem) && (string)$meLib['type'] === 'movie' && MediaNet::epFile($meItem)) $meTv = true;   // ★ (2026-12-12 12:43, 550차) 회차 파일은 [연결] 찾기도 TV 로
+                $meCanTmdb = in_array($meSrc, ['tmdb', 'both'], true) && MediaNet::tmdbOn();
+                // ★ (2026-12-12 23:18, 562차 펜닐 요청 '정보 고치기에 TMDB 검색만 직접 바꿀 수 있음 — 다른 것들도') 이 라이브러리가 쓰는 정보처만(MetaTube: 정보 종류 MetaTube·둘 다 + 주소 · AniList: 애니 켬)
+                $meCanMt = in_array($meSrc, ['mt', 'both'], true) && MediaNet::mtOn() && !(is_array($meItem) && !empty($meItem['is_series']));
+                $meCanAn = MediaNet::anLib($meLib);
+                $meProv = (string)($input['prov'] ?? 'tmdb');
+                $meNfo = is_array($meItem) && !empty($meItem['has_nfo']);   // ★ (2026-12-10 23:22, 513차 재점검 재현) NFO 파일이 있는 작품은 상세가 NFO 를 씀 — TMDB 를 고르면 목록만 TMDB 제목이 되어 상세와 달랐음
+                if ($action === 'media_edit_find' && $meProv !== 'tmdb') {   // ★ (2026-12-12 23:18, 562차) MetaTube·AniList 찾기
+                    if ($meNfo) { $result = ['success' => false, 'error' => __('media_edit_nfo', 'NFO 파일이 있는 작품은 NFO 정보를 씁니다.')]; break; }
+                    if (($meProv === 'mt' && !$meCanMt) || ($meProv === 'an' && !$meCanAn) || !in_array($meProv, ['mt', 'an'], true)) { $result = ['success' => false, 'error' => __('media_edit_noprov', '이 라이브러리는 그 정보처를 쓰지 않습니다.')]; break; }
+                    $meQ = trim(preg_replace('/[\x00-\x1F\x7F]/u', ' ', (string)($input['q'] ?? '')) ?? '');
+                    if ($meQ === '' || mb_strlen($meQ, 'UTF-8') > 200) { $result = ['success' => false, 'error' => __('media_edit_q', '찾을 제목을 적어 주세요.')]; break; }
+                    $meR = $meProv === 'mt' ? MediaNet::mtSearchList($meQ) : MediaNet::anSearchList($meQ);
+                    $result = $meR['err'] ? ['success' => false, 'error' => __('media_edit_neterr2', '정보처에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.')] : ['success' => true, 'list' => $meR['list']];
+                    break;
+                }
+                if ($action === 'media_edit_find') {
+                    if (!$meCanTmdb) { $result = ['success' => false, 'error' => __('media_edit_notmdb', '이 라이브러리는 TMDB 로 찾지 않습니다.')]; break; }
+                    if ($meNfo) { $result = ['success' => false, 'error' => __('media_edit_nfo', 'NFO 파일이 있는 작품은 NFO 정보를 씁니다.')]; break; }   // ★ (2026-12-10 23:22, 513차 재점검 재현)
+                    $meQ = trim(preg_replace('/[\x00-\x1F\x7F]/u', ' ', (string)($input['q'] ?? '')) ?? '');
+                    $meY = (string)($input['year'] ?? '');
+                    if ($meQ === '' || mb_strlen($meQ, 'UTF-8') > 200) { $result = ['success' => false, 'error' => __('media_edit_q', '찾을 제목을 적어 주세요.')]; break; }
+                    $meR = MediaNet::tmdbSearchList($meTv, $meQ, preg_match('/^\d{4}$/', $meY) ? $meY : '');
+                    $result = $meR['err'] ? ['success' => false, 'error' => __('media_edit_neterr', 'TMDB 에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.')] : ['success' => true, 'list' => $meR['list']];
+                    break;
+                }
+                $meMode = (string)($input['mode'] ?? '');
+                // ★ (2026-12-13 00:19, 563차 펜닐 요청 '묶음 상태에서 [연결]로 찾아 고르면 일괄로 안 되고 한 회차씩 됨') keys: 같은 묶음의 다른 회차 — 이 회차와 같게(고정·안 씀·자동)
+                $meMore = [];
+                if (is_array($input['keys'] ?? null)) {
+                    foreach (array_slice($input['keys'], 0, 2000) as $meK2) { $meK2 = is_string($meK2) ? $meK2 : ''; if ($meK2 !== $meKey && preg_match('/^[0-9a-f]{16}$/', $meK2)) $meMore[$meK2] = 1; }
+                    $meMore = $meMore ? $meMl->visibleKeys($meLib, array_keys($meMore)) : [];
+                }
+                $meOld = MediaLibrary::editRecord($meLibId, $meKey) ?? [];
+                $meNew = $meOld;
+                unset($meNew['net'], $meNew['pin'], $meNew['pin_an'], $meNew['pin_mt']);   // ★ (2026-12-12 23:18, 562차) 한 작품에 고른 것은 하나만
+                if ($meMode === 'tmdb') {
+                    $meId = (int)($input['id'] ?? 0);
+                    if (!$meCanTmdb || $meId <= 0 || $meId > 99999999) { $result = ['success' => false, 'error' => __('media_edit_notmdb', '이 라이브러리는 TMDB 로 찾지 않습니다.')]; break; }
+                    if ($meNfo) { $result = ['success' => false, 'error' => __('media_edit_nfo', 'NFO 파일이 있는 작품은 NFO 정보를 씁니다.')]; break; }   // ★ (2026-12-10 23:22, 513차 재점검 재현)
+                    $meR = MediaNet::pinTmdb($meLib, $meKey, $meTv, $meId);
+                    if (empty($meR['ok'])) { $result = ['success' => false, 'error' => !empty($meR['err']) ? __('media_edit_neterr', 'TMDB 에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.') : __('media_edit_nohit', 'TMDB 에서 그 작품을 찾지 못했습니다.')]; break; }
+                    $meNew['pin'] = $meId;
+                } elseif ($meMode === 'an' || $meMode === 'mt') {   // ★ (2026-12-12 23:18, 562차 펜닐 요청 '다른 것들도 직접 바꾸게') AniList 번호 · MetaTube 정보처/번호로 고정
+                    if ($meNfo) { $result = ['success' => false, 'error' => __('media_edit_nfo', 'NFO 파일이 있는 작품은 NFO 정보를 씁니다.')]; break; }
+                    if ($meMode === 'an') {
+                        $meId = (int)($input['id'] ?? 0);
+                        if (!$meCanAn || $meId <= 0 || $meId > 99999999) { $result = ['success' => false, 'error' => __('media_edit_noprov', '이 라이브러리는 그 정보처를 쓰지 않습니다.')]; break; }
+                        $meR = MediaNet::pinAn($meLib, $meKey, $meId);
+                        if (empty($meR['ok'])) { $result = ['success' => false, 'error' => !empty($meR['err']) ? __('media_edit_neterr2', '정보처에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.') : __('media_edit_nohit2', '그 작품을 찾지 못했습니다.')]; break; }
+                        $meNew['pin_an'] = $meId;
+                    } else {
+                        $meP = (string)($input['pv'] ?? ''); $meI = (string)($input['id'] ?? '');
+                        if (!$meCanMt || !preg_match('/^[A-Za-z0-9._\-]{1,40}$/', $meP) || $meI === '' || strlen($meI) > 200 || preg_match('/[\x00-\x1F\x7F]/', $meI)) { $result = ['success' => false, 'error' => __('media_edit_noprov', '이 라이브러리는 그 정보처를 쓰지 않습니다.')]; break; }
+                        $meR = MediaNet::pinMt($meLib, $meKey, $meP, $meI);
+                        if (empty($meR['ok'])) { $result = ['success' => false, 'error' => !empty($meR['err']) ? __('media_edit_neterr2', '정보처에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.') : __('media_edit_nohit2', '그 작품을 찾지 못했습니다.')]; break; }
+                        $meNew['pin_mt'] = $meP . '/' . $meI;
+                    }
+                } elseif ($meMode === 'off') {
+                    $meNew['net'] = 'off';
+                } elseif ($meMode === 'auto') {
+                    MediaNet::forgetRec($meLibId, $meKey);
+                } else { $result = ['success' => false, 'error' => 'bad mode']; break; }
+                $meNew['t'] = time();
+                $meHasEdit = !empty($meNew['f']) || !empty($meNew['poster']) || !empty($meNew['backdrop']) || isset($meNew['stills']) || isset($meNew['cast']) || isset($meNew['net']) || isset($meNew['pin']) || isset($meNew['pin_an']) || isset($meNew['pin_mt']) || isset($meNew['grp']) /* ★ (2026-12-13 00:49, 565차) 수동 묶음 */ || !empty($meNew['noset']) /* ★ (2026-12-13 10:16, 570차 재현 — [연결] 자동이 '시리즈 없음'을 지웠음) */;
+                if (!MediaLibrary::putEdit($meLibId, $meKey, $meHasEdit ? $meNew : null, false)) { $result = ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')]; break; }   // ★ (2026-12-10 23:22, 513차 재점검 재현) false: 창에서 올리고 아직 [저장] 안 한 그림을 지우지 않음(연결만 바꿈)
+                $meKind = $meMode === 'tmdb' ? 'tmdb' : ($meMode === 'an' || $meMode === 'mt' ? $meMode : '');
+                $meAnyPin = isset($meOld['pin']) || isset($meOld['pin_an']) || isset($meOld['pin_mt']);
+                foreach ($meMore as $meK2) {   // ★ (2026-12-13 00:19, 563차) 같은 묶음의 다른 회차 — 받은 기록은 그대로 옮겨 적음(정보처에 다시 묻지 않음), 정보 고치기 기록은 회차마다(글자·그림 고친 것은 그대로)
+                    $meO2 = MediaLibrary::editRecord($meLibId, $meK2) ?? [];
+                    $meN2 = $meO2;
+                    unset($meN2['net'], $meN2['pin'], $meN2['pin_an'], $meN2['pin_mt']);
+                    foreach (['net', 'pin', 'pin_an', 'pin_mt'] as $meF) if (isset($meNew[$meF])) $meN2[$meF] = $meNew[$meF];
+                    $meN2['t'] = time();
+                    $meH2 = !empty($meN2['f']) || !empty($meN2['poster']) || !empty($meN2['backdrop']) || isset($meN2['stills']) || isset($meN2['cast']) || isset($meN2['net']) || isset($meN2['pin']) || isset($meN2['pin_an']) || isset($meN2['pin_mt']) || isset($meN2['grp']) /* ★ (2026-12-13 00:49, 565차) */ || !empty($meN2['noset']) /* ★ (2026-12-13 10:16, 570차) */;
+                    if (!MediaLibrary::putEdit($meLibId, $meK2, $meH2 ? $meN2 : null, false)) continue;
+                    if ($meKind !== '') MediaNet::copyPin($meKind, $meLibId, $meK2, $meR);
+                    elseif ($meMode === 'auto') MediaNet::forgetRec($meLibId, $meK2);
+                    if (isset($meO2['pin']) || isset($meO2['pin_an']) || isset($meO2['pin_mt'])) $meAnyPin = true;
+                }
+                if ($meMode === 'off' || $meAnyPin || $meMore) { foreach (glob((defined('DATA_PATH') ? DATA_PATH : (__DIR__ . '/data')) . '/media_meta/left_' . $meLibId . '_*.json') ?: [] as $meX) @unlink($meX); }
+                $result = ['success' => true, 'n' => 1 + count($meMore)];   // ★ (2026-12-13 00:19, 563차) 바꾼 회차 수
+                break;
+            }
+            if ($action === 'media_edit_upload') {
+                $meSlot = (string)($_POST['slot'] ?? '');
+                $meMax = ['poster' => 1500, 'backdrop' => 1920, 'still' => 1920, 'actor' => 600][$meSlot] ?? 0;
+                $meF = $_FILES['file'] ?? null;
+                $meBad = ['success' => false, 'error' => __('media_edit_badimg', '그림 파일(JPG·PNG·WebP·GIF, 20MB 이하)만 올릴 수 있습니다.')];
+                if (!$meMax || !is_array($meF) || !is_string($meF['tmp_name'] ?? null) || (int)($meF['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($meF['tmp_name'])
+                    || (int)$meF['size'] <= 0 || (int)$meF['size'] > 20 * 1024 * 1024) { $result = $meBad; break; }
+                $meGi = @getimagesize($meF['tmp_name']);
+                if (!$meGi || !in_array((int)$meGi[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_GIF, IMAGETYPE_WEBP], true) || (int)$meGi[0] < 1 || (int)$meGi[1] < 1 || (int)$meGi[0] * (int)$meGi[1] > 40000000) { $result = $meBad; break; }
+                $meSrc = @imagecreatefromstring((string)@file_get_contents($meF['tmp_name']));
+                if (!$meSrc) { $result = $meBad; break; }
+                $meW = imagesx($meSrc); $meH = imagesy($meSrc);
+                $meS = min(1, $meMax / max($meW, $meH));
+                $meNw = max(1, (int)round($meW * $meS)); $meNh = max(1, (int)round($meH * $meS));
+                $meDst = imagecreatetruecolor($meNw, $meNh);
+                imagefill($meDst, 0, 0, imagecolorallocate($meDst, 255, 255, 255));   // 투명한 곳은 흰색(JPEG 는 투명이 없음)
+                imagecopyresampled($meDst, $meSrc, 0, 0, 0, 0, $meNw, $meNh, $meW, $meH);
+                imagedestroy($meSrc);
+                MediaLibrary::sweepLibEdits($meLibId);   // ★ (2026-12-10 13:57, 509차 재점검 재현) 올리고 저장 안 한 그림(하루 지난 것) 정리 — 종전엔 그 작품을 다시 저장할 때만 지워 영영 남을 수 있었음
+                $meDir = MediaLibrary::editDir($meLibId, $meKey);
+                if (!is_dir($meDir)) @mkdir($meDir, 0755, true);
+                $meId = bin2hex(random_bytes(6));
+                $meOut = MediaLibrary::editImgFile($meLibId, $meKey, $meId);
+                $meTmp = $meOut . '.tmp' . getmypid();
+                $meOk = @imagejpeg($meDst, $meTmp, 86) && @rename($meTmp, $meOut);
+                imagedestroy($meDst);
+                if (!$meOk) { @unlink($meTmp); $result = ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')]; break; }
+                $result = ['success' => true, 'id' => $meId, 'url' => MediaLibrary::editImgUrl($meLibId, $meKey, $meId), 'w' => $meNw, 'h' => $meNh];
+                break;
+            }
+            // media_edit_save — 비운 칸은 원래 정보를 씀(기록에 넣지 않음)
+            $meClean = function ($v, int $max): string {
+                $v = is_scalar($v) ? (string)$v : '';
+                $v = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $v) ?? '';
+                $v = trim(str_replace("\r\n", "\n", $v));
+                return mb_substr($v, 0, $max, 'UTF-8');
+            };
+            $meIn = is_array($input['f'] ?? null) ? $input['f'] : [];
+            $meRec = ['t' => time(), 'f' => []];
+            $meErr = '';
+            foreach (MediaLibrary::EDIT_TEXT as $meK) {
+                $meV = $meClean($meIn[$meK] ?? '', $meK === 'plot' ? 8000 : ($meK === 'tagline' ? 500 : 200));
+                if ($meK !== 'plot') $meV = str_replace("\n", ' ', $meV);
+                if ($meV === '') continue;
+                if ($meK === 'year' && !preg_match('/^(18|19|20|21)\d\d$/', $meV)) $meErr = __('media_edit_year', '연도는 네 자리 숫자로 적어 주세요.');
+                if ($meK === 'runtime' && !preg_match('/^[1-9]\d{0,3}$/', $meV)) $meErr = __('media_edit_runtime', '상영 시간은 분 단위 숫자로 적어 주세요.');
+                if ($meK === 'rating' && (!preg_match('/^\d{1,2}(\.\d{1,2})?$/', $meV) || (float)$meV > 10)) $meErr = __('media_edit_rating', '평점은 0~10 숫자로 적어 주세요.');
+                $meRec['f'][$meK] = $meV;
+            }
+            foreach (MediaLibrary::EDIT_LIST as $meK) {
+                $meV = $meIn[$meK] ?? [];
+                if (is_string($meV)) $meV = preg_split('/\s*[,，]\s*/u', $meV);
+                if (!is_array($meV)) continue;
+                $meL = [];
+                foreach ($meV as $meX) { $meX = str_replace("\n", ' ', $meClean($meX, 80)); if ($meX !== '' && !in_array($meX, $meL, true)) $meL[] = $meX; if (count($meL) >= 30) break; }
+                if ($meL) $meRec['f'][$meK] = $meL;
+            }
+            $meHas = function ($id) use ($meLibId, $meKey): bool { return is_string($id) && preg_match('/^[0-9a-f]{12}$/', $id) && is_file(MediaLibrary::editImgFile($meLibId, $meKey, $id)); };
+            foreach (['poster', 'backdrop'] as $meK) {
+                $meV = (string)($input[$meK] ?? '');
+                if ($meV === '') continue;
+                if (!$meHas($meV)) { $meErr = __('media_edit_imgmiss', '올린 그림을 찾을 수 없습니다. 다시 올려 주세요.'); continue; }
+                $meRec[$meK] = $meV;
+            }
+            if (isset($input['stills']) && is_array($input['stills'])) {
+                $meRec['stills'] = [];
+                foreach (array_slice(array_values($input['stills']), 0, 30) as $meV) { if ($meHas($meV)) { if (!in_array($meV, $meRec['stills'], true)) $meRec['stills'][] = $meV; } else $meErr = __('media_edit_imgmiss', '올린 그림을 찾을 수 없습니다. 다시 올려 주세요.'); }
+            }
+            if (isset($input['cast']) && is_array($input['cast'])) {
+                $meRec['cast'] = [];
+                foreach (array_slice(array_values($input['cast']), 0, 60) as $meP) {
+                    if (!is_array($meP)) continue;
+                    $meN = str_replace("\n", ' ', $meClean($meP['n'] ?? '', 80));
+                    if ($meN === '') continue;
+                    $meE = ['n' => $meN, 'r' => str_replace("\n", ' ', $meClean($meP['r'] ?? '', 80))];
+                    $meP2 = (string)($meP['p'] ?? '');
+                    $meU = (string)($meP['u'] ?? '');
+                    // ★ (2026-12-10 13:57, 509차 재점검 재현) [지금 출연 불러오기]는 이미 올린 사진도 주소(u)로 보냄 → 그림 번호로 바꿔 둠(종전엔 저장하면 그 사진 파일을 '안 쓰는 그림'으로 지워 404)
+                    if ($meP2 === '' && preg_match('#^api\.php\?action=media_edit_img&lib=' . $meLibId . '&key=' . $meKey . '&id=([0-9a-f]{12})$#', $meU, $meMm)) { $meP2 = $meMm[1]; $meU = ''; }
+                    if ($meP2 !== '') { if ($meHas($meP2)) $meE['p'] = $meP2; else $meErr = __('media_edit_imgmiss', '올린 그림을 찾을 수 없습니다. 다시 올려 주세요.'); }
+                    elseif ($meU !== '' && preg_match('#^(https?://|api\.php\?)[^\s"\'<>\\\\]{1,600}$#', $meU)) $meE['u'] = $meU;   // 원래 출연 사진 주소(TMDB·MetaTube·NFO)를 그대로 둘 때만
+                    $meRec['cast'][] = $meE;
+                }
+            }
+            if (!empty($input['noset']) && !isset($meRec['f']['set'])) $meRec['noset'] = 1;   // ★ (2026-12-11 14:41, 527차 펜닐 요청 '정보 고치기 자세히 시리즈 고르기 방식 개선 — 스틸컷처럼 · 자동·직접 입력·목록 모두 만족') '시리즈 없음' — 원래 정보(TMDB 컬렉션·NFO·MetaTube)의 시리즈를 쓰지 않음
+            if ($meErr !== '') { $result = ['success' => false, 'error' => $meErr]; break; }
+            $meOldRec = MediaLibrary::editRecord($meLibId, $meKey) ?? [];   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야') [연결] 탭의 설정(인터넷 정보 안 씀·직접 고른 작품)은 [저장]과 따로 — 그대로 옮김
+            foreach (['net', 'pin', 'pin_an', 'pin_mt', 'grp'] as $meK) if (isset($meOldRec[$meK])) $meRec[$meK] = $meOldRec[$meK];   /* ★ (2026-12-13 00:49, 565차) grp: 수동 묶음 */   // ★ (2026-12-12 23:25, 562차 시험 재현) 직접 고른 AniList·MetaTube 도 옮김 — 없으면 [저장] 한 번에 고정이 풀림
+            $meEmpty = !$meRec['f'] && empty($meRec['poster']) && empty($meRec['backdrop']) && !isset($meRec['stills']) && !isset($meRec['cast']) && !isset($meRec['net']) && !isset($meRec['pin']) && !isset($meRec['pin_an']) && !isset($meRec['pin_mt']) && !isset($meRec['grp']) /* ★ (2026-12-13 00:49, 565차) */ /* ★ (2026-12-12 23:18, 562차 — 없으면 [저장]이 직접 고른 AniList·MetaTube 를 지움) */ && !isset($meRec['noset']);   // ★ (2026-12-11 14:41, 527차) noset 도
+            if (!$meRec['f']) unset($meRec['f']);
+            if (!MediaLibrary::putEdit($meLibId, $meKey, $meEmpty ? null : $meRec)) { $result = ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')]; break; }
+            $result = ['success' => true, 'cleared' => $meEmpty];
+            break;
+
+        case 'media_edit_img':
+            $auth->requireLogin();
+            session_write_close();
+            $meOk = false;
+            if ($auth->canUseMedia('video')) {
+                $meMl = new MediaLibrary($db, $storage, $auth);
+                $meMl->allowStale = true;
+                $meMl->allowEmpty = true;
+                $meLib = $meMl->getLib((int)($_GET['lib'] ?? 0));
+                $meKey = (string)($_GET['key'] ?? '');
+                $meId = (string)($_GET['id'] ?? '');
+                if ($meLib && preg_match('/^[0-9a-f]{16}$/', $meKey) && preg_match('/^[0-9a-f]{12}$/', $meId) && $meMl->canSeeLib($meLib) && $meMl->visibleItem($meLib, $meKey)) {
+                    $meF = MediaLibrary::editImgFile((int)$meLib['id'], $meKey, $meId);
+                    if (is_file($meF)) {
+                        while (ob_get_level()) ob_end_clean();
+                        header('Content-Type: image/jpeg');
+                        header('Content-Length: ' . (int)filesize($meF));
+                        header('Cache-Control: private, max-age=2592000');
+                        header('X-Content-Type-Options: nosniff');
+                        readfile($meF);
+                        $meOk = true;
+                    }
+                }
+            }
+            if ($meOk) exit;
+            http_response_code(404);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'not found';
+            exit;
+
         case 'media_frame':
             $auth->requireLogin();
             session_write_close();
@@ -17924,6 +18321,11 @@ try {
                 $result = ['success' => (bool)$mntR['ok'], 'parts' => $mntP];
                 if ($mntR['ok']) $result['cleared'] = MusicNet::clearMisses();   // ★ (2026-12-08 23:55, 486차) 세 곳 모두 되면 못 찾음 기록 지움
                 if (!$mntR['ok']) $result['error'] = implode(' · ', array_map(function ($x) { return $x['name'] . ' ' . ($x['ok'] ? '✓' : '✗ ' . $x['why']); }, $mntP));
+                break;
+            }
+            if ((string)($input['kind'] ?? '') === 'shoko') {   // ★ (2026-12-12 10:34, 547차 펜닐 요청 '섞는 방식에 Shoko 도 쓸 수 있게') Shoko [연결 시험] — 되면 애니 못 찾음 기록 지움(다음에 Shoko 로 다시 찾음)
+                $mntR = MediaNet::skTest(['sk_url' => (string)($input['sk_url'] ?? ''), 'sk_user' => (string)($input['sk_user'] ?? ''), 'sk_pass' => (string)($input['sk_pass'] ?? '')]);   // ★ (2026-12-12 11:50, 548차) 적은 값이 오면 저장하지 않고 그 값으로
+                $result = $mntR['ok'] ? ['success' => true, 'series' => (int)$mntR['n'], 'ver' => (string)$mntR['ver'], 'cleared' => (int)$mntR['n'] >= 0 && MediaNet::skOn() ? MediaNet::clearMisses('an') : 0] : ['success' => false, 'error' => (string)$mntR['error']];
                 break;
             }
             $mntR = MediaNet::mtTest();
