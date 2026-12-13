@@ -1,6 +1,6 @@
-# FileStation v5.9.10
+# FileStation v5.9.7
 
-![version](https://img.shields.io/badge/version-v5.9.10-blue)
+![version](https://img.shields.io/badge/version-v5.9.7-blue)
 ![PHP](https://img.shields.io/badge/PHP-8.0~8.4-777BB4?logo=php&logoColor=white)
 ![license](https://img.shields.io/badge/license-GPL--3.0-green)
 ![webserver](https://img.shields.io/badge/server-Apache%20%7C%20Nginx%20%7C%20IIS-orange)
@@ -621,7 +621,7 @@ filestation/
 ```php
 // 사이트 정보
 define('SITE_NAME', 'WebHard');
-define('APP_VERSION', '5.9.10');
+define('APP_VERSION', '5.9.7');
 
 // 데이터 경로
 define('DATA_PATH', BASE_PATH . '/data');
@@ -748,11 +748,11 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 
 ## 🔄 버전 정보
 
-**현재 버전**: v5.9.10 (rhwp 0.9.2 기반)
+**현재 버전**: v5.9.7 (rhwp 0.9.2 기반)
 
 ### 주요 변경 이력
 
-#### v5.9.10 (2026-12-13~) ⭐ 현재
+#### v5.9.7 (2026-12-13~) ⭐ 현재
 
 - **[점검·수정] 579차 — 577·578차 다시 점검: 업그레이드 뒤 옛 목록이 남아 새 제목이 안 나옴 (2026-12-13 13:34, 펜닐 요청 '수정하면서 문제 있나 다시 확인')**
   - 재현: 577차 코드로 읽어 둔 목록(판 mvv 9)이 있는 채로 578차 파일로 바꾸면 목록·상세가 계속 `IMG 1234`·`20 50 01 1 En086RgCu5uj WBD`(옛 제목). 다시 읽기 주기(기본 30분, '끔'이면 웹하드 변경·[다시 읽기] 전까지 계속)가 지나야 바뀜 — 577차 날짜 폴더(`ndt`)·578차 파일 이름 그대로(`njt`) 표시도 다시 읽어야 붙어 옛 연결 정리도 그때까지 안 됨
@@ -785,7 +785,7 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
   - 확인: 위 4개 시험 라이브러리 목록·포스터·상세 제목 위와 같음(JS 오류 없음) · 이름 950개 전·후 비교 — 바뀐 것 13개 모두 괄호뿐인 이름·빈 괄호·겹친 확장자(`[52wy][SlamDunk][001]…` → SlamDunk · `[CASO&Sumisora][Oda_Nobuna_no_Yabou]…` → Oda Nobuna no Yabou · `[Hakugetsu&MGRT][Evangelion 3.0 You Can (Not) Redo]…` → 그 제목 등) · 59개 상세·전체 받기 같음 · 측정 2071/2562 같음 · 제목·품번·회차 틀·h-ani·성인 애니·TMDB 단위 시험 같음 · 회귀 묶음 574차와 같음 · 날짜 폴더 옛 기록: 다시 받기 필요 1 → 받은 뒤 0(`nd`), 표시 없는 항목 0
   - 바뀐 파일: `api/MediaLibrary.php` · `api/MediaNet.php`
 
-- **[버전] 5.9.6 → 5.9.10 (2026-12-13 12:44, 펜닐 지시 '버전 5.9.10으로 수정')** — `config.php` `@version`·`APP_VERSION`, README 현재 표기(제목·배지·설정 예시·현재 버전·⭐ 머리글·꼬리말)만 바꿈. 기능 변경 없음(576차 전체본 그대로)
+- **[버전] 5.9.6 → 5.9.7 (2026-12-13 12:44 에 5.9.10 으로 올렸다가 2026-12-13 13:43 바로잡음, 펜닐 지시 '5.9.10 이 아니라 5.9.7')** — `config.php` `@version`·`APP_VERSION`, README 현재 표기(제목·배지·설정 예시·현재 버전·⭐ 머리글·꼬리말)만 바꿈. 기능 변경 없음 · 577~579차 압축 파일 이름(`FileStation_v5_9_10_57x차.zip`)과 그 안의 버전 표시는 5.9.10 — 이번 압축부터 5.9.7
 
 #### v5.9.6 (2026-12-09~2026-12-13)
 
@@ -10764,5 +10764,5 @@ McIntosh 가로 비율 (280×130, viewBox 280×130) 첫 도입. 이후 28번째 
 
 ---
 
-*FileStation v5.9.10 — 한국 사용자를 위한 자체호스팅 웹 NAS*
-*최종 업데이트: 2026-12-13 (v5.9.10, rhwp 0.9.2 기준)*
+*FileStation v5.9.7 — 한국 사용자를 위한 자체호스팅 웹 NAS*
+*최종 업데이트: 2026-12-13 (v5.9.7, rhwp 0.9.2 기준)*
