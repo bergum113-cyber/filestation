@@ -82,9 +82,22 @@ class MediaLibrary {
         };
         $out['refresh'] = $pick('refresh', 30, self::REFRESH_CHOICES);
         if ($sec === 'music') $out['group'] = $pick('group', 'auto', ['auto', 'tag']);
+        if ($sec !== 'photo') $out['bg'] = in_array($raw['bg'] ?? '', ['top', 'full', 'fill'], true) ? (string)$raw['bg'] : 'top';
+        if ($sec !== 'photo') foreach (self::homeChoices($sec) as $hk => [$hdef, $hok]) $out[$hk] = in_array($raw[$hk] ?? null, $hok, true) ? $raw[$hk] : $hdef;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 홈 줄 개수·새로 추가 날짜 기준   // ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가') 상세 배경 — top: 위쪽만(종전) · full: 화면 전체
         return $this->secMemo[$sec] = $out;
     }
     private $secMemo = [];
+    /** ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
+     *   홈 화면 설정 — [기본값, 고를 수 있는 값]. h_cont: 이어 보기(미디어) · h_recent: 최근 들은 앨범(음악) · h_new: 새로 추가 · h_pick: 골라 보기·오늘의 앨범(줄마다 개수)
+     *   new_by: 새로 추가 날짜 기준 — added: 들어온 날(수정한 날짜·만든 날짜 중 늦은 쪽) · mtime: 수정한 날짜(598차까지). 라이브러리 목록의 '추가한 날짜' 정렬·표시도 같이 */
+    public static function homeChoices(string $sec): array {
+        $o = [];
+        if ($sec === 'music') $o['h_recent'] = [20, [10, 20, 30]]; else $o['h_cont'] = [12, [6, 12, 20, 30]];
+        $o['h_new'] = [16, [8, 16, 24, 32]];
+        $o['h_pick'] = [16, [8, 16, 24, 32]];
+        $o['new_by'] = ['added', ['added', 'mtime']];
+        return $o;
+    }
     /** 라이브러리 하나에 쓰이는 공통 설정 값 */
     private function libSetting(array $lib, string $k) {
         $s = $this->sectionSettings(self::secOf((string)($lib['type'] ?? '')));
@@ -104,6 +117,18 @@ class MediaLibrary {
             $g = (string)$in['group'];
             if (!in_array($g, ['auto', 'tag'], true)) return ['success' => false, 'error' => __('media_err_group', '앨범 묶기 방식이 올바르지 않습니다.')];
             $new['group'] = $g;
+        }
+        if ($sec !== 'photo' && array_key_exists('bg', $in)) {   // ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가')
+            // ★ (2026-12-14 22:10, 589차 펜닐 요청 '전체를 2가지로 — 현재 상태(588차 이어 붙이기)·화면 전체(584차 화면 고정)') full = 넓이에 맞춰 이어 붙이고 같이 스크롤(588차) · fill = 화면에 고정해 꽉 채움(584차)
+            $b = (string)$in['bg'];
+            if (!in_array($b, ['top', 'full', 'fill'], true)) return ['success' => false, 'error' => __('media_err_bg', '상세 배경 값이 올바르지 않습니다.')];
+            $new['bg'] = $b;
+        }
+        if ($sec !== 'photo') foreach (self::homeChoices($sec) as $hk => [$hdef, $hok]) {   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 홈 화면 설정 — 고를 수 있는 값만
+            if (!array_key_exists($hk, $in)) continue;
+            $hv = is_int($hdef) ? (is_numeric($in[$hk]) ? (int)$in[$hk] : null) : (is_string($in[$hk]) ? $in[$hk] : null);
+            if (!in_array($hv, $hok, true)) return ['success' => false, 'error' => __('media_err_home', '홈 화면 설정 값이 올바르지 않습니다.')];
+            $new[$hk] = $hv;
         }
         $f = self::secFile();
         $lh = @fopen($f . '.lock', 'c');
@@ -501,7 +526,8 @@ class MediaLibrary {
         if (!is_array($d) || ($d['sig'] ?? '') !== $sig || !isset($d['items']) || !is_array($d['items'])) return 2;
         $c = $d;
         if (($lib['type'] ?? '') === 'music' && (int)($d['mtv'] ?? 0) < 3) return 1;   // ★ (2026-12-08 14:48, 476차 재검토) 3 판   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 옛 음악 목록(곡마다 태그 없음) — 지금 것을 바로 쓰고 뒤에서 한 번 다시 읽음(곡 태그는 태그 캐시에 있어 빠름)
-        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true) && (int)($d['mvv'] ?? 0) < 10) return 1;   // ★ (2026-12-13 13:29, 579차 577·578차 재점검 재현 — 업그레이드 뒤 이미 읽어 둔 목록(판 9)은 다시 읽기 주기(30분·끔이면 계속)까지 옛 제목('IMG 1234'·'20 50 01 1 …')을 그대로 보여 줌) 판 10 전 목록은 한 번 다시 읽음(그동안은 옛 목록을 보여 주고 뒤에서 읽음 — 음악 mtv 와 같은 방식)
+        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true) && (int)($d['mvv'] ?? 0) < 10) return 1;
+        if (($lib['type'] ?? '') !== 'photo' && empty($d['adv'])) return 1;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') '들어온 날'(added)을 넣기 전에 읽은 목록은 한 번 다시 읽음(그동안은 옛 목록 — 수정한 날짜로)   // ★ (2026-12-13 13:29, 579차 577·578차 재점검 재현 — 업그레이드 뒤 이미 읽어 둔 목록(판 9)은 다시 읽기 주기(30분·끔이면 계속)까지 옛 제목('IMG 1234'·'20 50 01 1 …')을 그대로 보여 줌) 판 10 전 목록은 한 번 다시 읽음(그동안은 옛 목록을 보여 주고 뒤에서 읽음 — 음악 mtv 와 같은 방식)
         $age = time() - (int)@filemtime($f);
         $ttl = (int)$this->libSetting($lib, 'refresh') * 60;   // ★ (2026-12-07 23:42, 444차 펜닐 요청) 주기(0 = 끔) — ★ (2026-12-08 07:56, 458차) 라이브러리마다 → 화면 공통 설정
         if ($ttl > 0 && $age >= $ttl) return 1;
@@ -560,7 +586,8 @@ class MediaLibrary {
         $tW = microtime(true);
         $c['sig'] = $sig;
         if (($lib['type'] ?? '') === 'music') $c['mtv'] = 3;   // ★ (2026-12-08 14:48, 476차 재검토) 3: 곡 태그는 앨범과 다를 때만   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 음악 목록 판 — 2: 곡마다 태그(al·yr·gn) 있음
-        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true)) $c['mvv'] = 10;   // ★ (2026-12-13 13:29, 579차 577·578차 재점검 재현 — 업그레이드 뒤 이미 읽어 둔 목록(판 9)은 다시 읽기 주기(30분·끔이면 계속)까지 옛 제목('IMG 1234'·'20 50 01 1 …')을 그대로 보여 줌) 10: 577·578차 제목(괄호 이름·날짜 폴더·파일 이름 그대로 njt)   // ★ (2026-12-13 10:33, 571차) 9: 앞 꼬리표 여러 개·빈 괄호·'(DVD)' — 568~570차 목록은 읽을 때 제목 다듬음   // ★ (2026-12-13 02:01, 568차) 8: '#1'·'＃2'·前編/後編 형제 회차 — 567차 목록(판 7)은 읽을 때 다시 표시   // ★ (2026-12-12 23:31, 562차 시험 재현) 7: 품번 꼴(ABC-001)은 형제 회차 아님 — 561차 목록(판 6)은 읽을 때 다시 표시   // ★ (2026-12-12 22:42, 561차 펜닐 제보·화면 '애니 쪽은 안 묶임') 6: 같은 폴더 형제 파일 회차 표시(ept·epo)   // ★ (2026-12-12 21:51, 559차 펜닐 제보·화면 'Band.of.Brothers.2001.Part.1.Currahee… 가 The Best of Ringo Starr & His All-Starr Band So Far… 로') 5: 'Part N' 회차 표시(epp)   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네 — TMDB 영화 06(1994)') 4: 숫자 이름 회차 표시(epn)   // ★ (2026-12-12 12:22, 549차 펜닐 제보·화면 '목록은 맞게 되었는데 상세가 제대로 안 바뀜 — 앤트맨과 와스프 퀀텀매니아 · 이런 것들이 많은 듯') 3: 광고 파일 표시는 품번 폴더에만   // ★ (2026-12-12 00:19, 541차) 영화 목록 판 — 1: 품번 폴더 안 광고 파일 표시(nofold) · ★ (2026-12-12 01:12, 544차 펜닐 제보·화면 '제대로 안 됨 — 상세를 새로고침해도 광고 파일(18+游戏大全…)을 바라봄') 2: 544차 품번 읽기(괄호 속 방송·화질 표시 뺌)로 표시 — 낮으면 읽을 때 다시 붙임
+        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true)) $c['mvv'] = 10;
+        if (($lib['type'] ?? '') !== 'photo') $c['adv'] = 1;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')   // ★ (2026-12-13 13:29, 579차 577·578차 재점검 재현 — 업그레이드 뒤 이미 읽어 둔 목록(판 9)은 다시 읽기 주기(30분·끔이면 계속)까지 옛 제목('IMG 1234'·'20 50 01 1 …')을 그대로 보여 줌) 10: 577·578차 제목(괄호 이름·날짜 폴더·파일 이름 그대로 njt)   // ★ (2026-12-13 10:33, 571차) 9: 앞 꼬리표 여러 개·빈 괄호·'(DVD)' — 568~570차 목록은 읽을 때 제목 다듬음   // ★ (2026-12-13 02:01, 568차) 8: '#1'·'＃2'·前編/後編 형제 회차 — 567차 목록(판 7)은 읽을 때 다시 표시   // ★ (2026-12-12 23:31, 562차 시험 재현) 7: 품번 꼴(ABC-001)은 형제 회차 아님 — 561차 목록(판 6)은 읽을 때 다시 표시   // ★ (2026-12-12 22:42, 561차 펜닐 제보·화면 '애니 쪽은 안 묶임') 6: 같은 폴더 형제 파일 회차 표시(ept·epo)   // ★ (2026-12-12 21:51, 559차 펜닐 제보·화면 'Band.of.Brothers.2001.Part.1.Currahee… 가 The Best of Ringo Starr & His All-Starr Band So Far… 로') 5: 'Part N' 회차 표시(epp)   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네 — TMDB 영화 06(1994)') 4: 숫자 이름 회차 표시(epn)   // ★ (2026-12-12 12:22, 549차 펜닐 제보·화면 '목록은 맞게 되었는데 상세가 제대로 안 바뀜 — 앤트맨과 와스프 퀀텀매니아 · 이런 것들이 많은 듯') 3: 광고 파일 표시는 품번 폴더에만   // ★ (2026-12-12 00:19, 541차) 영화 목록 판 — 1: 품번 폴더 안 광고 파일 표시(nofold) · ★ (2026-12-12 01:12, 544차 펜닐 제보·화면 '제대로 안 됨 — 상세를 새로고침해도 광고 파일(18+游戏大全…)을 바라봄') 2: 544차 품번 읽기(괄호 속 방송·화질 표시 뺌)로 표시 — 낮으면 읽을 때 다시 붙임
         $dir = dirname($f);
         if (!is_dir($dir)) @mkdir($dir, 0755, true);
         // ★ (2026-12-06 12:26, 402차 재검토) 깨진 UTF-8(nfo 글 등)이 하나라도 있으면 json_encode 가 false → 빈 캐시가 써져 요청마다 다시 읽었음(재현) → 대체 문자로, 그래도 실패하면 쓰지 않음
@@ -632,7 +659,7 @@ class MediaLibrary {
                     if ($photo ? in_array($ext, self::PHOTO_EXT, true)   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진 라이브러리
                         : ($music ? (in_array($ext, self::AUDIO_EXT, true) || in_array($ext, self::IMG_EXT, true) || in_array($ext, self::MUSIC_SIDE_EXT, true))   // ★ (2026-12-06 17:10, 413차 펜닐 요청) 음악 라이브러리
                         : (in_array($ext, self::VIDEO_EXT, true) || in_array($ext, self::IMG_EXT, true) || in_array($ext, self::SUB_EXT, true) || $ext === 'nfo'))) {
-                        $node['files'][$n] = [(int)@filesize($full), (int)@filemtime($full)];
+                        $node['files'][$n] = [(int)@filesize($full), (int)@filemtime($full), (int)@filectime($full)];   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 셋째 = 만든 시각(Windows)·바뀐 시각(리눅스) — '들어온 날'(둘 중 늦은 쪽, Kodi dateadded 2번 방식). 같은 stat 이라 더 읽지 않음
                     } else $this->skip('형식이 달라 뺀 파일 .' . ($ext === '' ? '(확장자 없음)' : $ext), $childRel);
                 }
             }
@@ -992,6 +1019,7 @@ class MediaLibrary {
                 }
                 $it = ['key' => self::keyOf($rel), 'path' => $rel, 'title' => $title, 'year' => $year, 'res' => $res,
                        'size' => $st[0], 'mtime' => $st[1], 'ext' => self::extOf($n)];
+                if ((int)($st[2] ?? 0) > (int)$st[1]) $it['added'] = (int)$st[2];   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 들어온 날(수정한 날짜보다 늦을 때만 — 없으면 화면이 수정한 날짜로)
                 if (!empty($ndt)) { $it['ndt'] = 1; $ndt = 0; }   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요')
                 if ($title !== $t0 && $title === trim(self::dropVidExt($base))) $it['njt'] = 1;   // ★ (2026-12-13 13:18, 578차) 파일 이름 그대로 — 그 이름으로 TMDB·AniList 를 찾지 않음(MediaNet)
                 // 그림: '<이름>-poster' · '<이름>' · (폴더에 영화 하나면) poster·folder·cover·movie
@@ -1200,7 +1228,7 @@ class MediaLibrary {
                 [$ft, $fno, $fdisc] = self::trackTitle(self::baseOf($n));
                 $tr = ['path' => $rel, 'title' => (string)($tags['title'] ?? '') !== '' ? (string)$tags['title'] : $ft,
                        'artist' => (string)($tags['artist'] ?? ''), 'no' => (int)($tags['track'] ?? $fno), 'disc' => (int)($tags['disc'] ?? ($discFromDir ?: $fdisc)),
-                       'size' => (int)$st[0], 'mtime' => (int)$st[1], 'ext' => self::extOf($n)];
+                       'size' => (int)$st[0], 'mtime' => (int)$st[1], 'ext' => self::extOf($n), '_ad' => max((int)$st[1], (int)($st[2] ?? 0))];   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') _ad: 앨범 '들어온 날' 셈용(저장 안 함)
                 if (isset($lrcs[self::lower(self::baseOf($n))]) || !empty($tags['lyr'])) $tr['lrc'] = 1;   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 파일 안 가사도
                 $tr['_album'] = (string)($tags['album'] ?? '');
                 $tr['_aa'] = (string)($tags['albumartist'] ?? '');
@@ -1258,9 +1286,9 @@ class MediaLibrary {
                 $years = array_filter(array_column($tracks, '_year'));
                 $year = $years ? max($years) : $fyear;
                 $genre = self::most(array_column($tracks, '_genre'));
-                $size = 0; $mtime = 0;
+                $size = 0; $mtime = 0; $added = 0;
                 foreach ($tracks as &$tr) {
-                    $size += $tr['size']; $mtime = max($mtime, $tr['mtime']);
+                    $size += $tr['size']; $mtime = max($mtime, $tr['mtime']); $added = max($added, (int)($tr['_ad'] ?? 0)); unset($tr['_ad']);   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
                     if ($tr['artist'] === '') $tr['artist'] = $artist;
                     // ★ (2026-12-08 14:28, 472차 펜닐 요청) 곡마다 태그(앨범·연도·장르)를 남김 — 재생 중인 곡 정보(모음 폴더는 곡마다 다른 앨범). 비어 있으면 넣지 않음(캐시 크기)
                     //   ★ (2026-12-08 14:48, 476차 재검토) 앨범 값과 다를 때만 남김(없으면 화면이 앨범 값을 씀) — 472차는 늘 남겨 보통 앨범에서 같은 값이 곡마다 겹쳤음(재현: 태그 있는 라이브러리 캐시 +10%, 23곡 중 19곡이 앨범 이름과 같음)
@@ -1272,6 +1300,7 @@ class MediaLibrary {
                 unset($tr);
                 $it = ['key' => self::keyOf('music|' . $albumDir . '|' . $gk), 'kind' => 'album', 'path' => $albumDir, 'title' => $title, 'artist' => $artist,
                        'year' => (int)$year, 'genre' => $genre, 'size' => $size, 'mtime' => $mtime, 'tracks' => $tracks, 'first' => $tracks[0]['path']];
+                if ($added > $mtime) $it['added'] = $added;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 앨범 들어온 날 = 곡 중 가장 늦은 것
                 if ($various) $it['various'] = 1;
                 if (self::logOn()) { $this->dbg['mf'][$albumDir]['al'][] = $title . '(' . count($tracks) . '곡)'; }   // ★ (2026-12-07 23:17, 438차 펜닐 요청)
                 if ($albumTag !== '') $it['src_tag'] = 1;
@@ -1441,6 +1470,7 @@ class MediaLibrary {
                 if ($se === 0 && $ep > 0) $se = 1;
                 $rel = self::join($dir, $n);
                 $e = ['key' => self::keyOf($rel), 'path' => $rel, 'season' => $se, 'episode' => $ep, 'title' => $base, 'size' => $st[0], 'mtime' => $st[1]];
+                if ((int)($st[2] ?? 0) > (int)$st[1]) $e['added'] = (int)$st[2];   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
                 $lb = self::lower($base);
                 $th = self::findImg($node['files'], [$lb . '-thumb', $lb]);
                 if ($th !== '') $e['thumb'] = self::join($dir, $th);
@@ -1458,10 +1488,11 @@ class MediaLibrary {
             [$title, $year] = self::parseName($s['name']);
             $eps = $s['eps'];
             usort($eps, function ($a, $b) { return [$a['season'], $a['episode'], $a['path']] <=> [$b['season'], $b['episode'], $b['path']]; });
-            $size = 0; $mt = 0; $seasons = [];
-            foreach ($eps as $e) { $size += $e['size']; $mt = max($mt, $e['mtime']); $seasons[$e['season']] = 1; }
+            $size = 0; $mt = 0; $ad = 0; $seasons = [];
+            foreach ($eps as $e) { $size += $e['size']; $mt = max($mt, $e['mtime']); $ad = max($ad, (int)($e['added'] ?? $e['mtime'])); $seasons[$e['season']] = 1; }
             $it = ['key' => self::keyOf($sKey), 'path' => $s['dir'], 'is_series' => true, 'series_folder' => $s['is_folder'], 'title' => $title, 'year' => $year,
                    'size' => $size, 'mtime' => $mt, 'episodes' => count($eps), 'seasons' => count($seasons)];
+            if ($ad > $mt) $it['added'] = $ad;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 시리즈 들어온 날 = 회차 중 가장 늦은 것
             if ($s['is_folder']) {
                 $sf = $tree[$s['dir']]['files'] ?? [];
                 $p = self::findImg($sf, ['poster', 'folder', 'cover', 'show']);
@@ -1519,6 +1550,36 @@ class MediaLibrary {
             . ($lg['dropAl'] ? ', 권한·숨김으로 빠진 앨범 예) ' . implode(' | ', $lg['dropAl']) : '') . ($lg['dropTr'] ? ', 곡 일부 빠진 앨범 예) ' . implode(' | ', $lg['dropTr']) : '')
             . (empty($c['scanned_at']) ? ' (아직 처음 읽는 중)' : ''));   // ★ (2026-12-07 23:17, 438차 펜닐 요청)
         return ['items' => $out, 'scanned_at' => (int)($c['scanned_at'] ?? 0), 'truncated' => !empty($c['stat']['truncated'])];
+    }
+
+    /**
+     * ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') 앨범 여러 개의 곡을 한 번에(라이브러리 화면 [재생]·[섞어 듣기]).
+     *   keys 순서대로, 볼 수 있는 앨범·곡만(detail 과 같은 기준), 곡이 모두 $max 개가 되면 멈추고 truncated. 음악 라이브러리만.
+     */
+    public function albumTracks(array $lib, array $keys, int $max = 3000): array {
+        if (($lib['type'] ?? '') !== 'music') return ['albums' => [], 'truncated' => false];
+        $sid = (int)$lib['storage_id'];
+        $c = $this->scanned($lib);
+        $by = [];
+        foreach ($c['items'] as $it) if (($it['kind'] ?? '') === 'album') $by[(string)($it['key'] ?? '')] = $it;
+        $out = []; $n = 0; $cut = false; $seen = [];
+        foreach ($keys as $k) {
+            if (!is_string($k) || isset($seen[$k]) || !isset($by[$k])) continue;
+            $seen[$k] = true;
+            if ($n >= $max) { $cut = true; break; }
+            $al = $by[$k];
+            if (!$this->itemAllowed($sid, (string)$al['path'], true)) continue;
+            $trs = $this->musicTracks($sid, $al['tracks'] ?? []);
+            if (!$trs) continue;
+            $al['first'] = $trs[0]['path'];
+            $this->applyArt((int)$lib['id'], $sid, $al, $trs);
+            if ($n + count($trs) > $max) { $trs = array_slice($trs, 0, $max - $n); $cut = true; }
+            $n += count($trs);
+            unset($al['extras'], $al['nfo']);
+            $al['tracks'] = $trs;
+            $out[] = $al;
+        }
+        return ['albums' => $out, 'truncated' => $cut];
     }
 
     /** ★ (2026-12-07 22:19, 431차 펜닐 제보) 곡 제목·곡 가수·파일 이름에 찾는 말이 든 곡이 있는 앨범 열쇠(최대 2000개) — 음악 라이브러리만, 볼 수 있는 곡만 */
@@ -2059,7 +2120,7 @@ class MediaLibrary {
     }
 
     /** 이어보기 — video_progress 기록 중 이 사용자에게 보이는 라이브러리 항목(최근 순, 12개) */
-    public function continueWatching(int $userId, array $libs): array {
+    public function continueWatching(int $userId, array $libs, int $limit = 12): array {   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 개수(홈 화면 설정 — 종전 12 고정)
         $rows = array_filter($this->db->load('video_progress'), function ($r) use ($userId) { return is_array($r) && (int)($r['user_id'] ?? 0) === $userId; });
         usort($rows, function ($a, $b) { return strcmp((string)($b['updated_at'] ?? ''), (string)($a['updated_at'] ?? '')); });
         $index = [];
@@ -2094,7 +2155,7 @@ class MediaLibrary {
             if (!empty($it['fanart'])) $o['fanart'] = $it['fanart'];
             if (!empty($it['poster'])) $o['poster'] = $it['poster'];
             $out[] = $o;
-            if (count($out) >= 12) break;
+            if (count($out) >= max(1, $limit)) break;
         }
         return $out;
     }

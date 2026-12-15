@@ -23,6 +23,7 @@ class MusicNet {
     private static function metaDir(): string { return self::dataDir() . '/media_meta'; }
     private static function mbBase(): string { return defined('MUSIC_NET_MB_BASE') ? rtrim((string)MUSIC_NET_MB_BASE, '/') : 'https://musicbrainz.org/ws/2'; }
     private static function caaBase(): string { return defined('MUSIC_NET_CAA_BASE') ? rtrim((string)MUSIC_NET_CAA_BASE, '/') : 'https://coverartarchive.org'; }
+    private static function dzBase(): string { return defined('MUSIC_NET_DZ_BASE') ? rtrim((string)MUSIC_NET_DZ_BASE, '/') : 'https://api.deezer.com'; }   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진(Deezer·Fanart.tv) 등' · 알아서 진행: 키가 필요 없는 Deezer)
     private static function lrcBase(): string { return defined('MUSIC_NET_LRC_BASE') ? rtrim((string)MUSIC_NET_LRC_BASE, '/') : 'https://lrclib.net/api'; }
 
     public static function on(): bool { return !empty(MediaNet::settings()['mu_on']) && function_exists('curl_init'); }
@@ -67,7 +68,337 @@ class MusicNet {
         return $age <= (!empty($rec['ok']) ? self::OK_TTL : (!empty($rec['err']) ? self::ERR_TTL : self::MISS_TTL));
     }
     /** 라이브러리를 지울 때 */
-    public static function dropLib(int $libId): void { MediaNet::storeDrop('mb_' . $libId); }   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 옛 한 파일과 조각 모두
+    public static function dropLib(int $libId): void { MediaNet::storeDrop('mb_' . $libId); MediaNet::storeDrop('mbpin_' . $libId); }   // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행) 직접 고른 앨범 기록(mbpin_)도   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 옛 한 파일과 조각 모두
+    // ===== 가수 사진 고치기 — ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) =====
+    //   앨범 연결 고치기(616차)와 같은 모양: 자동(이름으로 Deezer — 종전) · 직접 고름(Deezer 가수 번호의 사진에 고정 — 다시 받을 때도 묻지 않음) · 안 씀(사진 없음 — 앨범 그림).
+    //   고정 기록은 앨범과 같은 따로 저장소(mbpin_<라이브러리>, 열쇠 'ar:<가수>') — [연결 시험]의 못 찾음 지우기·전체 다시 찾기가 건드리지 않음
+    private static function ppinGet(int $libId, string $name) { $n = self::norm(trim($name)); $r = $n === '' ? null : MediaNet::storeGet('mbpin_' . $libId, 'ar:' . $n); return is_array($r) ? $r : null; }
+    public static function picState(int $libId, string $name): string { $p = self::ppinGet($libId, $name); return !$p ? 'auto' : (!empty($p['off']) ? 'off' : 'pin'); }
+    /** 바꾸기 — mode: id(Deezer 가수 번호 — 서버가 Deezer 에서 그 가수의 사진 주소를 다시 받아 고정) · off · auto. 결과 ['ok'] 또는 ['ok'=>false,'error'] */
+    public static function picLink(array $lib, string $name, string $mode, int $id = 0): array {
+        $libId = (int)$lib['id'];
+        $name = trim($name);
+        $n = self::norm($name);
+        if ($n === '') return ['ok' => false, 'error' => 'name'];
+        if ($mode === 'id') {
+            if ($id <= 0 || $id > 99999999999) return ['ok' => false, 'error' => 'id'];
+            if (!function_exists('curl_init')) return ['ok' => false, 'error' => 'net'];
+            $err = false;
+            self::dzWait();
+            $j = self::getJson(self::dzBase() . '/artist/' . $id, $err);
+            if ($err || (is_array($j) && isset($j['error']) && (int)($j['error']['code'] ?? 0) !== 800)) return ['ok' => false, 'error' => 'net'];
+            $pic = is_array($j) && (int)($j['id'] ?? 0) === $id ? (string)($j['picture_big'] ?? '') : '';
+            if (!self::picOk($pic)) return ['ok' => false, 'error' => 'nf'];
+            MediaNet::storePut('mbpin_' . $libId, 'ar:' . $n, ['pic' => $pic, 'id' => $id, 't' => time()]);
+            self::put($libId, 'dz:' . $n, ['ok' => true, 'd' => ['pic' => $pic, 'id' => $id], 't' => time()]);
+            self::log('가수 사진 직접 고름 ' . self::cut($name, 40) . ' → Deezer ' . $id);
+            return ['ok' => true];
+        }
+        if ($mode === 'off') {
+            MediaNet::storePut('mbpin_' . $libId, 'ar:' . $n, ['off' => 1, 't' => time()]);
+            self::put($libId, 'dz:' . $n, ['ok' => false, 'off' => true, 't' => time()]);
+            return ['ok' => true];
+        }
+        if ($mode === 'auto') {
+            MediaNet::storePut('mbpin_' . $libId, 'ar:' . $n, null);
+            self::put($libId, 'dz:' . $n, ['ok' => false, 't' => 0]);   // 다음에 물을 때 이름으로 처음부터
+            if (self::dzOn()) self::artistPic($lib, $name);
+            return ['ok' => true];
+        }
+        return ['ok' => false, 'error' => 'mode'];
+    }
+    /** 고르기 목록 — Deezer 가수 찾기(이름 그대로, 사진 있는 것만, 최대 12). 결과: [id, name, fans, albums, pic] · 접속 실패면 null */
+    public static function findPics(string $q): ?array {
+        $q = trim($q);
+        if ($q === '') return [];
+        $err = false;
+        self::dzWait();
+        $j = self::getJson(self::dzBase() . '/search/artist?' . http_build_query(['q' => $q, 'limit' => 25], '', '&', PHP_QUERY_RFC3986), $err);
+        if ($err || (is_array($j) && isset($j['error']) && (int)($j['error']['code'] ?? 0) !== 800)) return null;
+        $out = [];
+        foreach ((array)($j['data'] ?? []) as $a) {
+            if (!is_array($a)) continue;
+            $pic = (string)($a['picture_big'] ?? '');
+            if (!self::picOk($pic) || (int)($a['id'] ?? 0) <= 0) continue;
+            $out[] = ['id' => (int)$a['id'], 'name' => self::cut($a['name'] ?? '', 120), 'fans' => (int)($a['nb_fan'] ?? 0), 'albums' => (int)($a['nb_album'] ?? 0), 'pic' => $pic];
+            if (count($out) >= 12) break;
+        }
+        return $out;
+    }
+
+    // ===== 앨범 연결 고치기 — ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행) =====
+    //   Plex '연결 고치기(Fix Match)'·Jellyfin '확인(Identify)'처럼 앨범마다: 자동(제목·가수로 찾음 — 종전) · 직접 고름(MusicBrainz 앨범 번호에 고정 — 30일마다 다시 받을 때도 검색 없이 그 번호로) · 안 씀(받지 않음).
+    //   고정 기록은 따로 둠(media_meta/mbpin_<라이브러리>_i — [연결 시험]의 못 찾음 지우기·전체 다시 찾기가 건드리지 않게). 열쇠 'al:<앨범 열쇠>' → {rg} 또는 {off}
+    private static function pinGet(int $libId, string $alKey) { $r = $alKey === '' ? null : MediaNet::storeGet('mbpin_' . $libId, 'al:' . $alKey); return is_array($r) ? $r : null; }
+    /** 지금 상태 — auto · pin · off */
+    public static function albumState(int $libId, string $alKey): string { $p = self::pinGet($libId, $alKey); return !$p ? 'auto' : (!empty($p['off']) ? 'off' : 'pin'); }
+    /** 바꾸기 — mode: rg(그 번호로 고정 — 먼저 받아 봐서 없으면 안 바꿈) · off(안 씀) · auto(고정·안 씀을 풀고 제목으로 다시). 결과 ['ok'] 또는 ['ok'=>false,'error'=>까닭] */
+    public static function albumLink(array $lib, array $al, string $mode, string $rg = ''): array {
+        $libId = (int)$lib['id'];
+        $ak = (string)($al['key'] ?? '');
+        if (!preg_match('/^[0-9a-f]{16}$/', $ak)) return ['ok' => false, 'error' => 'key'];
+        $sig = self::albumSig($al);
+        if ($mode === 'rg') {
+            $rg = strtolower(trim($rg));
+            if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/', $rg)) return ['ok' => false, 'error' => 'id'];
+            if (!function_exists('curl_init')) return ['ok' => false, 'error' => 'net'];
+            $new = self::fetchAlbumById($rg);
+            if (!empty($new['err'])) return ['ok' => false, 'error' => 'net'];
+            if (empty($new['ok'])) return ['ok' => false, 'error' => 'nf'];
+            MediaNet::storePut('mbpin_' . $libId, 'al:' . $ak, ['rg' => $rg, 't' => time()]);
+            self::put($libId, 'al:' . $ak, $new + ['t' => time(), 'sig' => $sig]);
+            self::log('앨범 직접 고름 ' . self::cut($al['title'] ?? '', 40) . ' → ' . $rg);
+            return ['ok' => true];
+        }
+        if ($mode === 'off') {
+            MediaNet::storePut('mbpin_' . $libId, 'al:' . $ak, ['off' => 1, 't' => time()]);
+            self::put($libId, 'al:' . $ak, ['ok' => false, 'off' => true, 't' => time(), 'sig' => $sig]);   // 받아 둔 정보·그림도 안 보이게(목록 카드·상세)
+            return ['ok' => true];
+        }
+        if ($mode === 'auto') {
+            MediaNet::storePut('mbpin_' . $libId, 'al:' . $ak, null);
+            self::put($libId, 'al:' . $ak, ['ok' => false, 't' => 0, 'sig' => $sig]);   // 다음에 물을 때 제목·가수로 처음부터(받은 시각 0 = 다시 받을 때)
+            if (self::on()) self::album($lib, $al);
+            return ['ok' => true];
+        }
+        return ['ok' => false, 'error' => 'mode'];
+    }
+    /** MusicBrainz 앨범(release group) 번호로 받기 — 고른 앨범(제목이 달라도 그대로 씀). d 는 fetchAlbum 과 같은 모양 + title(MusicBrainz 이름) */
+    private static function fetchAlbumById(string $rg): array {
+        $err = false;
+        $hit = self::getJson(self::mbBase() . '/release-group/' . rawurlencode($rg) . '?inc=releases+tags&fmt=json', $err, true);
+        if ($err) return ['ok' => false, 'err' => true];
+        if (!is_array($hit) || strtolower((string)($hit['id'] ?? '')) !== $rg) { self::log('앨범 번호 못 찾음 ' . $rg); return ['ok' => false]; }
+        $d = ['rgid' => $rg, 'title' => self::cut($hit['title'] ?? '', 200)];
+        $date = (string)($hit['first-release-date'] ?? '');
+        if (preg_match('/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/', $date, $m)) $d['date'] = $m[0];
+        $type = self::cut($hit['primary-type'] ?? '', 30);
+        $sec = array_values(array_filter(array_map(function ($x) { return self::cut($x, 30); }, (array)($hit['secondary-types'] ?? []))));
+        if ($type !== '' || $sec) $d['type'] = trim($type . ($sec ? ' · ' . implode(' · ', $sec) : ''), ' ·');
+        $tags = [];
+        $tl = (array)($hit['tags'] ?? []);
+        usort($tl, function ($a, $b) { return (int)($b['count'] ?? 0) - (int)($a['count'] ?? 0); });
+        foreach ($tl as $tg) { $n = self::cut(is_array($tg) ? ($tg['name'] ?? '') : '', 30); if ($n !== '' && !in_array($n, $tags, true)) $tags[] = $n; if (count($tags) >= 6) break; }
+        if ($tags) $d['genres'] = $tags;
+        $rel = null;
+        foreach ((array)($hit['releases'] ?? []) as $r) { if (is_array($r) && preg_match('/^[0-9a-f\-]{36}$/', (string)($r['id'] ?? ''))) { if (!$rel || (($r['status'] ?? '') === 'Official' && ($rel['status'] ?? '') !== 'Official')) $rel = $r; } }
+        if ($rel) {
+            $rj = self::getJson(self::mbBase() . '/release/' . $rel['id'] . '?inc=labels&fmt=json', $err, true);
+            if ($err) return ['ok' => false, 'err' => true];
+            if (is_array($rj)) {
+                foreach ((array)($rj['label-info'] ?? []) as $li) {
+                    if (!is_array($li)) continue;
+                    $ln = self::cut($li['label']['name'] ?? '', 80);
+                    if ($ln !== '' && empty($d['label'])) $d['label'] = $ln;
+                    $cn = self::cut($li['catalog-number'] ?? '', 40);
+                    if ($cn !== '' && empty($d['catno'])) $d['catno'] = $cn;
+                }
+                $co = self::cut($rj['country'] ?? '', 4);
+                if (preg_match('/^[A-Z]{2}$/', $co)) $d['country'] = $co;
+            }
+        }
+        return ['ok' => true, 'd' => $d];
+    }
+    /** 고르기 목록 — 제목(+가수)으로 MusicBrainz 앨범 찾기. 주소·번호를 붙여 넣으면 그 앨범 하나. 결과: [id, title, artist, date, type, score] 최대 10개 · 접속 실패면 null */
+    public static function findAlbums(string $q, string $artist): ?array {
+        $q = trim($q); $artist = trim($artist);
+        if (preg_match('/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i', $q, $m)) {
+            $err = false;
+            $hit = self::getJson(self::mbBase() . '/release-group/' . strtolower($m[1]) . '?inc=artist-credits&fmt=json', $err, true);
+            if ($err) return null;
+            return is_array($hit) && !empty($hit['id']) ? [self::findRow($hit)] : [];
+        }
+        if ($q === '') return [];
+        $out = [];
+        foreach ([true, false] as $strict) {   // 먼저 제목(·가수) 그대로, 없으면 낱말로 넓게
+            $qq = $strict ? 'releasegroup:' . self::lq($q) . ($artist !== '' ? ' AND artist:' . self::lq($artist) : '') : trim($q . ' ' . $artist);
+            $err = false;
+            $j = self::getJson(self::mbBase() . '/release-group/?' . http_build_query(['query' => $qq, 'fmt' => 'json', 'limit' => 10], '', '&', PHP_QUERY_RFC3986), $err, true);
+            if ($err) return null;
+            foreach ((array)($j['release-groups'] ?? []) as $g) if (is_array($g) && preg_match('/^[0-9a-f\-]{36}$/', (string)($g['id'] ?? ''))) $out[] = self::findRow($g);
+            if ($out) break;
+        }
+        return array_slice($out, 0, 10);
+    }
+    private static function findRow(array $g): array {
+        $credit = '';
+        foreach ((array)($g['artist-credit'] ?? []) as $ac) $credit .= is_array($ac) ? (string)($ac['name'] ?? '') . (string)($ac['joinphrase'] ?? '') : '';
+        $sec = array_values(array_filter(array_map(function ($x) { return self::cut($x, 30); }, (array)($g['secondary-types'] ?? []))));
+        $type = trim(self::cut($g['primary-type'] ?? '', 30) . ($sec ? ' · ' . implode(' · ', $sec) : ''), ' ·');
+        return ['id' => strtolower((string)$g['id']), 'title' => self::cut($g['title'] ?? '', 200), 'artist' => self::cut($credit, 200), 'date' => self::cut($g['first-release-date'] ?? '', 10), 'type' => $type, 'score' => (int)($g['score'] ?? 0)];
+    }
+
+    // ===== 가수 사진(Deezer) — ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진(Deezer·Fanart.tv) 등' · 알아서 진행: 키가 필요 없는 Deezer) =====
+    //   Deezer 공개 API(키 없음 — 5초에 50번 한도, 여기서는 0.25초에 1번)로 가수를 찾아 사진 주소만 남김. 고르기: 이름이 같은 것(대소문자만 무시)만 — 글자까지 같은 것 먼저, 그다음 팬이 많은 쪽(Navidrome 방식 참고, 코드는 따로 씀).
+    //   태그 이름으로 못 찾으면 MusicBrainz 이름(아이유 → IU)으로 한 번 더. 빈 사진(회색 그림 — 주소의 그림 번호가 비었거나 빈 값 md5)은 버림.
+    //   사진은 브라우저에 바깥 주소를 주지 않고 FileStation 이 대신 받아(권한 확인 후) data/media_meta/dzimg 에 두고 보냄(앨범 그림과 같음). 기록은 dz:<가수> (받음 30일·못 찾음 하루·실패 10분)
+    //   켬: 음악 인터넷 정보가 켜져 있고 '가수 사진(Deezer)'이 켜져 있을 때(기본 켬). 끔 = 새로 받지 않음, 받아 둔 것은 보임(다른 인터넷 정보와 같음)
+    public static function dzOn(): bool { if (!self::on()) return false; $s = MediaNet::settings(); return !array_key_exists('mu_dz', $s) || !empty($s['mu_dz']); }
+    /** Deezer 그림 주소인지 — https · *.dzcdn.net · /images/artist/<그림 번호 32자>/ · 빈 그림 아님(시험용 MUSIC_NET_DZ_BASE 를 정의하면 127.0.0.1 http 도) */
+    public static function picOk(string $u): bool {
+        if (strlen($u) > 300) return false;
+        $re = defined('MUSIC_NET_DZ_BASE') ? '~^(?:https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.dzcdn\.net|http://127\.0\.0\.1:\d+)/images/artist/([0-9a-f]{32})/[0-9a-z\-]+\.(?:jpg|jpeg|png)$~i'
+                                           : '~^https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.dzcdn\.net/images/artist/([0-9a-f]{32})/[0-9a-z\-]+\.(?:jpg|jpeg|png)$~i';
+        return (bool)preg_match($re, $u, $m) && strtolower($m[1]) !== 'd41d8cd98f00b204e9800998ecf8427e';
+    }
+    private static function picDue(array $lib, string $name): bool {
+        if (!self::dzOn() || trim($name) === '') return false;
+        if (self::ppinGet((int)$lib['id'], $name)) return false;   // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) 직접 고름·안 씀은 받을 것 아님
+        return !self::fresh(self::get((int)$lib['id'], 'dz:' . self::norm($name)));
+    }
+    private static function dzWait(): void {
+        $lh = @fopen(self::metaDir() . '/dz_rate.lock', 'c+');
+        if (!$lh) { usleep(300000); return; }
+        if (flock($lh, LOCK_EX)) {
+            $w = (float)stream_get_contents($lh) + 0.25 - microtime(true);
+            if ($w > 0 && $w < 2) usleep((int)($w * 1000000));
+            ftruncate($lh, 0); rewind($lh); fwrite($lh, (string)microtime(true)); fflush($lh);
+            flock($lh, LOCK_UN);
+        }
+        fclose($lh);
+    }
+    /** 가수 사진 기록(받을 때가 됐으면 Deezer 에 물음) — d: pic(그림 주소), id(Deezer 가수 번호) */
+    public static function artistPic(array $lib, string $name): ?array {
+        $name = trim($name);
+        if ($name === '') return null;
+        $libId = (int)$lib['id'];
+        $key = 'dz:' . self::norm($name);
+        $rec = self::get($libId, $key);
+        $pin = self::ppinGet($libId, $name);   // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) 직접 고른 사진(그대로 씀 — Deezer 에 묻지 않음)·안 씀(사진 없음)
+        if ($pin && !empty($pin['off'])) return null;
+        if ($pin && self::picOk((string)($pin['pic'] ?? ''))) {
+            if (!is_array($rec) || empty($rec['ok']) || (string)($rec['d']['pic'] ?? '') !== (string)$pin['pic']) { $rec = ['ok' => true, 'd' => ['pic' => (string)$pin['pic'], 'id' => (int)($pin['id'] ?? 0)], 't' => time()]; self::put($libId, $key, $rec); }
+            return $rec;
+        }
+        if (!self::dzOn()) return (is_array($rec) && !empty($rec['ok'])) ? $rec : null;
+        if (!self::fresh($rec)) {
+            $names = [$name];
+            $ar = self::get($libId, 'ar:' . self::norm($name));
+            $mbn = is_array($ar) && !empty($ar['ok']) ? trim((string)($ar['d']['mbname'] ?? '')) : '';
+            if ($mbn !== '') $names[] = $mbn;
+            $new = self::fetchPic($names);
+            $new['t'] = time();
+            if (!empty($new['err']) && is_array($rec) && !empty($rec['ok'])) { $new = $rec; $new['t'] = time() - self::OK_TTL + self::ERR_TTL; }
+            self::put($libId, $key, $new);
+            $rec = $new;
+        }
+        return $rec;
+    }
+    private static function fetchPic(array $names): array {
+        foreach ($names as $nm) {
+            $err = false;
+            self::dzWait();
+            $j = self::getJson(self::dzBase() . '/search/artist?' . http_build_query(['q' => $nm, 'limit' => 25], '', '&', PHP_QUERY_RFC3986), $err);
+            if ($err || (is_array($j) && isset($j['error']))) return ['ok' => false, 'err' => true];   // 한도·접속 실패 — 10분 뒤 다시
+            $low = mb_strtolower(trim($nm), 'UTF-8');
+            $best = null;
+            foreach ((array)($j['data'] ?? []) as $a) {
+                $an = trim((string)(is_array($a) ? ($a['name'] ?? '') : ''));
+                if ($an === '' || mb_strtolower($an, 'UTF-8') !== $low) continue;
+                $pic = (string)($a['picture_big'] ?? '');
+                if (!self::picOk($pic)) continue;
+                $sc = [$an === trim($nm) ? 1 : 0, (int)($a['nb_fan'] ?? 0)];   // 글자까지 같은 이름 먼저, 그다음 팬이 많은 쪽
+                if (!$best || $sc > $best['_sc']) $best = $a + ['_pic' => $pic, '_sc' => $sc];
+            }
+            if ($best) return ['ok' => true, 'd' => ['pic' => $best['_pic'], 'id' => (int)($best['id'] ?? 0)]];
+        }
+        self::log('가수 사진 못 찾음 ' . self::cut($names[0] ?? '', 40));
+        return ['ok' => false];
+    }
+    /** 가수 사진 보내기(받아 둔 그림 — 없으면 켜져 있을 때 한 번 받아 둠). 보냈으면 true */
+    public static function serveArtist(int $libId, string $name): bool {
+        $r = self::get($libId, 'dz:' . self::norm(trim($name)));
+        $pic = is_array($r) && !empty($r['ok']) ? (string)($r['d']['pic'] ?? '') : '';
+        return self::servePic($pic);
+    }
+    /** ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) Deezer 그림 주소 하나를 보냄(받아 둔 것 — 없으면 켜져 있을 때 한 번 받아 둠). 가수 사진·고르기 창 후보 그림이 같이 씀(종전 serveArtist 의 뒷부분 그대로) */
+    public static function servePic(string $pic): bool {
+        if (!self::picOk($pic)) return false;
+        $dir = self::metaDir() . '/dzimg';
+        $f = MediaNet::cachePath($dir, sha1($pic) . '.jpg');
+        if (!is_file($f)) {
+            if (is_file($f . '.err') && time() - (int)@filemtime($f . '.err') < self::MISS_TTL) return false;
+            if (!self::dzOn() || !MediaNet::cacheDir($f)) return false;
+            $ch = curl_init($pic);
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3,
+                CURLOPT_MAXFILESIZE => 10485760, CURLOPT_USERAGENT => self::ua(), CURLOPT_PROTOCOLS => defined('MUSIC_NET_DZ_BASE') ? (CURLPROTO_HTTPS | CURLPROTO_HTTP) : CURLPROTO_HTTPS,
+                CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS]);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $eff = (string)curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+            curl_close($ch);
+            $eh = strtolower((string)parse_url($eff, PHP_URL_HOST));
+            if ($eff !== $pic && !preg_match('~(^|\.)dzcdn\.net$~', $eh)) $code = 0;   // 넘긴 곳도 Deezer 그림 서버만
+            $isImg = is_string($body) && strlen($body) > 100 && (strncmp($body, "\xFF\xD8\xFF", 3) === 0 || strncmp($body, "\x89PNG", 4) === 0);
+            if ($code !== 200 || !$isImg) { @touch($f . '.err'); self::log('가수 사진 받기 실패 HTTP ' . $code); return false; }
+            $tmp = $f . '.tmp' . getmypid();
+            if (@file_put_contents($tmp, $body) === false || !@rename($tmp, $f)) { @unlink($tmp); return false; }
+            @unlink($f . '.err');
+            if (mt_rand(1, 50) === 1) MediaNet::cacheSweep($dir);
+        } else MediaNet::cacheTouch($f);
+        $head = (string)@file_get_contents($f, false, null, 0, 4);
+        while (ob_get_level()) ob_end_clean();
+        header_remove('Pragma');
+        header_remove('Expires');
+        header('Content-Type: ' . (strncmp($head, "\x89PNG", 4) === 0 ? 'image/png' : 'image/jpeg'));
+        header('Content-Length: ' . (int)filesize($f));
+        header('Cache-Control: private, max-age=2592000');
+        header('X-Content-Type-Options: nosniff');
+        readfile($f);
+        return true;
+    }
+    // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 미리 받기(전체 받기)·목록 그림이 쓰는 판정 — 앨범 화면을 열 때(album)와 같은 기준
+    /** 앨범의 서명(태그를 고치면 다시 찾게 — album 과 같음) */
+    private static function albumSig(array $al): string {
+        $artist = !empty($al['various']) ? '' : trim((string)($al['artist'] ?? ''));
+        return self::norm(trim((string)($al['title'] ?? ''))) . '|' . self::norm($artist);
+    }
+    /** 이 앨범을 지금 물어야 하는지(켜짐 · 제목·가수가 있음 · 기록이 없거나 다시 물을 때 — 받음 30일·못 찾음 하루·실패 10분 · 태그가 바뀜) */
+    public static function albumDue(array $lib, array $al): bool {
+        if (!self::on() || ($al['kind'] ?? 'album') !== 'album') return false;
+        $title = trim((string)($al['title'] ?? ''));
+        $artist = !empty($al['various']) ? '' : trim((string)($al['artist'] ?? ''));
+        $k = (string)($al['key'] ?? '');
+        if ($k === '' || $title === '' || ($artist === '' && empty($al['various']))) return false;   // 찾을 수 없는 앨범(제목·가수 없음) — 세지 않음
+        $pin = self::pinGet((int)$lib['id'], $k);   // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행) 안 씀이면 받을 것 아님 · 고른 앨범과 다른 기록이면 받을 것
+        if ($pin && !empty($pin['off'])) return false;
+        if ($artist !== '' && self::picDue($lib, $artist)) return true;   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진(Deezer·Fanart.tv) 등' · 알아서 진행: 키가 필요 없는 Deezer) 가수 사진을 물을 때가 된 가수의 앨범도(전체 받기가 앨범 단위로 받으며 사진도)
+        $rec = self::get((int)$lib['id'], 'al:' . $k);
+        if (is_array($rec) && ($rec['sig'] ?? '') !== self::albumSig($al)) return true;
+        if ($pin && (string)($pin['rg'] ?? '') !== '' && is_array($rec) && !empty($rec['ok']) && (string)($rec['d']['rgid'] ?? '') !== (string)$pin['rg']) return true;
+        return !self::fresh($rec);
+    }
+    /** 마지막으로 쓴 기록이 접속 실패인지(전체 받기가 쉬어 가기) · 받아 둔 정보가 있는지 */
+    public static function albumErr(int $libId, string $key): bool { $r = self::get($libId, 'al:' . $key); return is_array($r) && !empty($r['err']); }
+    public static function albumHas(int $libId, string $key): bool { $r = self::get($libId, 'al:' . $key); return is_array($r) && !empty($r['ok']); }
+    /** 목록 카드 — 받아 둔 앨범 그림(Cover Art Archive) 주소를 wcov 로(내가 고른 그림 파일이 있는 앨범은 빼고 · 태그가 바뀐 기록은 안 씀 · 바깥 접속 없음).
+     *  화면은 내 그림(곡 안 그림 → 폴더 그림)이 없거나 못 읽을 때만 씀. 그림은 처음 볼 때 서버가 받아 둠(mu_net_cover — 끔이면 받아 둔 것만) */
+    public static function applyCached(array $lib, array $items): array {
+        $libId = (int)$lib['id'];
+        foreach ($items as &$it) {
+            if (!is_array($it) || ($it['kind'] ?? 'album') !== 'album' || !empty($it['art_i'])) continue;
+            $k = (string)($it['key'] ?? '');
+            if (!preg_match('/^[0-9a-f]{16}$/', $k)) continue;
+            $r = self::get($libId, 'al:' . $k);
+            if (!is_array($r) || empty($r['ok']) || ($r['sig'] ?? '') !== self::albumSig($it)) continue;
+            $rg = (string)($r['d']['rgid'] ?? '');
+            if (!preg_match('/^[0-9a-f\-]{36}$/', $rg)) continue;
+            $it['wcov'] = 'api.php?action=mu_net_cover&lib=' . $libId . '&key=' . $k . '&v=' . substr($rg, 0, 8);
+        }
+        unset($it);
+        // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진(Deezer·Fanart.tv) 등' · 알아서 진행: 키가 필요 없는 Deezer) 가수 카드·가수 화면 — 받아 둔 가수 사진 주소(wart, 바깥 접속 없음). 같은 가수는 한 번만 봄
+        $seen = [];
+        foreach ($items as &$it) {
+            if (!is_array($it) || ($it['kind'] ?? 'album') !== 'album' || !empty($it['various'])) continue;
+            $an = trim((string)($it['artist'] ?? ''));
+            if ($an === '') continue;
+            $nk = self::norm($an);
+            if (!array_key_exists($nk, $seen)) { $r = self::get($libId, 'dz:' . $nk); $seen[$nk] = (is_array($r) && !empty($r['ok']) && self::picOk((string)($r['d']['pic'] ?? ''))) ? 'api.php?action=mu_net_artimg&lib=' . $libId . '&name=' . rawurlencode($an) . '&v=' . substr(sha1((string)$r['d']['pic']), 0, 8) : ''; }
+            if ($seen[$nk] !== '') $it['wart'] = $seen[$nk];
+        }
+        unset($it);
+        return $items;
+    }
 
     // ===== 바깥 요청 =====
     /** MusicBrainz 1초 1번 — 서버 전체 줄 세우기(파일 잠금 + 마지막 시각) */
@@ -117,14 +448,18 @@ class MusicNet {
     public static function album(array $lib, array $al): ?array {
         $libId = (int)$lib['id'];
         $key = 'al:' . (string)($al['key'] ?? '');
+        $pin = self::pinGet($libId, (string)($al['key'] ?? ''));   // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행) 직접 고른 앨범(그 번호로 받음)·안 씀(받지 않음)
+        if ($pin && !empty($pin['off'])) return null;
+        $pinRg = $pin ? (string)($pin['rg'] ?? '') : '';
         $rec = self::get($libId, $key);   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 그 조각만
         $title = trim((string)($al['title'] ?? ''));
         $artist = !empty($al['various']) ? '' : trim((string)($al['artist'] ?? ''));
         $sig = self::norm($title) . '|' . self::norm($artist);   // 태그를 고치면 다시 찾게
         if (is_array($rec) && ($rec['sig'] ?? '') !== $sig) $rec = null;
+        if ($pinRg !== '' && is_array($rec) && !empty($rec['ok']) && (string)($rec['d']['rgid'] ?? '') !== $pinRg) $rec = null;   // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행) 고른 앨범과 다른 받은 기록 — 다시
         if (!self::on()) return (is_array($rec) && !empty($rec['ok'])) ? $rec : null;   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 끔 = 새로 받지 않음, 받아 둔 것은 계속(펜닐 결정 — 미디어 TMDB·MetaTube 와 같게. 471차까지는 안 보였음)
         if (!self::fresh($rec)) {
-            $new = ($title === '' || ($artist === '' && empty($al['various']))) ? ['ok' => false, 'noq' => true] : self::fetchAlbum($title, $artist, !empty($al['various']), $artist !== '' ? self::artistId($lib, $artist) : '');
+            $new = $pinRg !== '' ? self::fetchAlbumById($pinRg) : (($title === '' || ($artist === '' && empty($al['various']))) ? ['ok' => false, 'noq' => true] : self::fetchAlbum($title, $artist, !empty($al['various']), $artist !== '' ? self::artistId($lib, $artist) : ''));
             $new['t'] = time();
             $new['sig'] = $sig;
             if (!empty($new['err']) && is_array($rec) && !empty($rec['ok'])) { $new = $rec; $new['t'] = time() - self::OK_TTL + self::ERR_TTL; }
@@ -237,6 +572,8 @@ class MusicNet {
         if (!$hit) { self::log('아티스트 못 찾음 ' . self::cut($name, 40)); return ['ok' => false]; }
         $d = [];
         if (preg_match('/^[0-9a-f\-]{36}$/', (string)($hit['id'] ?? ''))) $d['id'] = (string)$hit['id'];   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 가수 번호 — 곡·앨범을 이 번호로 찾음(태그 '뉴진스' ↔ MB 'NewJeans')
+        $mbn = self::cut($hit['name'] ?? '', 120);
+        if ($mbn !== '' && self::norm($mbn) !== $nn) $d['mbname'] = $mbn;   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진(Deezer·Fanart.tv) 등' · 알아서 진행: 키가 필요 없는 Deezer) MusicBrainz 이름(태그 '아이유' ↔ 'IU') — 가수 사진을 이 이름으로도 찾음
         foreach (['type' => 20, 'disambiguation' => 120] as $k => $n) { $v = self::cut($hit[$k] ?? '', $n); if ($v !== '') $d[$k === 'disambiguation' ? 'disambig' : $k] = $v; }
         $co = self::cut($hit['country'] ?? '', 4);
         if (preg_match('/^[A-Z]{2}$/', $co)) $d['country'] = $co;
@@ -361,13 +698,19 @@ class MusicNet {
         $parts[] = ['LRCLIB', $r[0], $r[1]];
         $ok = true;
         foreach ($parts as $x) if (!$x[1]) $ok = false;
+        $s = MediaNet::settings();
+        if (!array_key_exists('mu_dz', $s) || !empty($s['mu_dz'])) {   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진(Deezer·Fanart.tv) 등' · 알아서 진행: 키가 필요 없는 Deezer) 가수 사진(Deezer) — 결과에 보이기만(못 찾음 기록 지우기 판단은 종전 세 곳)
+            $r = $probe(self::dzBase() . '/search/artist?' . http_build_query(['q' => 'Radiohead', 'limit' => 1], '', '&', PHP_QUERY_RFC3986), false,
+                function ($c, $b) use ($json) { return $json($c, $b, 'data'); });
+            $parts[] = ['Deezer', $r[0], $r[1]];
+        }
         return ['ok' => $ok, 'parts' => $parts];
     }
 
     /** ★ (2026-12-08 23:55, 486차 펜닐 요청 '[연결 시험] 성공 시 못 찾음 기록 지우기') 음악 — 앨범·아티스트·곡 기록(mb_*.json)의 못 찾음·접속 실패, 앨범 그림 실패 표시, 가사 못 찾음 파일을 지움(5초까지). 지운 개수 */
     public static function clearMisses(): int {
         $dir = self::metaDir();
-        $n = MediaNet::pruneMisses(MediaNet::storeFiles('mb_')) + MediaNet::pruneMarks($dir . '/mbimg');   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 옛 한 파일 + 조각
+        $n = MediaNet::pruneMisses(MediaNet::storeFiles('mb_')) + MediaNet::pruneMarks($dir . '/mbimg') + MediaNet::pruneMarks($dir . '/dzimg');   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 옛 한 파일 + 조각
         $t0 = microtime(true);
         foreach (array_merge(glob($dir . '/lrc/*.json') ?: [], glob($dir . '/lrc/*/*.json') ?: []) as $f) {   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 나눈 폴더 안도
             if (microtime(true) - $t0 > 5) break;

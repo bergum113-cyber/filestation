@@ -216,13 +216,34 @@ function fsMergeRowsById(array $orig, array $new, array $fresh): array {
     return $out;
 }
 
+/**
+ * ★ (2026-12-15 00:23, 594차 펜닐 제보 'E2E 암호화 폴더가 이상하게 보임' — 점검 중 재현)
+ *   보관함(.vault.json 이 있는 폴더) 안의 암호 파일 원본(uuid.enc · uuid.meta.enc · uuid.enc.N)과 큰 파일 조각 폴더(uuid.chunks — 그 안 조각 포함)인지.
+ *   재현: 실시간 검색에 '보관함/uuid.enc'·'uuid.meta.enc'·'uuid.chunks' 가 그대로 나왔음(누르면 암호 덩어리·조각이 일반 파일로 열림). 보관함 목록(vault_list)은 이미 빼고 보여 줌.
+ *   이름 꼴이 맞고 그 바로 위 폴더에 .vault.json 이 있을 때만 true — 보관함 밖의 같은 꼴 이름·보관함 안 일반 파일/폴더는 그대로
+ */
+function fsVaultInternalPath(Storage $storage, int $sid, string $path, array &$baseCache): bool {
+    $segs = array_values(array_filter(explode('/', str_replace('\\', '/', $path)), fn($x) => $x !== ''));
+    foreach ($segs as $i => $seg) {
+        if (!preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(enc|meta\.enc|enc\.\d+|chunks)$/i', $seg)) continue;
+        if (!array_key_exists($sid, $baseCache)) { try { $baseCache[$sid] = $storage->getRealPath($sid); } catch (Throwable $e) { $baseCache[$sid] = null; } }
+        $base = $baseCache[$sid];
+        if (!is_string($base) || $base === '') return false;
+        $parent = implode(DIRECTORY_SEPARATOR, array_slice($segs, 0, $i));
+        if (@is_file($base . ($parent !== '' ? DIRECTORY_SEPARATOR . $parent : '') . DIRECTORY_SEPARATOR . '.vault.json')) return true;
+    }
+    return false;
+}
+
 function _fsFilterSearchResults(Storage $storage, array $items, int $defaultSid, bool $showHidden): array {
     $maps = [];
     $out = [];
+    $_vbc = [];
     foreach ($items as $item) {
         if (!is_array($item)) continue;
         $sid = (int)($item['storage_id'] ?? $defaultSid);
         $path = (string)($item['filepath'] ?? ($item['path'] ?? ''));
+        if (fsVaultInternalPath($storage, $sid, $path, $_vbc)) continue;   // ★ (2026-12-15 00:23, 594차 펜닐 제보 'E2E 암호화 폴더가 이상하게 보임' — 점검 중 재현) 보관함 암호 파일 원본·조각
         $dir = dirname(str_replace('\\', '/', $path));
         if ($dir !== '.' && $dir !== '' && $dir !== '/' && !$storage->checkFolderPermission($sid, $dir)) continue;
         // ★ (2026-11-01 01:04, 35차 전체 점검) 폴더 항목은 목록처럼 그 폴더 자신의 '보기' 규칙도 — 종전엔 상위 폴더 읽기만 봐서 목록에서 숨긴 폴더 이름이 검색 결과에 나왔음
@@ -782,6 +803,8 @@ $rateLimitExclude = [
     'media_frame',   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림(GET, 이미지 출력 — 썸네일과 같음)
     'media_edit_img',   // ★ (2026-12-10 12:59, 508차 펜닐 요청 '정보 고치기') 직접 올린 그림(GET, 이미지 출력 — 썸네일과 같음)
     'mu_net_cover',   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 앨범 그림(GET, 이미지 출력)
+    'mu_net_artimg',   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진(GET, 이미지 출력 — 앨범 그림과 같음)
+    'mu_net_pthumb',   // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) 가수 사진 고르기 후보 그림(GET, 이미지 출력 — 실제 관리자만)
     'video_frame',   // ★ (2026-10-02) 재생바 미리보기 장면 — 마우스 이동·끌기로 연달아 요청(썸네일과 같은 이유)
     'video_frames',  // ★ (2026-10-02) 재생바 미리보기 장면 묶음(미리 받기 — 영상당 최대 150장을 20장씩)
     // 오디오 커버 (플레이리스트 각 트랙당 1회씩 요청)
@@ -903,6 +926,8 @@ $csrfExclude = [
     'media_frame',   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림(GET, 이미지 출력)
     'media_edit_img',   // ★ (2026-12-10 12:59, 508차 펜닐 요청 '정보 고치기') 직접 올린 그림(GET, 이미지 출력)
     'mu_net_cover',   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 앨범 그림(GET, 이미지 출력)
+    'mu_net_artimg',   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진(GET, 이미지 출력 — 앨범 그림과 같음)
+    'mu_net_pthumb',   // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) 가수 사진 고르기 후보 그림(GET, 이미지 출력 — 실제 관리자만)
     'video_frame',   // ★ (2026-10-02) 재생바 미리보기 장면(GET, 이미지 출력 — 썸네일과 같음)
     'video_frames',  // ★ (2026-10-02) 재생바 미리보기 장면 묶음(GET, 캐시만 만들고 결과 JSON — 상태를 바꾸는 요청이 아님)
     // 오디오 커버 (GET 요청, ID3v2 APIC 추출)
@@ -17565,6 +17590,7 @@ try {
         case 'media_rel_list':   //   배우·시리즈·제작사·레이블 모아 보기
         case 'media_rel_names':  //   정보 고치기 고르기 목록(관리자)
         case 'media_search':   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 음악 곡 제목·곡 가수로 찾기(목록에는 곡 목록이 없어서)
+        case 'media_tracks':   // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') 앨범 여러 개의 곡을 한 번에(POST — 앨범 열쇠 목록)
             $auth->requireLogin();
             $mlUid = (int)$auth->getUserId();
             session_write_close();
@@ -17580,11 +17606,14 @@ try {
             $mlIn = function ($l) use ($mlSec, $mlCanV, $mlCanM, $mlCanP) { $t = (string)($l['type'] ?? ''); if ($t === 'music' ? !$mlCanM : ($t === 'photo' ? !$mlCanP : !$mlCanV)) return false; return $mlSec === 'music' ? $t === 'music' : ($mlSec === 'photo' ? $t === 'photo' : ($mlSec === 'video' ? ($t !== 'music' && $t !== 'photo') : true)); };
             // ★ (2026-12-06 21:32, 420차 펜닐 요청) 화면 요청은 옛 캐시를 바로 씀(다시 읽기는 media_refresh) — 목록(home·items)은 캐시가 아예 없어도 빈 목록으로 바로
             $ml->allowStale = true;
-            $ml->allowEmpty = in_array($action, ['media_home', 'media_items', 'media_search'], true);   // ★ (2026-12-07 22:30, 432차 재검토) 검색도 — 캐시가 아직 없으면 빈 결과(종전엔 검색 요청이 라이브러리 전체를 읽었음, 재현: 새 라이브러리)
+            // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') media_tracks 도 — 캐시가 아직 없으면 빈 결과(라이브러리 화면이 이미 목록을 받은 뒤라 보통은 있음)
+            $ml->allowEmpty = in_array($action, ['media_home', 'media_items', 'media_search', 'media_tracks'], true);   // ★ (2026-12-07 22:30, 432차 재검토) 검색도 — 캐시가 아직 없으면 빈 결과(종전엔 검색 요청이 라이브러리 전체를 읽었음, 재현: 새 라이브러리)
             if ($action === 'media_libs') {
                 $mlLibs = [];
                 foreach (array_filter($ml->visibleLibs(), $mlIn) as $l) $mlLibs[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id']];
                 $result = ['success' => true, 'libs' => $mlLibs, 'is_admin' => $auth->isAdmin()];
+                if ($mlSec === 'video' || $mlSec === 'music') $result['bg'] = (string)($ml->sectionSettings($mlSec)['bg'] ?? 'top');
+                if ($mlSec === 'video' || $mlSec === 'music') $result['new_by'] = (string)($ml->sectionSettings($mlSec)['new_by'] ?? 'added');   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 목록의 '추가한 날짜' 정렬·표시 기준   // ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가') 모든 사용자 화면에 — 상세 배경 모양
                 if ($auth->isAdmin()) {
                     $mlAll = [];
                     foreach (array_filter($ml->allLibs(), $mlIn) as $l) {
@@ -17601,24 +17630,30 @@ try {
                     $result['storages'] = $mlSt;
                     $result['sec'] = $ml->sectionSettings(in_array($mlSec, ['music', 'photo'], true) ? $mlSec : 'video');   // ★ (2026-12-08 07:56, 458차 펜닐 요청) 화면 공통 설정(자동 다시 읽기·앨범 묶기)
                     if ($mlSec !== 'photo' && $mlSec !== 'music') $result['net'] = MediaNet::publicSettings();
-                    if ($mlSec === 'music') $result['net'] = ['mu_on' => !empty(MediaNet::publicSettings()['mu_on'])];   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 화면은 음악 인터넷 정보 켬만   // ★ (2026-12-08 01:01, 454차 펜닐 요청) 인터넷 정보(TMDB 키 있음·끝 4자리만) — 지금은 미디어 화면만(음악은 455차)
+                    if ($mlSec === 'music') $result['net'] = ['mu_on' => !empty(MediaNet::publicSettings()['mu_on']), 'mu_dz' => !empty(MediaNet::publicSettings()['mu_dz'])];   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진 켬도   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 화면은 음악 인터넷 정보 켬만   // ★ (2026-12-08 01:01, 454차 펜닐 요청) 인터넷 정보(TMDB 키 있음·끝 4자리만) — 지금은 미디어 화면만(음악은 455차)
                 }
                 break;
             }
             if ($action === 'media_home') {
                 $mlLibs = array_values(array_filter($ml->visibleLibs(), $mlIn));
+                // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 홈 화면 설정 — 새로 추가 날짜 기준·줄마다 개수(화면은 받은 'home' 값으로 자름)
+                $mlHs = $ml->sectionSettings($mlSec === 'music' ? 'music' : 'video');
+                $mlNb = ($mlHs['new_by'] ?? 'added') === 'mtime' ? 'mtime' : 'added';
+                $mlAt = function ($x) use ($mlNb) { return $mlNb === 'added' ? max((int)($x['mtime'] ?? 0), (int)($x['added'] ?? 0)) : (int)($x['mtime'] ?? 0); };
+                $mlHn = (int)($mlHs['h_new'] ?? 16); $mlHp = (int)($mlHs['h_pick'] ?? 16);
                 $mlOut = [];
                 $mlRecent = [];
                 foreach ($mlLibs as $l) {
                     $mlU = $ml->userItems($l);
                     if (in_array((string)$l['type'], ['movie', 'tv', 'home'], true)) $mlU['items'] = MediaLibrary::applyFrames((int)$l['id'], MediaNet::applyCached($l, $mlU['items']));   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면   // ★ (2026-12-08 01:01, 454차) · ★ (2026-12-08 12:41, 464차 펜닐 요청) 라이브러리마다 TMDB·MetaTube
+                    if ((string)$l['type'] === 'music') $mlU['items'] = MusicNet::applyCached($l, $mlU['items']);   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 받아 둔 인터넷 앨범 그림(내 그림이 없을 때 카드가 씀)
                     if (in_array((string)$l['type'], ['movie', 'home'], true)) $mlU['items'] = MediaNet::markEp($mlU['items']);   // ★ (2026-12-12 21:51, 559차) 홈 '새로 추가' 줄도 같은 시리즈를 한 장으로(화면이 묶음)
                     $mlItems = $mlU['items'];
-                    usort($mlItems, function ($a, $b) { return (int)$b['mtime'] - (int)$a['mtime']; });
+                    usort($mlItems, function ($a, $b) use ($mlAt) { return $mlAt($b) - $mlAt($a); });   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 새로 추가 날짜 기준
                     $mlRand = $mlU['items'];   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 홈 '골라 보기'·'오늘의 앨범' — 라이브러리마다 무작위 12개
                     shuffle($mlRand);
-                    $mlOut[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'], 'count' => count($mlU['items']), 'recent' => array_slice($mlItems, 0, in_array((string)$l['type'], ['movie', 'home'], true) ? 48 : 16),   /* ★ (2026-12-12 21:51, 559차) 영화·홈 비디오는 48개 — 회차를 묶어도 16장이 차게 */
-                                'random' => array_slice($mlRand, 0, 12)];
+                    $mlOut[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'], 'count' => count($mlU['items']), 'recent' => array_slice($mlItems, 0, in_array((string)$l['type'], ['movie', 'home'], true) ? max(48, $mlHn * 3) : $mlHn),   /* ★ (2026-12-12 21:51, 559차) 영화·홈 비디오는 48개 — 회차를 묶어도 16장이 차게 */
+                                'random' => array_slice($mlRand, 0, $mlHp)];   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 골라 보기·오늘의 앨범 개수(종전 12)
                     // ★ (2026-12-08 13:54, 469차 펜닐 제보) 음악 — 그림을 고른 앨범(지금 사용자가 볼 수 있는 것만): 열쇠 → [곡 t, 그림 i]. 홈 '최근 들은 앨범'(이 기기에 저장된 기록)을 서버 기준 그림으로 그리게
                     if ((string)$l['type'] === 'music') {
                         $mlArts = [];
@@ -17627,9 +17662,9 @@ try {
                     }
                     foreach (array_slice($mlItems, 0, 24) as $it) { $it['lib'] = (int)$l['id']; $it['lib_type'] = (string)$l['type']; $mlRecent[] = $it; }
                 }
-                usort($mlRecent, function ($a, $b) { return (int)$b['mtime'] - (int)$a['mtime']; });
+                usort($mlRecent, function ($a, $b) use ($mlAt) { return $mlAt($b) - $mlAt($a); });
                 // ★ (2026-12-08 01:01, 454차 재검토) 이어 보기 줄도 받아 둔 TMDB 제목으로(다른 줄과 같게 — 바깥 접속 없음)
-                $mlCont = $ml->continueWatching($mlUid, $mlLibs);
+                $mlCont = $ml->continueWatching($mlUid, $mlLibs, (int)($mlHs['h_cont'] ?? 12));   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 이어 보기 개수(음악 화면은 설정 없음 — 종전 12)
                 foreach ($mlLibs as $l) {
                     if (!in_array((string)$l['type'], ['movie', 'tv', 'home'], true)) continue;
                     $mlIdx = array_keys(array_filter($mlCont, function ($o) use ($l) { return (int)($o['lib'] ?? 0) === (int)$l['id']; }));
@@ -17638,6 +17673,7 @@ try {
                     foreach ($mlIdx as $j => $i) $mlCont[$i] = $mlSub[$j];
                 }
                 $result = ['success' => true, 'libs' => $mlOut, 'recent' => array_slice($mlRecent, 0, 20), 'continue' => $mlCont, 'is_admin' => $auth->isAdmin(),
+                           'home' => ['new_by' => $mlNb, 'h_new' => $mlHn, 'h_pick' => $mlHp, 'h_cont' => (int)($mlHs['h_cont'] ?? 12), 'h_recent' => (int)($mlHs['h_recent'] ?? 20)],   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
                            'stale' => array_keys($ml->staleIds), 'scanning' => array_keys($ml->emptyIds)];   // ★ (2026-12-06 21:32, 420차 펜닐 요청) 화면이 이 라이브러리들을 뒤에서 다시 읽음
                 break;
             }
@@ -17666,11 +17702,13 @@ try {
                     $mrSets[] = [$mrO, $mrOv]; $mrLibs[$mrOid] = $mrO; $mrAllVis[$mrOid] = $mrOv;
                 }
                 if ($action === 'media_rel_names') { $result = ['success' => true] + MediaNet::relNames($ml, $mrSets); break; }   // ★ (2026-12-11 14:41, 527차 펜닐 요청 '정보 고치기 자세히 시리즈 고르기 방식 개선 — 스틸컷처럼 · 자동·직접 입력·목록 모두 만족') 고르기 목록도 모든 라이브러리(묶음이 524차부터 모든 라이브러리라서) — 종전엔 이 라이브러리만
-                $mrCards = function (array $keys, int $max, bool $asc) use ($mrLibs, $mrAllVis): array {
+                // ★ (2026-12-15 14:46, 609차 펜닐 제보·화면 '작품 상세 배우 출연 작품에 같은 작품인데 회차대로 나옴') 카드에 회차 표시(eg·es — 목록·홈과 같게)를 붙여 화면이 같은 작품 회차를 한 장으로 묶게
+                $mrMark = function (string $type, array $its): array { return in_array($type, ['movie', 'home'], true) ? MediaNet::markEp($its) : $its; };
+                $mrCards = function (array $keys, int $max, bool $asc) use ($mrLibs, $mrAllVis, $mrMark): array {
                     $by = [];
                     foreach ($keys as $k) { [$lid, $kk] = explode(':', (string)$k, 2) + [1 => '']; $lid = (int)$lid; if (isset($mrAllVis[$lid][$kk])) $by[$lid][] = $mrAllVis[$lid][$kk]; }
                     $its = [];
-                    foreach ($by as $lid => $g) foreach (MediaLibrary::applyFrames($lid, MediaNet::applyCached($mrLibs[$lid], $g)) as $x) { $x['_lib'] = $lid; $x['_sid'] = (int)$mrLibs[$lid]['storage_id']; $x['_type'] = (string)$mrLibs[$lid]['type']; $its[] = $x; }
+                    foreach ($by as $lid => $g) foreach ($mrMark((string)$mrLibs[$lid]['type'], MediaLibrary::applyFrames($lid, MediaNet::applyCached($mrLibs[$lid], $g))) as $x) { $x['_lib'] = $lid; $x['_sid'] = (int)$mrLibs[$lid]['storage_id']; $x['_type'] = (string)$mrLibs[$lid]['type']; $its[] = $x; }
                     usort($its, function ($a, $b) use ($asc) { $ya = (int)($a['year'] ?? 0); $yb = (int)($b['year'] ?? 0); if ($ya !== $yb) { if (!$ya || !$yb) return $ya ? -1 : 1; return $asc ? $ya <=> $yb : $yb <=> $ya; } return strcmp((string)($a['title'] ?? ''), (string)($b['title'] ?? '')); });   // ★ (2026-12-11 13:59, 524차 시험 재현) 연도 모르는 작품은 뒤로 — 종전엔 0 이라 시리즈 줄(오래된 순) 맨 앞에 옴(존윅4.mp4 가 1편 앞)
                     return array_slice($its, 0, $max);
                 };
@@ -17681,9 +17719,10 @@ try {
                     MediaNet::collFill($ml, $mlLib, $mrKey, array_values($mrLibs));   // ★ (2026-12-11 13:59, 524차) 다른 영화 라이브러리의 같은 컬렉션 작품도   // ★ (2026-12-11 13:47, 523차 펜닐 제보 '시리즈 쪽이 자동으로 갱신되지 않고 다른 작품을 눌러야 갱신') 같은 컬렉션의 옛 기록 작품들을 한 번에 채움 — MediaNet::collFill 주석
                     $mrR = MediaNet::related($ml, $mrSets, (int)$mlLib['id'], $mrKey);   // ★ (2026-12-11 13:59, 524차) 모든 라이브러리
                     $mrRows = [];
-                    if (!empty($mrR['s'])) $mrRows[] = ['kind' => 's', 'name' => $mrR['s']['name'], 'n' => count($mrR['s']['keys']), 'items' => $mrCards($mrR['s']['keys'], 20, true)];
-                    foreach ((array)($mrR['a'] ?? []) as $mrA) $mrRows[] = ['kind' => 'a', 'name' => $mrA['name'], 'img' => $mrA['img'], 'n' => count($mrA['keys']), 'items' => $mrCards($mrA['keys'], 20, false)];
-                    foreach (['st', 'lb'] as $mrK) if (!empty($mrR[$mrK])) $mrRows[] = ['kind' => $mrK, 'name' => $mrR[$mrK]['name'], 'n' => count($mrR[$mrK]['keys']), 'items' => $mrCards($mrR[$mrK]['keys'], 20, false)];
+                    // ★ (2026-12-15 14:46, 609차 펜닐 제보·화면 '작품 상세 배우 출연 작품에 같은 작품인데 회차대로 나옴') 줄마다 20편 → 120편(화면이 회차를 묶은 뒤 20장까지 — 묶으면 장 수가 줄어서)
+                    if (!empty($mrR['s'])) $mrRows[] = ['kind' => 's', 'name' => $mrR['s']['name'], 'n' => count($mrR['s']['keys']), 'items' => $mrCards($mrR['s']['keys'], 120, true)];
+                    foreach ((array)($mrR['a'] ?? []) as $mrA) $mrRows[] = ['kind' => 'a', 'name' => $mrA['name'], 'img' => $mrA['img'], 'n' => count($mrA['keys']), 'items' => $mrCards($mrA['keys'], 120, false)];
+                    foreach (['st', 'lb'] as $mrK) if (!empty($mrR[$mrK])) $mrRows[] = ['kind' => $mrK, 'name' => $mrR[$mrK]['name'], 'n' => count($mrR[$mrK]['keys']), 'items' => $mrCards($mrR[$mrK]['keys'], 120, false)];
                     $result['rows'] = $mrRows;
                     break;
                 }
@@ -17697,6 +17736,7 @@ try {
             if ($action === 'media_items') {
                 $mlU = $ml->userItems($mlLib);
                 if (in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) $mlU['items'] = MediaLibrary::applyFrames((int)$mlLib['id'], MediaNet::applyCached($mlLib, $mlU['items']));   // ★ (2026-12-08 01:01, 454차) 받아 둔 TMDB 포스터·제목(바깥 접속 없음) · ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면
+                if ((string)$mlLib['type'] === 'music') $mlU['items'] = MusicNet::applyCached($mlLib, $mlU['items']);   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 받아 둔 인터넷 앨범 그림(내 그림이 없을 때 카드가 씀)
                 if (in_array((string)$mlLib['type'], ['movie', 'home'], true)) $mlU['items'] = MediaNet::markEp($mlU['items']);   // ★ (2026-12-12 21:51, 559차 펜닐 요청 '드라마·애니·시리즈물 포스터 보기 개선' · 펜닐 결정: 시리즈 하나로 묶기) 회차 파일 표시(화면이 묶음)
                 $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type']],
                            'storage_id' => (int)$mlLib['storage_id'], 'items' => $mlU['items'], 'scanned_at' => $mlU['scanned_at'], 'truncated' => $mlU['truncated'],
@@ -17778,6 +17818,13 @@ try {
                     MediaNet::autoFill($ml, $mlLib);
                     exit;
                 }
+                break;
+            }
+            if ($action === 'media_tracks') {   // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') 라이브러리 화면 [재생]·[섞어 듣기] — 앨범 열쇠 순서대로 곡(볼 수 있는 것만, 곡 3000개까지)
+                if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+                if ((string)$mlLib['type'] !== 'music') { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                $mtK = is_array($input['keys'] ?? null) ? array_slice(array_values(array_filter($input['keys'], function ($k) { return is_string($k) && $k !== '' && strlen($k) <= 200; })), 0, 5000) : [];
+                $result = ['success' => true, 'storage_id' => (int)$mlLib['storage_id']] + $ml->albumTracks($mlLib, $mtK, 3000);   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) storage_id — 이어 듣기가 곡 주소를 만들 때
                 break;
             }
             if ($action === 'media_search') {   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 곡이 맞는 앨범 열쇠만(볼 수 있는 곡만)
@@ -17938,11 +17985,12 @@ try {
             $bgMl = new MediaLibrary($db, $storage, $auth);
             $bgMl->allowStale = true;   // 뒤에서 도는 동안 폴더는 다시 읽지 않음(목록은 화면·자동 다시 읽기가 맡음)
             $bgMl->allowEmpty = true;
+            $bgSec = (string)($input['sec'] ?? '') === 'music' ? 'music' : 'video';   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 음악 전체 받기는 따로(상태·갈래·자동)
             if ($action === 'media_net_bg_run') {
                 $bgShard = (int)($input['shard'] ?? -1);
                 $bgGen = (int)($input['gen'] ?? 0);
-                $bgSt = MediaNet::bgState();
-                if (!$bgSt['run'] || $bgSt['gen'] !== $bgGen || $bgShard < 0 || $bgShard >= MediaNet::BG_SHARDS) { $result = ['success' => false, 'error' => 'stale']; break; }
+                $bgSt = MediaNet::bgState($bgSec);
+                if (!$bgSt['run'] || $bgSt['gen'] !== $bgGen || $bgShard < 0 || $bgShard >= MediaNet::bgShardsOf($bgSec)) { $result = ['success' => false, 'error' => 'stale']; break; }
                 ignore_user_abort(true);
                 @set_time_limit(0);
                 $bgResp = json_encode(['success' => true], JSON_UNESCAPED_UNICODE);
@@ -17955,27 +18003,37 @@ try {
                     echo $bgResp;
                     flush();
                 }
-                MediaNet::bgRun($bgMl, $bgShard, $bgGen);
+                MediaNet::bgRun($bgMl, $bgShard, $bgGen, $bgSec);
                 exit;
             }
             $bgOp = (string)($input['op'] ?? 'status');
-            if ($bgOp === 'start') $bgSt = MediaNet::bgStart();
-            elseif ($bgOp === 'stop') { MediaNet::bgStop(); $bgSt = MediaNet::bgState(); }
-            else $bgSt = MediaNet::bgState();
+            if ($bgOp === 'start') $bgSt = MediaNet::bgStart($bgSec);
+            elseif ($bgOp === 'refetch') {   // ★ (2026-12-15 15:54, 612차 펜닐 요청 '기존 것 연결 초기화 후 전체 다시 받기·신규 받기·잘못된 연결 다시 받기 같은 것 — 맞는 것 설명 추가와 단추 기능 개선, Plex·젤리핀 등 확인') 전체 다시 찾기 — 받는 중이면 하지 않음(받는 갈래는 시작할 때 목록을 정함)
+                if (MediaNet::bgAlive($bgSec) > 0) { $result = ['success' => false, 'error' => __('media_bg_busy', '받는 중에는 할 수 없습니다 — [멈춤] 뒤에 다시')]; break; }
+                $bgAged = MediaNet::refetchAll($bgMl, $bgSec);
+                $bgSt = MediaNet::bgStart($bgSec);
+            }
+            elseif ($bgOp === 'stop') { MediaNet::bgStop($bgSec); $bgSt = MediaNet::bgState($bgSec); }
+            else $bgSt = MediaNet::bgState($bgSec);
             // 남은 작품 — 라이브러리마다(받을 수 있는 영화·TV·홈 비디오만)
             @set_time_limit(60);
             $bgLibs = [];
             $bgLeft = 0;
             foreach ($bgMl->allLibs() as $bgL) {
-                if (!in_array((string)$bgL['type'], ['movie', 'tv', 'home'], true) || !MediaNet::canFill($bgL)) continue;
+                if ($bgSec === 'music' ? ((string)$bgL['type'] !== 'music' || !MusicNet::on()) : (!in_array((string)$bgL['type'], ['movie', 'tv', 'home'], true) || !MediaNet::canFill($bgL))) continue;   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선')
                 $bgN = MediaNet::leftCount($bgMl, $bgL, (int)$auth->getUserId());   // ★ (2026-12-09 07:36, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 30초 동안은 센 값
                 $bgLeft += $bgN;
                 $bgLibs[] = ['id' => (int)$bgL['id'], 'name' => (string)$bgL['name'], 'src' => MediaNet::srcOf($bgL), 'left' => $bgN];
             }
             $bgDone = 0; $bgGot = 0;
-            foreach (MediaNet::bgShards() as $bgS) if ((int)($bgS['gen'] ?? -1) === $bgSt['gen']) { $bgDone += (int)($bgS['done'] ?? 0); $bgGot += (int)($bgS['got'] ?? 0); }
-            $result = ['success' => true, 'run' => $bgSt['run'], 'gen' => $bgSt['gen'], 'alive' => MediaNet::bgAlive(), 'shards' => MediaNet::BG_SHARDS,
+            foreach (MediaNet::bgShards($bgSec) as $bgS) if ((int)($bgS['gen'] ?? -1) === $bgSt['gen']) { $bgDone += (int)($bgS['done'] ?? 0); $bgGot += (int)($bgS['got'] ?? 0); }
+            $result = ['success' => true, 'run' => $bgSt['run'], 'gen' => $bgSt['gen'], 'alive' => MediaNet::bgAlive($bgSec), 'shards' => MediaNet::bgShardsOf($bgSec),
                        'left' => $bgLeft, 'done' => $bgDone, 'got' => $bgGot, 'libs' => $bgLibs, 'already' => !empty($bgSt['already'])];
+            // ★ (2026-12-15 14:51, 609차 펜닐 요청 '인터넷 전체 받기를 수동으로 눌러 주고 있는데 자동으로 안 되나' · 펜닐 결정: 하루 한 번 자동) auto: 켜짐 · due: 켜짐이고 돌고 있지 않고 남은 것이 있고 마지막 시작에서 24시간이 지남(관리자가 미디어 화면을 열 때 화면이 시작)
+            $result['auto'] = MediaNet::bgAutoOn($bgSec);
+            if ($bgSec === 'music') $result['on'] = MusicNet::on();   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 꺼져 있으면 화면이 '공통 설정에서 켜면'을 보임
+            if (isset($bgAged)) $result['aged'] = $bgAged;   // ★ (2026-12-15 15:54, 612차 펜닐 요청 '기존 것 연결 초기화 후 전체 다시 받기·신규 받기·잘못된 연결 다시 받기 같은 것 — 맞는 것 설명 추가와 단추 기능 개선, Plex·젤리핀 등 확인')
+            $result['due'] = $result['auto'] && $bgOp === 'status' && $result['alive'] === 0 && $bgLeft > 0 && time() - (int)$bgSt['started'] >= 86400;
             break;
 
         case 'media_frame_set':
@@ -18320,6 +18378,7 @@ try {
                 $mntP = array_map(function ($x) { return ['name' => (string)$x[0], 'ok' => (bool)$x[1], 'why' => (string)$x[2]]; }, $mntR['parts']);
                 $result = ['success' => (bool)$mntR['ok'], 'parts' => $mntP];
                 if ($mntR['ok']) $result['cleared'] = MusicNet::clearMisses();   // ★ (2026-12-08 23:55, 486차) 세 곳 모두 되면 못 찾음 기록 지움
+                if ($mntR['ok']) { $mntW = array_filter($mntP, function ($x) { return !$x['ok']; }); if ($mntW) $result['warn'] = implode(' · ', array_map(function ($x) { return $x['name'] . ' ✗ ' . $x['why']; }, $mntW)); }   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 세 곳은 되고 가수 사진(Deezer)만 안 될 때 — 알림에 덧붙임
                 if (!$mntR['ok']) $result['error'] = implode(' · ', array_map(function ($x) { return $x['name'] . ' ' . ($x['ok'] ? '✓' : '✗ ' . $x['why']); }, $mntP));
                 break;
             }
@@ -18330,6 +18389,7 @@ try {
             }
             $mntR = MediaNet::mtTest();
             $result = $mntR['ok'] ? ['success' => true, 'providers' => (int)$mntR['n'], 'cleared' => MediaNet::clearMisses('mt')] : ['success' => false, 'error' => (string)$mntR['error']];   // ★ (2026-12-08 23:55, 486차) 성공하면 못 찾음 기록 지움
+            if ($mntR['ok']) $result['r18'] = (string)($mntR['r18'] ?? 'off');   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀) R18.dev 도 됐는지
             break;
 
         case 'media_net_env':   // ★ (2026-12-08 23:21, 485차 펜닐 요청 '사용자 환경에 맞게 설정할수 있는것 라이브러리 관리에 표시') 설정 도우미 — 이 서버 정보(실제 관리자, POST)
@@ -18353,6 +18413,7 @@ try {
         case 'mu_net_artist':
         case 'mu_net_cover':
         case 'mu_net_lyrics':
+        case 'mu_net_artimg':   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진(Deezer — 받아 둔 것, 없으면 켜져 있을 때 한 번 받아 둠). 가수 정보와 같은 확인(그 가수의 앨범을 볼 수 있어야)
         case 'mu_net_track':   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 재생 중인 곡의 인터넷 정보(MusicBrainz 녹음 — 원래 앨범·발매일·종류·장르·그림)
             $auth->requireLogin();
             session_write_close();
@@ -18362,15 +18423,25 @@ try {
             $ml->allowEmpty = true;   // 목록 캐시가 없으면 여기서 라이브러리를 읽지 않음(465차 그림 요청과 같은 까닭)
             $mnLib = $mnOk ? $ml->getLib((int)($_GET['lib'] ?? 0)) : null;
             if ($mnLib && ((string)($mnLib['type'] ?? '') !== 'music' || !$ml->canSeeLib($mnLib))) $mnLib = null;
-            if ($action === 'mu_net_artist') {
+            if ($action === 'mu_net_artist' || $action === 'mu_net_artimg') {
                 $mnName = trim((string)($_GET['name'] ?? ''));
                 $mnSeen = false;
                 if ($mnLib && $mnName !== '' && mb_strlen($mnName) <= 200) {   // 볼 수 있는 앨범 가운데 이 가수가 있어야
                     $mnN = MusicNet::norm($mnName);
                     foreach ($ml->userItems($mnLib)['items'] as $it) { if (empty($it['various']) && MusicNet::norm((string)($it['artist'] ?? '')) === $mnN) { $mnSeen = true; break; } }
                 }
+                if ($action === 'mu_net_artimg') {   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 
+                    if ($mnSeen && MusicNet::serveArtist((int)$mnLib['id'], $mnName)) exit;
+                    http_response_code(404);
+                    header('Content-Type: text/plain; charset=utf-8');
+                    echo 'not found';
+                    exit;
+                }
                 $mnR = $mnSeen ? MusicNet::artist($mnLib, $mnName) : null;
                 $result = ['success' => true, 'on' => MusicNet::on(), 'info' => ($mnR && !empty($mnR['ok'])) ? $mnR['d'] : null];
+                $mnP = $mnSeen ? MusicNet::artistPic($mnLib, $mnName) : null;   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') MusicBrainz 다음에(그 이름으로도 찾게)
+                $result['pic'] = ($mnP && !empty($mnP['ok']) && MusicNet::picOk((string)($mnP['d']['pic'] ?? ''))) ? 'api.php?action=mu_net_artimg&lib=' . (int)$mnLib['id'] . '&name=' . rawurlencode($mnName) . '&v=' . substr(sha1((string)$mnP['d']['pic']), 0, 8) : null;
+                if ($mnSeen && $auth->isAdmin()) { $result['pst'] = MusicNet::picState((int)$mnLib['id'], $mnName); $result['pid'] = $mnP && !empty($mnP['ok']) ? (int)($mnP['d']['id'] ?? 0) : 0; $result['dz'] = MusicNet::dzOn(); }   // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) 관리자 — 사진 상태·Deezer 번호(고치기 창)
                 break;
             }
             $mnKey = (string)($_GET['key'] ?? '');
@@ -18395,8 +18466,10 @@ try {
                 $mnR = MusicNet::album($mnLib, $mnAl);
                 $mnD = ($mnR && !empty($mnR['ok'])) ? $mnR['d'] : null;
                 if ($mnD && !empty($mnD['rgid'])) $mnD['cover'] = 'api.php?action=mu_net_cover&lib=' . (int)$mnLib['id'] . '&key=' . $mnKey . '&v=' . substr((string)$mnD['rgid'], 0, 8);
+                $mnRg = $mnD ? (string)($mnD['rgid'] ?? '') : '';
                 if ($mnD) unset($mnD['rgid']);
                 $result = ['success' => true, 'on' => MusicNet::on(), 'info' => $mnD];
+                if ($auth->isAdmin()) { $result['st'] = MusicNet::albumState((int)$mnLib['id'], $mnKey); $result['rg'] = $mnRg; $result['miss'] = $mnR === null ? 'none' : (empty($mnR['ok']) ? (!empty($mnR['err']) ? 'err' : 'miss') : ''); }   // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행) 관리자 — 연결 상태·MusicBrainz 번호(연결 창)
                 break;
             }
             // mu_net_lyrics · mu_net_track — 이 앨범의 볼 수 있는 곡이어야(상세가 이미 거름)
@@ -18432,6 +18505,87 @@ try {
             }
             if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
             $result = $ml->saveAlbumArt($muLib, (string)($muIn['key'] ?? ''), (string)($muIn['kind'] ?? ''), (string)($muIn['path'] ?? ''));
+            break;
+
+        // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행)
+        //   음악 앨범 인터넷 정보 연결 — 실제 관리자만(그림 고르기와 같음). mu_net_find(GET — MusicBrainz 앨범 찾기) · mu_net_link(POST — mode rg/off/auto)
+        // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기)
+        //   가수 사진 — 실제 관리자만. mu_net_pfind(GET — Deezer 가수 찾기) · mu_net_plink(POST — mode id/off/auto) · mu_net_pthumb(GET — 후보 그림, Deezer 그림 서버 주소만)
+        case 'mu_net_pfind':
+        case 'mu_net_plink':
+        case 'mu_net_pthumb':
+            $auth->requireRealAdmin();
+            session_write_close();
+            if ($action === 'mu_net_pthumb') {
+                if (MusicNet::servePic((string)($_GET['u'] ?? ''))) exit;
+                http_response_code(404);
+                header('Content-Type: text/plain; charset=utf-8');
+                echo 'not found';
+                exit;
+            }
+            $ml = new MediaLibrary($db, $storage, $auth);
+            $ml->allowStale = true;
+            $ml->allowEmpty = true;
+            $muIn = $action === 'mu_net_plink' ? (is_array($input) ? $input : []) : $_GET;
+            $muLib = $ml->getLib((int)($muIn['lib'] ?? 0));
+            if (!$muLib || ($muLib['type'] ?? '') !== 'music') { $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')]; break; }
+            $muName = trim((string)($muIn['name'] ?? ''));
+            $muSeen = false;
+            if ($muName !== '' && mb_strlen($muName) <= 200) { $muN = MusicNet::norm($muName); foreach ($ml->userItems($muLib)['items'] as $muIt) { if (empty($muIt['various']) && MusicNet::norm((string)($muIt['artist'] ?? '')) === $muN) { $muSeen = true; break; } } }
+            if (!$muSeen) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+            if ($action === 'mu_net_pfind') {
+                if (!MusicNet::dzOn()) { $result = ['success' => false, 'error' => __('mu_pk_off', '가수 사진(Deezer)이 꺼져 있습니다 — 공통 설정에서 켜면 찾을 수 있습니다')]; break; }
+                $muR = MusicNet::findPics(mb_substr((string)($muIn['q'] ?? ''), 0, 200));
+                if ($muR === null) { $result = ['success' => false, 'error' => __('media_edit_neterr2', '정보처에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.')]; break; }
+                foreach ($muR as &$muX) $muX['thumb'] = 'api.php?action=mu_net_pthumb&u=' . rawurlencode($muX['pic']);
+                unset($muX);
+                $result = ['success' => true, 'items' => $muR];
+                break;
+            }
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $muMode = (string)($muIn['mode'] ?? '');
+            if ($muMode === 'id' && !MusicNet::on()) { $result = ['success' => false, 'error' => __('mu_lk_netoff', '음악 인터넷 정보가 꺼져 있습니다 — 공통 설정에서 켜면 찾을 수 있습니다')]; break; }
+            $muR = MusicNet::picLink($muLib, $muName, $muMode, (int)($muIn['id'] ?? 0));
+            if (empty($muR['ok'])) {
+                $muE = (string)($muR['error'] ?? '');
+                $result = ['success' => false, 'error' => $muE === 'net' ? __('media_edit_neterr2', '정보처에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.') : ($muE === 'nf' ? __('mu_pk_nf', 'Deezer 에서 그 가수의 사진을 찾지 못했습니다') : ($muE === 'id' ? __('mu_pk_badid', 'Deezer 가수 번호 모양이 아닙니다') : __('media_edit_fail', '저장하지 못했습니다.')))];
+                break;
+            }
+            foreach (glob((defined('DATA_PATH') ? DATA_PATH : (__DIR__ . '/data')) . '/media_meta/left_' . (int)$muLib['id'] . '_*.json') ?: [] as $muX) @unlink($muX);
+            $result = ['success' => true, 'st' => MusicNet::picState((int)$muLib['id'], $muName)];
+            break;
+
+        case 'mu_net_find':
+        case 'mu_net_link':
+            $auth->requireRealAdmin();
+            session_write_close();
+            $ml = new MediaLibrary($db, $storage, $auth);
+            $ml->allowStale = true;
+            $ml->allowEmpty = true;
+            $muIn = $action === 'mu_net_link' ? (is_array($input) ? $input : []) : $_GET;
+            $muLib = $ml->getLib((int)($muIn['lib'] ?? 0));
+            if (!$muLib || ($muLib['type'] ?? '') !== 'music') { $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')]; break; }
+            $muKey = (string)($muIn['key'] ?? '');
+            $muAl = preg_match('/^[0-9a-f]{16}$/', $muKey) ? $ml->detail($muLib, $muKey) : null;
+            if (!$muAl || ($muAl['kind'] ?? '') !== 'album') { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+            if ($action === 'mu_net_find') {
+                if (!MusicNet::on()) { $result = ['success' => false, 'error' => __('mu_lk_netoff', '음악 인터넷 정보가 꺼져 있습니다 — 공통 설정에서 켜면 찾을 수 있습니다')]; break; }
+                $muQ = mb_substr((string)($muIn['q'] ?? ''), 0, 200); $muA = mb_substr((string)($muIn['a'] ?? ''), 0, 200);
+                $muR = MusicNet::findAlbums($muQ, $muA);
+                $result = $muR === null ? ['success' => false, 'error' => __('media_edit_neterr2', '정보처에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.')] : ['success' => true, 'items' => $muR];
+                break;
+            }
+            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            $muMode = (string)($muIn['mode'] ?? '');
+            if ($muMode === 'rg' && !MusicNet::on()) { $result = ['success' => false, 'error' => __('mu_lk_netoff', '음악 인터넷 정보가 꺼져 있습니다 — 공통 설정에서 켜면 찾을 수 있습니다')]; break; }
+            $muR = MusicNet::albumLink($muLib, $muAl, $muMode, (string)($muIn['id'] ?? ''));
+            if (empty($muR['ok'])) {
+                $muE = (string)($muR['error'] ?? '');
+                $result = ['success' => false, 'error' => $muE === 'net' ? __('media_edit_neterr2', '정보처에 접속하지 못했습니다. 잠시 뒤 다시 해 주세요.') : ($muE === 'nf' ? __('mu_lk_nf', '그 번호의 앨범을 MusicBrainz 에서 찾지 못했습니다') : ($muE === 'id' ? __('mu_lk_badid', 'MusicBrainz 앨범 번호 모양이 아닙니다') : __('media_edit_fail', '저장하지 못했습니다.')))];
+                break;
+            }
+            foreach (glob((defined('DATA_PATH') ? DATA_PATH : (__DIR__ . '/data')) . '/media_meta/left_' . (int)$muLib['id'] . '_*.json') ?: [] as $muX) @unlink($muX);   // 받을 앨범 수를 바로 다시 셈
+            $result = ['success' => true, 'st' => MusicNet::albumState((int)$muLib['id'], $muKey)];
             break;
 
         case 'media_lib_save':
@@ -18878,9 +19032,11 @@ try {
             }
             
             // 폴더별 권한 필터링 (검색 결과에서 접근 불가 폴더 제외 - 관리자 포함)
-            $searchResults = array_filter($searchResults, function($item) use ($storage, $_srPath) {
+            $_vbc = [];
+            $searchResults = array_filter($searchResults, function($item) use ($storage, $_srPath, &$_vbc) {
                 $sid = (int)($item['storage_id'] ?? 0);
                 $filepath = $_srPath($item);
+                if (fsVaultInternalPath($storage, $sid, (string)$filepath, $_vbc)) return false;   // ★ (2026-12-15 00:23, 594차 펜닐 제보 'E2E 암호화 폴더가 이상하게 보임' — 점검 중 재현) 보관함 암호 파일 원본·조각 폴더는 검색에서 뺌(보관함 목록처럼)
                 $dirPath = dirname($filepath);
                 if ($dirPath !== '.' && $dirPath !== '' && !$storage->checkFolderPermission($sid, $dirPath)) return false;
                 // ★ (2026-11-01 01:50, 36차 전체 점검) 폴더 항목은 그 폴더 자신의 '보기' 규칙도(옛 검색 _fsFilterSearchResults 35차와 같게) — 화면이 실제로 쓰는 이 검색에는 빠져 있어

@@ -25,6 +25,7 @@
         repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/>',
         lyrics: '<path d="M4 6h10M4 11h10M4 16h6"/><circle cx="18" cy="16" r="2.5"/><path d="M20.5 16V5l-3 1"/>',
         queue: '<path d="M4 6h12M4 11h12M4 16h8"/><path d="M17 14v6l4-3z" fill="currentColor"/>',
+        qadd: '<path d="M4 6h12M4 11h12M4 16h7"/><path d="M18 13v8M14 17h8"/>',   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 대기열에 추가
         vol: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>',
         mute: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/>',
         disc: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/>',
@@ -55,15 +56,17 @@
     //   곡 안 그림은 audio_cover(서버가 MP3 만 지원 — 그 밖의 형식은 종전대로 폴더 그림). 곡 그림이 없으면 서버가 404 → 아래 오류 처리가 data-fb(폴더 그림)로 바꿈
     const artPair = (c) => (c && c.audioCover ? [c.audioCover, c.cover || ''] : [(c && c.cover) || '', '']);
     function artTag(c, lazy) {
-        const [a, b] = artPair(c);
-        return a ? '<img data-mu="1"' + (lazy ? ' loading="lazy" decoding="async"' : '') + ' alt="" src="' + C.esc(a) + '"' + (b ? ' data-fb="' + C.esc(b) + '"' : '') + '>' : '';
+        // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 내 그림(곡 안 그림 → 폴더 그림)이 없거나 못 읽으면 받아 둔 인터넷 앨범 그림(c.web — 서버 목록의 wcov)을 마지막으로
+        const l = artPair(c).filter(Boolean);
+        if (c && c.web) l.push(c.web);
+        return l.length ? '<img data-mu="1"' + (lazy ? ' loading="lazy" decoding="async"' : '') + ' alt="" src="' + C.esc(l[0]) + '"' + (l[1] ? ' data-fb="' + C.esc(l[1]) + '"' : '') + (l[2] ? ' data-fb2="' + C.esc(l[2]) + '"' : '') + '>' : '';
     }
     // ★ (2026-12-08 08:36, 460차 펜닐 요청) 앨범 그림 — 관리자가 고른 것(art_i 그림 파일 · art_t 곡 안 그림)이 먼저, 없으면 종전(첫 곡 안 그림 → 폴더 그림)
     const albumCoverUrl = (sid, al, size) => (al && al.art_i ? C.thumbUrl(sid, al.art_i, size || 400) : coverUrl(sid, al, size));
     function albumPick(sid, al, size) {
         if (al && al.art_i) return { cover: C.thumbUrl(sid, al.art_i, size || 400), audioCover: '' };
         const t = al && (al.art_t || al.first);
-        return { cover: coverUrl(sid, al, size), audioCover: (t && AC_EXT.test(t)) ? audioCoverUrl(sid, t) : '' };
+        return { cover: coverUrl(sid, al, size), audioCover: (t && AC_EXT.test(t)) ? audioCoverUrl(sid, t) : '', web: (al && al.wcov) || '' };   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 인터넷 그림은 마지막(artTag)
     }
     function coverHtml(sid, al, cls, size) {
         const title = (al && al.title) || '';
@@ -73,7 +76,7 @@
             + '<span class="mu-ph">' + mi('note') + '</span></span>';
     }
     document.addEventListener('load', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mu) { const p = t.closest('.mu-cover'); if (p) p.classList.add('has-img'); } }, true);
-    document.addEventListener('error', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mu) { if (t.dataset.fb) { const f = t.dataset.fb; delete t.dataset.fb; t.src = f; } else t.remove(); } }, true);   // ★ (2026-12-07 23:12, 437차 펜닐 제보) 곡 그림이 없으면 폴더 그림으로
+    document.addEventListener('error', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mu) { if (t.dataset.fb) { const f = t.dataset.fb; delete t.dataset.fb; if (t.dataset.fb2) { t.dataset.fb = t.dataset.fb2; delete t.dataset.fb2; } t.src = f; } else t.remove(); } }, true);   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 다음 대안(fb2 — 인터넷 그림)까지   // ★ (2026-12-07 23:12, 437차 펜닐 제보) 곡 그림이 없으면 폴더 그림으로
 
     function albumCard(lib, sid, al) {
         return '<div class="mx-card mu-card"><a class="mu-cardlink" href="#/album/' + lib.id + '/' + encodeURIComponent(al.key) + '">' + coverHtml(sid, al)
@@ -81,8 +84,17 @@
             + '<span class="mx-cs">' + C.esc([artistName(al), al.year || ''].filter(Boolean).join(' · ')) + '</span></a>'
             + '<button type="button" class="mu-cardplay" data-mu-play-album="' + lib.id + '|' + C.esc(al.key) + '" aria-label="' + C.esc(C.T('mx_play') + ' ' + al.title) + '">' + mi('play') + '</button></div>';
     }
+    // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 그림 — 받아 둔 가수 사진(Deezer — 서버 목록의 wart)이 있으면 그것, 못 읽으면 종전(가장 최근 앨범 그림 → 인터넷 앨범 그림)
+    function artistPick(sid, ar, size) {
+        const p = albumPick(sid, ar.albums[0], size);
+        const ph = (ar.albums.find((a) => a.wart) || {}).wart || '';
+        return ph ? { audioCover: ph, cover: p.audioCover || p.cover || '', web: p.audioCover && p.cover ? p.cover : p.web } : p;
+    }
+    function artistCover(sid, ar, cls, size) {
+        return '<span class="mu-cover ' + cls + '" style="background:hsl(' + C.hue((ar.albums[0] && ar.albums[0].title) || '') + ' 32% 26%)">' + artTag(artistPick(sid, ar, size), true) + '<span class="mu-ph">' + mi('note') + '</span></span>';
+    }
     function artistCard(lib, sid, ar) {
-        return '<a class="mx-card mu-card mu-artist" href="#/artist/' + lib.id + '/' + encodeURIComponent(ar.name) + '">' + coverHtml(sid, ar.albums[0], 'round')
+        return '<a class="mx-card mu-card mu-artist" href="#/artist/' + lib.id + '/' + encodeURIComponent(ar.name) + '">' + artistCover(sid, ar, 'round')
             + '<span class="mx-ct" title="' + C.esc(ar.name) + '">' + C.esc(ar.name) + '</span>'
             + '<span class="mx-cs">' + C.esc(C.T('mu_albums_n', { n: ar.albums.length })) + '</span></a>';
     }
@@ -111,7 +123,11 @@
         const pref = C.store.get('lib' + id, {});
         // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 탭(folders)·폴더 보기 자리(fdir)
         const st = { fdir: '', tab: ['artists', 'folders'].includes(pref.tab) ? pref.tab : 'albums', sort: ['name', 'added', 'year', 'artist'].includes(pref.sort) ? pref.sort : 'name', q: '', shown: 0 };
-        main.innerHTML = '<div class="mx-top"><h1>' + C.esc(lib.name) + '</h1><span class="mx-sub" id="mx-count"></span></div>'
+        // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') 제목 줄에 [재생]·[섞어 듣기] — 지금 보이는 것(앨범 탭: 걸러진 앨범 전부 · 아티스트 탭: 그 가수들의 앨범 · 폴더 탭: 지금 폴더와 그 아래)
+        main.innerHTML = '<div class="mx-top"><h1>' + C.esc(lib.name) + '</h1><span class="mx-sub" id="mx-count"></span>'
+            // ★ (2026-12-15 10:27, 605차 펜닐 요청 '음악 폴더 재생·전체 재생 단추 디자인 개선' · 펜닐 결정: 글자 달린 알약 단추, 라이브러리 화면만) 아이콘만 있어 단추로 안 보였음 → 제목 아래 따로 한 줄, 파란 [▶ 전체 재생]·테두리 [섞기] (글자는 탭·찾기·폴더에 따라 labelPlay 가 바꿈)
+            + '<span class="mu-libacts"><button type="button" class="mx-btn primary mu-libbtn" data-mu-libplay="play">' + mi('play') + '<span data-mu-lplabel>' + C.esc(C.T('mu_play_all')) + '</span></button>'
+            + '<button type="button" class="mx-btn mu-libbtn" data-mu-libplay="shuffle" title="' + C.esc(C.T('mu_shuffle')) + '">' + mi('shuffle') + '<span>' + C.esc(C.T('mu_shuffle_s')) + '</span></button></span></div>'
             + (d.truncated ? '<div class="mx-note">' + C.esc(C.T('mx_truncated')) + '</div>' : '')
             + (d.scanning ? '<div class="mx-note">' + C.esc(C.T('mx_walking_note')) + ' <span data-scan-n="' + C.esc(String(id)) + '"></span></div>' : '')   // ★ (2026-12-07 17:57, 430차 펜닐 요청) · ★ (2026-12-07 22:41, 433차 펜닐 제보) 확인한 파일 수
             + '<div class="mx-tools">'
@@ -139,7 +155,7 @@
             const hit = st.hitQ === q ? st.hit : null;
             if (q) a = a.filter((al) => (hit && hit.has(al.key)) || (String(al.title || '') + ' ' + (al.artist || '') + ' ' + (al.year || '') + ' ' + (al.genre || '') + ' ' + (al.path || '')).toLowerCase().includes(q));
             a = a.slice();
-            if (st.sort === 'added') a.sort((x, y) => (y.mtime || 0) - (x.mtime || 0) || C.cmpText(x.title, y.title));
+            if (st.sort === 'added') a.sort((x, y) => (C.addedOf ? C.addedOf(y) - C.addedOf(x) : (y.mtime || 0) - (x.mtime || 0)) || C.cmpText(x.title, y.title));   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 공통 설정 › 홈 화면의 날짜 기준
             else if (st.sort === 'year') a.sort((x, y) => (y.year || 0) - (x.year || 0) || C.cmpText(x.title, y.title));
             else if (st.sort === 'artist') a.sort((x, y) => C.cmpText(artistName(x), artistName(y)) || (x.year || 0) - (y.year || 0) || C.cmpText(x.title, y.title));
             else a.sort((x, y) => C.cmpText(x.title, y.title));
@@ -156,6 +172,16 @@
             const more = $('#mx-more');
             if (more) more.hidden = st.shown >= list.length;
         };
+        // ★ (2026-12-15 10:27, 605차 펜닐 요청 '음악 폴더 재생·전체 재생 단추 디자인 개선' · 펜닐 결정: 글자 달린 알약 단추, 라이브러리 화면만) 단추 글자 — 앨범·아티스트 탭 '전체 재생'(찾는 중이면 '찾은 앨범 재생'), 폴더 탭은 맨 위가 아니면 '이 폴더 재생'. 틀 것이 없으면 단추 줄을 숨김
+        const labelPlay = () => {
+            const lb = main.querySelector('[data-mu-lplabel]'), box = main.querySelector('.mu-libacts');
+            if (!lb || !box) return;
+            let k = 'mu_play_all';
+            if (st.tab === 'folders') { const cs = body.querySelectorAll('.mx-crumbs button'); if (cs.length > 1 && cs[cs.length - 1].getAttribute('aria-current') === 'page') k = 'mu_play_folder'; }
+            else if (st.q.trim()) k = 'mu_play_found';
+            lb.textContent = C.T(k);
+            box.hidden = !list.length;
+        };
         const render = (keep) => {
             list = filtered();
             const want = keep ? st.shown : 0;
@@ -163,19 +189,47 @@
             $('#mx-count').textContent = st.tab === 'artists' ? C.T('mu_artists_n', { n: list.length }) : C.T('mu_albums_n', { n: list.length });
             $('#mx-sort').hidden = st.tab === 'artists';
             if (st.tab === 'folders') $('#mx-count').textContent = C.T('mu_albums_n', { n: list.length });
-            if (!list.length) { body.innerHTML = '<div class="mx-msg" style="flex:1">' + C.esc(C.T('mx_no_result')) + '</div>'; const mo = $('#mx-more'); if (mo) mo.hidden = true; return; }
+            if (!list.length) { body.innerHTML = '<div class="mx-msg" style="flex:1">' + C.esc(C.T('mx_no_result')) + '</div>'; const mo = $('#mx-more'); if (mo) mo.hidden = true; labelPlay(); return; }   // ★ (2026-12-15 10:27, 605차 펜닐 요청 '음악 폴더 재생·전체 재생 단추 디자인 개선' · 펜닐 결정: 글자 달린 알약 단추, 라이브러리 화면만) labelPlay
             if (st.tab === 'folders' && C.folderHtml) {   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 보기 — 앨범 폴더의 위 폴더(가수 폴더 등)를 따라 들어감
                 body.innerHTML = C.folderHtml(st, list, (al) => al.path || '', (al) => albumCard(lib, d.storage_id, al), 'mx-grid mu-grid', true, (al) => '#/album/' + lib.id + '/' + encodeURIComponent(al.key));   // ★ (2026-12-07 22:51, 434차 펜닐 제보) 모든 폴더를 타일로, 앨범 하나뿐인 폴더는 바로 앨범   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 앨범 자신의 폴더 기준(탐색기처럼 모든 폴더가 보이게)
                 const mo = $('#mx-more'); if (mo) mo.hidden = true;
+                labelPlay();   // ★ (2026-12-15 10:27, 605차 펜닐 요청 '음악 폴더 재생·전체 재생 단추 디자인 개선' · 펜닐 결정: 글자 달린 알약 단추, 라이브러리 화면만)
                 return;
             }
             body.innerHTML = '<div class="mx-grid mu-grid" id="mx-grid"></div>';
+            labelPlay();   // ★ (2026-12-15 10:27, 605차 펜닐 요청 '음악 폴더 재생·전체 재생 단추 디자인 개선' · 펜닐 결정: 글자 달린 알약 단추, 라이브러리 화면만)
             if (!$('#mx-more-wrap')) main.insertAdjacentHTML('beforeend', '<div class="mx-more-wrap" id="mx-more-wrap"><button type="button" class="mx-btn" id="mx-more">' + C.esc(C.T('mx_more')) + '</button></div>');
             appendMore(want);
             if (C.autoMore) C.autoMore(appendMore);   // ★ (2026-12-08 15:46, 479차 펜닐 요청) 스크롤하면 저절로(미디어와 같은 도우미)
         };
+        // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') 보이는 앨범 → 곡(서버 media_tracks, 곡 3000개까지). 섞기는 앨범 순서도 먼저 섞어 보내 3000곡을 넘는 라이브러리도 고르게
+        const libAlbums = () => {
+            if (st.tab === 'artists') { const out = []; list.forEach((ar) => ar.albums.forEach((al) => out.push(al))); return out; }
+            if (st.tab === 'folders') { const f = st.fdir || ''; return list.filter((al) => { const p = al.path || ''; return !f || p === f || p.indexOf(f + '/') === 0; }).sort((x, y) => C.cmpText(x.path || '', y.path || '')); }
+            return list;
+        };
+        const libPlay = async (shuf) => {
+            const als = libAlbums();
+            if (!als.length) return;
+            let keys = als.map((al) => al.key);
+            if (shuf) for (let i = keys.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [keys[i], keys[j]] = [keys[j], keys[i]]; }
+            keys = keys.slice(0, 5000);
+            const btns = main.querySelectorAll('[data-mu-libplay]');
+            btns.forEach((b) => { b.disabled = true; });
+            let r = null;
+            try { r = await C.api('media_tracks', { lib: id }, 'POST', { keys }); } catch (err) { r = null; }
+            btns.forEach((b) => { b.disabled = false; });
+            if (!r || !r.success) { C.toast((r && r.error) || C.T('mx_load_fail'), true); return; }
+            const tl = [];
+            (r.albums || []).forEach((al) => (al.tracks || []).forEach((t) => tl.push(trackObj(lib, d.storage_id, al, t))));
+            if (!tl.length) { C.toast(C.T('mx_load_fail'), true); return; }
+            P.playList(tl, shuf ? -1 : 0, { shuffle: shuf });
+            if (r.truncated) C.toast(C.T('mu_play_cut', { n: tl.length }));
+        };
         const savePref = () => C.store.set('lib' + id, { tab: st.tab, sort: st.sort });
         main.onclick = (e) => {
+            const lp = e.target.closest('[data-mu-libplay]');   // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가')
+            if (lp) { if (!lp.disabled) libPlay(lp.dataset.muLibplay === 'shuffle'); return; }
             const fd = e.target.closest('[data-fdir]');   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 들어가기·위치 줄
             if (fd) { st.fdir = fd.dataset.fdir; render(); const tl = $('.mx-tools'); if (tl && tl.getBoundingClientRect().top < 0) tl.scrollIntoView({ block: 'start' }); return; }
             const tb = e.target.closest('[data-tab]');
@@ -312,7 +366,11 @@
         h += '<div class="mu-body"><div class="mu-mainc">'
             + '<div class="mu-acts"><button type="button" class="mu-bigplay" data-mu-act="play" aria-label="' + C.esc(C.T('mx_play')) + '">' + mi('play') + '</button>'
             + '<button type="button" class="mu-iconbtn" data-mu-act="shuffle" aria-label="' + C.esc(C.T('mu_shuffle')) + '" title="' + C.esc(C.T('mu_shuffle')) + '">' + mi('shuffle') + '</button>'
+            // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 대기열에 추가 — 누르면 [다음에 재생]·[대기열 끝에 추가]
+            + '<span class="mu-qaddw"><button type="button" class="mu-iconbtn" data-mu-act="qadd" aria-haspopup="menu" aria-expanded="false" aria-label="' + C.esc(C.T('mu_qadd')) + '" title="' + C.esc(C.T('mu_qadd')) + '">' + mi('qadd') + '</button>'
+            + '<span class="mu-qmenu" role="menu" hidden><button type="button" role="menuitem" data-mu-act="qnext">' + C.esc(C.T('mu_qnext')) + '</button><button type="button" role="menuitem" data-mu-act="qend">' + C.esc(C.T('mu_qend')) + '</button></span></span>'
             + (C.S.isAdmin ? '<button type="button" class="mu-iconbtn" data-mu-act="art" aria-label="' + C.esc(C.T('mu_art')) + '" title="' + C.esc(C.T('mu_art')) + '">' + C.ico('imgedit') + '</button>' : '')   /* ★ (2026-12-08 14:35, 473차 펜닐 요청) 그림 → 그림+연필(바꾸기) */   // ★ (2026-12-08 08:36, 460차 펜닐 요청) 앨범 그림 고르기(관리자)
+            + (C.S.isAdmin ? '<button type="button" class="mu-iconbtn" data-mu-act="link" aria-label="' + C.esc(C.T('mu_lk_btn')) + '" title="' + C.esc(C.T('mu_lk_btn')) + '">' + C.ico('globe') + '</button>' : '')   // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행)
             + '</div>'   // ★ (2026-12-07 23:29, 441차 펜닐 요청) [폴더 열기] 없앰
             + '<div class="mu-tracks" role="table"><div class="mu-tr head" role="row"><span role="columnheader">#</span><span role="columnheader">' + C.esc(C.T('mu_col_title')) + '</span>'
             + '<span role="columnheader" class="mu-c-q">' + C.esc(C.T('mu_col_quality')) + '</span><span role="columnheader" class="mu-c-l">' + C.esc(C.T('mu_col_lyrics')) + '</span><span role="columnheader" class="mu-c-d">' + C.esc(C.T('mu_col_len')) + '</span></div>';
@@ -432,8 +490,12 @@
         main.onclick = (e) => {
             const a = e.target.closest('[data-mu-act]');
             if (a) {
+                const qa = a.dataset.muAct;   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 대기열에 추가 메뉴
+                if (qa === 'qadd') { const m = a.parentNode.querySelector('.mu-qmenu'); m.hidden = !m.hidden; a.setAttribute('aria-expanded', String(!m.hidden)); return; }
+                if (qa === 'qnext' || qa === 'qend') { const m = a.closest('.mu-qmenu'); m.hidden = true; m.parentNode.querySelector('[data-mu-act="qadd"]').setAttribute('aria-expanded', 'false'); const n = P.queueAdd(tracks.map((t) => trackObj(lib, sid, al, t)), qa === 'qnext'); C.toast(n ? C.T(qa === 'qnext' ? 'mu_qnext_ok' : 'mu_qend_ok', { n }) : C.T('mu_qfull', { n: P.QMAX })); return; }
                 if (a.dataset.muAct === 'play') playFrom(0, false); else if (a.dataset.muAct === 'shuffle') playFrom(-1, true);
                 else if (a.dataset.muAct === 'art') openArt(lib, sid, al, () => { headKey = '\u0000'; drawHead(P.cur()); });   // ★ (2026-12-08 08:36, 460차) 고르면 위쪽 그림도 바로
+                else if (a.dataset.muAct === 'link') openLink(lib, al);   // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행)
                 return;
             }
             const lb = e.target.closest('[data-mu-lyr]');   // ★ (2026-12-07 22:51, 434차 펜닐 제보) 가사 표시를 누르면 가사 창(재생은 그대로)
@@ -520,7 +582,18 @@
     async function netArtist(seq, lib, name) {
         let r = null;
         try { r = await C.api('mu_net_artist', { lib: lib.id, name }); } catch (e) { r = null; }
-        if (seq !== C.S.renderSeq || !r || !r.success || !r.info) return;
+        if (seq !== C.S.renderSeq || !r || !r.success) return;
+        if (r.pic) {   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 화면을 열어 처음 받은 가수 사진 — 위쪽 동그라미를 바꿈(이미 그 사진이면 그대로)
+            const hc = document.querySelector('.mu-head.artist .mu-headin .mu-cover');
+            const im = hc && hc.querySelector('img');
+            if (hc && (!im || im.getAttribute('src') !== r.pic)) {
+                if (im) { if (!im.dataset.fb) im.dataset.fb = im.getAttribute('src'); im.src = r.pic; }
+                else { hc.insertAdjacentHTML('afterbegin', '<img data-mu="1" alt="" src="' + C.esc(r.pic) + '">'); }
+            }
+            const hm = document.querySelector('.mu-head.artist .mu-hmeta');   // 사진 출처 — 가수 이름 아래 줄(정보 상자가 없어도)
+            if (hm && !hm.querySelector('.mu-picsrc')) hm.insertAdjacentHTML('beforeend', '<span class="mu-picsrc"> · ' + C.esc(C.T('mu_net_pic_src')) + '</span>');
+        }
+        if (!r.info) return;
         const d = r.info;
         const box = document.getElementById('mu-arnet');
         if (!box) return;
@@ -550,12 +623,13 @@
         const arFan = (ar.albums.find((a) => a.afanart) || {}).afanart || (ar.albums.length === 1 ? ar.albums[0].fanart || '' : '');   // ★ (2026-12-11 15:01, 529차 펜닐 요청 '음악에서도 상세에 미디어처럼 배경이 있었으면') 가수 폴더 배경 → (앨범 하나면) 앨범 배경
         main.innerHTML = '<section class="mu-head artist" style="--mu-h:' + h0 + '">' + bgTag(sid, arFan)
             + '<div class="mx-dtop"><button type="button" class="mx-btn" data-act="back">' + C.ico('back') + C.esc(lib.name) + '</button></div>'
-            + '<div class="mu-headin">' + coverHtml(sid, ar.albums[0], 'big round', 400)
+            + '<div class="mu-headin">' + artistCover(sid, ar, 'big round', 400)   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진')
             + '<div class="mu-hinfo"><span class="mu-kind">' + C.esc(C.T('mu_artist')) + '</span><h1>' + C.esc(ar.name) + '</h1>'
             + '<span class="mu-hmeta">' + C.esc([C.T('mu_albums_n', { n: ar.albums.length }), C.T('mu_tracks_n', { n: ar.tracks }), C.fmtSize(ar.size)].join(' · ')) + '</span></div></div></section>'
             + '<div class="mu-body"><div class="mu-mainc">'
             + '<div class="mu-acts"><button type="button" class="mu-bigplay" data-mu-act="play" aria-label="' + C.esc(C.T('mx_play')) + '">' + mi('play') + '</button>'
             + '<button type="button" class="mu-iconbtn" data-mu-act="shuffle" aria-label="' + C.esc(C.T('mu_shuffle')) + '" title="' + C.esc(C.T('mu_shuffle')) + '">' + mi('shuffle') + '</button>'
+            + (C.S.isAdmin ? '<button type="button" class="mu-iconbtn" data-mu-act="plink" aria-label="' + C.esc(C.T('mu_pk_btn')) + '" title="' + C.esc(C.T('mu_pk_btn')) + '">' + C.ico('globe') + '</button>' : '')   // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기)
             + '</div>'   // ★ (2026-12-08 13:32, 467차 펜닐 요청 — 웹하드로 넘어가는 단추 없앰) 가수 화면 [폴더 열기] 뺌
             + '<div id="mu-arnet"></div>'   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 아티스트 정보(MusicBrainz) — 받으면 채움
             + '<h2 class="mx-h2">' + C.esc(C.T('mu_albums')) + '</h2><div class="mx-grid mu-grid">' + ar.albums.map((a) => albumCard(lib, sid, a)).join('') + '</div>'
@@ -565,6 +639,7 @@
         main.onclick = async (e) => {
             const a = e.target.closest('[data-mu-act]');
             if (!a) return;
+            if (a.dataset.muAct === 'plink') { openPicLink(lib, ar.name); return; }   // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기) 재생 단추가 아님
             a.disabled = true;
             const list = [];
             // ★ (2026-12-06 18:41, 417차 재검토) 연결이 끊기면 단추가 눌린 채(disabled) 남고 오류만 났음(재현: 오프라인에서 누르기) — 끝나면 늘 되살리고 알림
@@ -603,6 +678,7 @@
     const P = {
         audio: null, list: [], order: [], pos: -1, loop: 'all', shuffle: false, vol: 0.8, ab: { a: null, b: null }, lyrics: null, lyricsFor: '', lyricsSynced: false,
         onChange: new Set(), failRun: 0, wasPlaying: false,
+        qDirty: false, restoreAt: 0, restoring: false,   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 대기열을 이 기기에 다시 적을 때 · 이어 듣기 위치(초)
         cur() { return this.pos >= 0 ? this.list[this.order[this.pos]] : null; }
     };
     function initPlayer() {
@@ -627,12 +703,23 @@
         a.addEventListener('error', () => {
             const c = P.cur();
             if (!c || !a.getAttribute('src')) return;
+            if (P.restoring) { restoreSkip(); return; }   // ★ (2026-12-15 11:21, 607차 펜닐 요청 '음악 — 이어서 재생' · 시험에서 확인) 이어 듣기로 올린 곡 파일이 없으면 알림 없이 다음 곡으로 멈춘 채 옮김(종전 처리는 다음 곡을 바로 틀어 열자마자 소리가 날 수 있었음)
             C.toast(C.T('mu_play_fail') + ' — ' + c.title, true);
             if (++P.failRun >= Math.min(P.list.length, 5)) { P.failRun = 0; return; }   // 연달아 못 열면 멈춤(끝없이 넘기지 않게)
             setTimeout(() => next(true), 800);
         });
         buildBar();
         bindMediaSession();
+        // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 이어 듣기 — 재생 위치를 5초마다·멈출 때·페이지를 떠날 때 이 기기에 적고, 다시 열면 지난 대기열을 그 곡·위치에서 멈춘 채 막대에 올림
+        let qtLast = 0;
+        a.addEventListener('timeupdate', () => { if (Date.now() - qtLast > 5000) { qtLast = Date.now(); saveQTime(); } });
+        a.addEventListener('pause', saveQTime);
+        a.addEventListener('loadedmetadata', applyRestore);
+        a.addEventListener('play', () => { P.restoring = false; applyRestore(); a.preload = 'auto'; });
+        window.addEventListener('pagehide', saveQTime);
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveQTime(); });
+        document.addEventListener('pointerdown', (e) => { if (e.target.closest('.mu-qaddw')) return; document.querySelectorAll('.mu-qmenu:not([hidden])').forEach((m) => { m.hidden = true; const b = m.parentNode.querySelector('[data-mu-act="qadd"]'); if (b) b.setAttribute('aria-expanded', 'false'); }); });
+        setTimeout(restoreQueue, 0);
     }
     function shuffledOrder(first) {
         const idx = P.list.map((_, i) => i).filter((i) => i !== first);
@@ -645,16 +732,19 @@
         if (!list.length) return;
         P.list = list.slice();
         if (opt.shuffle) { P.shuffle = true; lsSet('fap-shuffle', '1'); }
+        else if (P.shuffle) { P.shuffle = false; lsSet('fap-shuffle', '0'); }   // ★ (2026-12-15 14:47, 609차 펜닐 제보 '그냥 재생해도 랜덤 표시가 있어 — 플레이 방식 개선' · 펜닐 결정: [재생]=순서대로, [섞기]=섞어 — Apple Music·유튜브 뮤직 방식) — 섞기를 고르지 않은 재생([재생]·곡 누르기·카드 ▶·[전체 재생])은 섞기를 끄고 순서대로(종전: 막대 섞기가 켜져 있으면 [재생]도 섞였음)
         const first = start >= 0 ? start : (P.shuffle ? Math.floor(Math.random() * list.length) : 0);
         P.order = P.shuffle ? shuffledOrder(first) : P.list.map((_, i) => i);
         P.pos = P.order.indexOf(first);
         P.failRun = 0;
+        P.qDirty = true; P.restoreAt = 0; P.restoring = false;   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서)
         load(true);
     }
     function load(autoplay) {
         const c = P.cur();
         if (!c) return;
         const a = P.audio;
+        P.restoreAt = 0;   // ★ (2026-12-15 13:42, 608차 재검토 재현 — 607차 내 실수) 이어 듣기 위치는 그 곡에만 — 지난 곡 정보가 늦게 오는 사이 [다음]을 누르면 다음 곡이 지난 위치(0:10)부터 시작했음. 이어 듣기는 load 뒤에 다시 넣음
         P.ab = { a: null, b: null };
         rememberAlbum(c);   // ★ (2026-12-07 17:57, 430차 펜닐 요청)
         msMeta(c);   // 잠금 화면 정보를 재생보다 먼저(탐색기 음악 플레이어와 같은 순서 — 다른 탭에 잠금 화면을 뺏기지 않게)
@@ -664,6 +754,7 @@
         drawBar(true);
         loadLyrics(c);
         P.onChange.forEach((f) => { try { f(); } catch (e) {} });
+        if (P.qDirty) { P.qDirty = false; saveQueue(); } else saveQTime();   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서)
     }
     // ★ (2026-12-07 17:57, 430차 펜닐 요청) 최근 들은 앨범 — 이 기기(브라우저)에 사용자마다 20개까지. 음악 홈 첫 줄
     const recentKey = () => 'mu.recent.u' + ((window.MX && MX.uid) || 0);
@@ -676,7 +767,7 @@
             if (a[0] && String(a[0].lib) + '|' + a[0].key === id) return;
             a = a.filter((x) => x && String(x.lib) + '|' + x.key !== id);
             a.unshift(Object.assign({ lib: c.lib, sid: c.sid }, c.alc));
-            C.store.set(recentKey(), a.slice(0, 20));
+            C.store.set(recentKey(), a.slice(0, 30));   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 30개까지 남김(보이는 개수는 홈 화면 설정 — 10·20·30, 종전 20)
         } catch (e) {}
     }
     // ★ (2026-12-08 13:54, 469차 펜닐 제보) 최근 들은 앨범은 들은 때의 앨범 정보를 이 기기에 저장해 그대로 그려서, 앨범 그림을 바꿔도 옛 그림이 남았음(460차 '최근 들은 앨범도 바뀜'은 이 경로를 시험 안 함).
@@ -728,10 +819,10 @@
     function dropRecent(libId, key) {
         try { const a = C.store.get(recentKey(), []); if (Array.isArray(a)) C.store.set(recentKey(), a.filter((x) => !(x && String(x.lib) === String(libId) && x.key === key))); } catch (e) {}
     }
-    function recentRow(homeLibs) {
+    function recentRow(homeLibs, max) {
         let a = C.store.get(recentKey(), []);
         if (!Array.isArray(a)) return '';
-        a = a.filter((x) => x && x.key && C.libById(x.lib));   // 지금 볼 수 있는 라이브러리 것만
+        a = a.filter((x) => x && x.key && C.libById(x.lib)).slice(0, max > 0 ? max : 20);   // 지금 볼 수 있는 라이브러리 것만 · ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 개수
         if (!a.length) return '';
         const arts = {};   // 홈 응답의 라이브러리마다 '그림을 고른 앨범' — 그 라이브러리가 홈에 있으면 거기 없는 앨범은 자동(고른 것 없음)
         (Array.isArray(homeLibs) ? homeLibs : []).forEach((l) => { if (l && l.arts && typeof l.arts === 'object') arts[l.id] = l.arts; });
@@ -748,7 +839,8 @@
         if (!P.list.length) return;
         if (P.pos + 1 < P.order.length) { P.pos++; load(true); return; }
         if (P.loop === 'all' || !auto) {
-            if (P.shuffle) { P.order = shuffledOrder(-1); }
+            // ★ (2026-12-15 09:41, 603차 펜닐 요청 '음악 랜덤 재생 확인·개선') 한 바퀴 다 듣고 다시 섞을 때 방금 끝난 곡이 새 바퀴 첫 곡으로 또 나오던 것(곡 n개면 약 1/n — 재현 12곡 2만 번 중 1664번) → 첫 곡이 방금 곡이면 다른 자리와 맞바꿈(탐색기 음악 플레이어처럼 연달아 안 나옴)
+            if (P.shuffle) { P.qDirty = true; const last = P.order[P.pos]; P.order = shuffledOrder(-1); if (P.order.length > 1 && P.order[0] === last) { const j = 1 + Math.floor(Math.random() * (P.order.length - 1)); [P.order[0], P.order[j]] = [P.order[j], P.order[0]]; } }
             P.pos = 0; load(true); return;
         }
         P.audio.pause();   // 반복 끔 — 마지막 곡이 끝나면 멈춤
@@ -783,7 +875,118 @@
         if (P.list.length) { P.order = P.shuffle ? shuffledOrder(curIdx) : P.list.map((_, i) => i); P.pos = Math.max(0, P.order.indexOf(curIdx)); }
         drawBar();   // ★ (2026-12-06 18:32, 416차 펜닐 요청) 화면 알림 뺌(탐색기처럼)
         drawQueue();
+        saveQueue();   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 바뀐 순서를 이어 듣기에
     }
+    // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서)
+    //   대기열 편집 — 다음에 재생(지금 곡 바로 뒤)·끝에 추가·빼기(지금 곡은 못 뺌). 대기열은 QMAX 곡까지(라이브러리 [전체 재생]과 같은 상한)
+    const QMAX = 3000;
+    function queueAdd(list, asNext) {
+        if (!list || !list.length) return 0;
+        if (!P.list.length || P.pos < 0) { const l = list.slice(0, QMAX); playList(l, 0, {}); return l.length; }   // ★ (2026-12-15 14:47, 609차 펜닐 제보 '그냥 재생해도 랜덤 표시가 있어 — 플레이 방식 개선' · 펜닐 결정: [재생]=순서대로, [섞기]=섞어 — Apple Music·유튜브 뮤직 방식) 빈 대기열에 넣으면 첫 곡부터 순서대로
+        const room = QMAX - P.list.length;
+        if (room <= 0) return 0;
+        const add = list.slice(0, room);
+        // 다음에 재생: 목록에서도 지금 곡 바로 뒤에 끼움(섞기를 끄면 목록 순서로 돌아가는데, 끝에 붙이면 '다음'이 맨 뒤로 갔음 — 시험에서 확인) · 끝에 추가: 목록·순서 모두 끝
+        const at = asNext ? P.order[P.pos] + 1 : P.list.length, n = add.length;
+        P.list.splice(at, 0, ...add);
+        P.order = P.order.map((x) => (x >= at ? x + n : x));
+        const idx = add.map((_, i) => at + i);
+        if (asNext) P.order.splice(P.pos + 1, 0, ...idx); else idx.forEach((i) => P.order.push(i));
+        queueChanged();
+        return add.length;
+    }
+    function queueRemove(qpos) {
+        if (!Number.isInteger(qpos) || qpos === P.pos || qpos < 0 || qpos >= P.order.length) return;
+        const li = P.order[qpos];
+        P.order.splice(qpos, 1);
+        if (qpos < P.pos) P.pos--;
+        P.list.splice(li, 1);
+        P.order = P.order.map((x) => (x > li ? x - 1 : x));
+        queueChanged();
+    }
+    function queueChanged() { drawBar(); drawQueue(); saveQueue(); }
+    //   이어 듣기 — 이 기기(브라우저)에 사용자마다. 곡 정보는 적지 않고 '라이브러리|앨범 열쇠'와 곡 경로만 → 다시 열 때 서버(media_tracks)에서 받아 맞춤(권한이 바뀌었거나 지워진 곡은 빠짐)
+    const qKey = () => 'mx.mu.queue.u' + ((window.MX && MX.uid) || 0);
+    const qtKey = () => 'mx.mu.qtime.u' + ((window.MX && MX.uid) || 0);
+    let qSig = '';
+    function saveQueue() {
+        if (!P.list.length || P.pos < 0) return;
+        const keys = [], kix = new Map();
+        const items = P.list.map((t) => { const k = t.lib + '|' + t.albumKey; let i = kix.get(k); if (i === undefined) { i = keys.length; keys.push(k); kix.set(k, i); } return [i, t.path]; });
+        qSig = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        try { localStorage.setItem(qKey(), JSON.stringify({ v: 1, sig: qSig, keys, items, order: P.order })); }
+        catch (e) { qSig = ''; try { localStorage.removeItem(qKey()); localStorage.removeItem(qtKey()); } catch (e2) {} return; }   // 저장 칸이 모자라면 옛 대기열도 지움(엉뚱한 곡으로 이어지지 않게)
+        saveQTime();
+    }
+    function saveQTime() {
+        if (!qSig || P.pos < 0 || P.restoreAt > 0) return;   // 이어 듣기 위치를 아직 맞추기 전이면 0초로 덮어쓰지 않음
+        try { localStorage.setItem(qtKey(), JSON.stringify({ sig: qSig, pos: P.pos, t: Math.floor((P.audio && P.audio.currentTime) || 0) })); } catch (e) {}
+    }
+    function applyRestore() {
+        const a = P.audio, t = P.restoreAt;
+        if (!(t > 0) || !isFinite(a.duration) || !(a.duration > 0)) return;
+        P.restoreAt = 0;
+        try { a.currentTime = Math.min(t, Math.max(0, a.duration - 1)); } catch (e) {}
+        drawTime();
+    }
+    async function restoreQueue() {
+        let q = null, qt = null;
+        try { q = JSON.parse(localStorage.getItem(qKey()) || 'null'); qt = JSON.parse(localStorage.getItem(qtKey()) || 'null'); } catch (e) { return; }
+        if (!q || q.v !== 1 || !Array.isArray(q.keys) || !Array.isArray(q.items) || !Array.isArray(q.order) || !q.items.length) return;
+        const byLib = new Map();
+        q.keys.forEach((k) => { const s1 = String(k), j = s1.indexOf('|'); if (j < 1) return; const lb = s1.slice(0, j); if (!byLib.has(lb)) byLib.set(lb, []); byLib.get(lb).push(s1.slice(j + 1)); });
+        const found = new Map();
+        for (const [lb, keys] of byLib) {
+            let r = null;
+            try { r = await C.api('media_tracks', { lib: lb }, 'POST', { keys }); } catch (e) { r = null; }
+            if (!r || !r.success) continue;
+            const lo = C.libById(lb) || { id: Number(lb) };
+            (r.albums || []).forEach((al) => (al.tracks || []).forEach((t) => found.set(lb + '|' + al.key + '|' + t.path, trackObj(lo, r.storage_id, al, t))));
+        }
+        if (P.list.length) return;   // 받는 사이 다른 것을 틀었으면 그대로
+        const list = [], map = new Map();
+        q.items.forEach((it, i) => { if (!Array.isArray(it)) return; const o = found.get(String(q.keys[it[0]]) + '|' + it[1]); if (o) { map.set(i, list.length); list.push(o); } });
+        if (!list.length) return;
+        const seen = new Set(), order = [];
+        q.order.forEach((i) => { if (map.has(i) && !seen.has(map.get(i))) { seen.add(map.get(i)); order.push(map.get(i)); } });
+        list.forEach((_, i) => { if (!seen.has(i)) order.push(i); });
+        let pos = 0, t = 0;
+        if (qt && qt.sig === q.sig && Number.isInteger(qt.pos)) {
+            for (let k = qt.pos; k < q.order.length; k++) { if (map.has(q.order[k])) { pos = order.indexOf(map.get(q.order[k])); if (k === qt.pos) t = Math.max(0, Number(qt.t) || 0); break; } }
+        }
+        P.list = list; P.order = order; P.pos = Math.max(0, pos); P.failRun = 0;
+        qSig = q.sig;
+        P.audio.preload = 'metadata';   // 열자마자 곡 전체를 받지 않게(누르면 auto 로)
+        P.restoring = true;
+        P.qDirty = list.length !== q.items.length;   // 빠진 곡이 있으면 새로 적음
+        load(false);
+        P.restoreAt = t;   // ★ (2026-12-15 13:42, 608차 재검토 재현 — 607차 내 실수) load 가 지우므로 그 뒤에
+        if (t > 0) { try { localStorage.setItem(qtKey(), JSON.stringify({ sig: qSig, pos: P.pos, t: Math.floor(t) })); } catch (e) {} }   // 새로 적은 대기열에도 이어 들을 위치(곡을 안 틀고 닫아도)
+    }
+    function restoreSkip() {
+        if (++P.failRun >= Math.min(P.order.length, 5)) { P.failRun = 0; return; }
+        P.restoreAt = 0;
+        P.pos = (P.pos + 1) % P.order.length;
+        load(false);
+    }
+    // ★ (2026-12-15 14:50, 609차 펜닐 요청 '이어 듣기를 하다 보니 플레이어를 닫을 수 없네 — 닫을 수 있었으면')
+    //   닫기 — 멈추고 대기열·이어 듣기 기록을 지우고 막대를 숨김(다시 틀면 다시 나옴). 섞기·반복·음량 설정은 그대로
+    function closePlayer() {
+        const a = P.audio;
+        try { a.pause(); } catch (e) {}
+        P.list = []; P.order = []; P.pos = -1; P.restoreAt = 0; P.restoring = false; P.failRun = 0; P.qDirty = false; P.ab = { a: null, b: null };
+        a.removeAttribute('src');
+        try { a.load(); } catch (e) {}
+        qSig = '';
+        try { localStorage.removeItem(qKey()); localStorage.removeItem(qtKey()); } catch (e) {}
+        const q = $('#mu-queue'); if (q) q.hidden = true;
+        if (C.S.route && C.S.route.name === 'now') closeNow();
+        document.body.classList.remove('mu-on');
+        if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; } catch (e) {} }
+        P.onChange.forEach((f) => { try { f(); } catch (e) {} });
+    }
+    P.queueAdd = queueAdd;
+    P.QMAX = QMAX;
     // 구간 반복 — 단추 하나로 A 지정 → B 지정(반복 시작) → 해제. A 보다 앞(0.3초 안 포함)을 B 로 누르면 A 를 그 자리로(탐색기와 같음)
     function cycleAb() {
         const a = P.audio, t = a.currentTime;
@@ -812,19 +1015,21 @@
         el.id = 'mu-bar';
         el.setAttribute('aria-label', C.T('mu_player'));
         el.innerHTML = '<div class="mu-bprog" id="mu-bprog2"><span></span></div>'
-            + '<div class="mu-bl"><span class="mu-bcov" id="mu-bcov"></span><span class="mu-btxt"><b id="mu-btitle"></b><span id="mu-bartist"></span></span></div>'   // ★ (2026-12-07 23:40, 443차 펜닐 요청) 그림·제목은 눌리지 않음(보여 주기만) — 441차엔 누르면 가사 화면이었음. 가사는 오른쪽 가사 단추로
+            + '<div class="mu-bl"><span class="mu-bcov" id="mu-bcov"></span><span class="mu-btxt"><b id="mu-btitle"></b><span class="mu-bsub"><span class="mu-bpos" id="mu-bpos" hidden></span><span id="mu-bartist"></span></span></span></div>'   // ★ (2026-12-07 23:40, 443차 펜닐 요청) 그림·제목은 눌리지 않음(보여 주기만) — 441차엔 누르면 가사 화면이었음. 가사는 오른쪽 가사 단추로
             + '<div class="mu-bc"><div class="mu-bbtns">'
             + '<button type="button" class="mu-bb" data-mb="shuffle" id="mu-bshuf">' + mi('shuffle') + '</button>'
             + '<button type="button" class="mu-bb" data-mb="prev" aria-label="' + C.esc(C.T('mu_prev')) + '" title="' + C.esc(C.T('mu_prev')) + ' (Shift+←)">' + mi('prev') + '</button>'
             + '<button type="button" class="mu-bb mu-bplay" data-mb="toggle" id="mu-bplay">' + mi('play') + '</button>'
             + '<button type="button" class="mu-bb" data-mb="next" aria-label="' + C.esc(C.T('mu_next')) + '" title="' + C.esc(C.T('mu_next')) + ' (Shift+→)">' + mi('next') + '</button>'
-            + '<button type="button" class="mu-bb" data-mb="loop" id="mu-bloop">' + mi('repeat') + '<span class="mu-one">1</span></button></div>'
+            + '<button type="button" class="mu-bb" data-mb="loop" id="mu-bloop">' + mi('repeat') + '<span class="mu-one">1</span></button>'
+            + '<button type="button" class="mu-bb mu-bclose mu-bclose-m" data-mb="close" aria-label="' + C.esc(C.T('mu_close')) + '" title="' + C.esc(C.T('mu_close')) + '">' + mi('x') + '</button></div>'   // ★ (2026-12-15 14:47, 609차 펜닐 요청 '이어 듣기를 하다 보니 플레이어를 닫을 수 없네 — 닫을 수 있었으면') 휴대폰은 [다음] 옆(오른쪽 단추 묶음이 숨겨져서)
             + '<div class="mu-bseek"><span id="mu-tcur">0:00</span><span class="mu-range" id="mu-seek" role="slider" tabindex="0" aria-label="' + C.esc(C.T('mx_seek')) + '" title="' + C.esc(C.T('mx_seek')) + ' (←/→ 5s)"><span class="mu-rfill"></span><span class="mu-abband" hidden></span></span><span id="mu-tdur">0:00</span></div></div>'
             + '<div class="mu-br"><button type="button" class="mu-bb mu-txtb" data-mb="ab" id="mu-bab" title="' + C.esc(C.T('mu_ab')) + '">A-B</button>'
             + '<a class="mu-bb" href="#/now" id="mu-blyr" aria-label="' + C.esc(C.T('mu_lyrics')) + '" title="' + C.esc(C.T('mu_lyrics')) + ' (Ctrl+L)">' + mi('lyrics') + '</a>'
             + '<button type="button" class="mu-bb" data-mb="queue" id="mu-bq" aria-label="' + C.esc(C.T('mu_queue')) + '" title="' + C.esc(C.T('mu_queue')) + '">' + mi('queue') + '</button>'
             + '<span class="mu-bvol"><button type="button" class="mu-bb" data-mb="mute" id="mu-bmute" aria-label="' + C.esc(C.T('mx_mute')) + '" title="' + C.esc(C.T('mx_mute')) + ' (M) · ↑/↓">' + mi('vol') + '</button>'
-            + '<span class="mu-range vol" id="mu-vol" role="slider" tabindex="0" aria-label="' + C.esc(C.T('mx_volume')) + '" title="' + C.esc(C.T('mx_volume')) + ' (↑/↓ 5%)"><span class="mu-rfill"></span><span class="mu-voltip" id="mu-voltip" aria-hidden="true"></span></span></span></div>';
+            + '<span class="mu-range vol" id="mu-vol" role="slider" tabindex="0" aria-label="' + C.esc(C.T('mx_volume')) + '" title="' + C.esc(C.T('mx_volume')) + ' (↑/↓ 5%)"><span class="mu-rfill"></span><span class="mu-voltip" id="mu-voltip" aria-hidden="true"></span></span></span>'
+            + '<button type="button" class="mu-bb mu-bclose" data-mb="close" aria-label="' + C.esc(C.T('mu_close')) + '" title="' + C.esc(C.T('mu_close')) + '">' + mi('x') + '</button></div>';   // ★ (2026-12-15 14:50, 609차 펜닐 요청 '이어 듣기를 하다 보니 플레이어를 닫을 수 없네 — 닫을 수 있었으면') PC 는 오른쪽 끝
         document.body.appendChild(el);
         // 대기열 창은 막대 밖에(휴대폰 '지금 재생'에서는 막대를 숨기므로)
         const qe = document.createElement('div');
@@ -834,7 +1039,8 @@
         qe.setAttribute('role', 'dialog');
         qe.setAttribute('aria-label', C.T('mu_queue'));
         document.body.appendChild(qe);
-        qe.addEventListener('click', (e) => { const qi = e.target.closest('[data-q-pos]'); if (qi) { P.pos = Number(qi.dataset.qPos); load(true); drawQueue(); } });
+        qe.addEventListener('click', (e) => { const qd = e.target.closest('[data-q-del]'); if (qd) { e.stopPropagation(); queueRemove(Number(qd.dataset.qDel)); return; } });   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서)
+        qe.addEventListener('click', (e) => { if (e.target.closest('[data-q-del]')) return; const qi = e.target.closest('[data-q-pos]'); if (qi) { P.pos = Number(qi.dataset.qPos); load(true); drawQueue(); } });
         if (IS_IOS) el.classList.add('ios');
         el.addEventListener('click', (e) => {
             if (e.target.closest('#mu-blyr') && C.S.route && C.S.route.name === 'now') { e.preventDefault(); closeNow(); return; }
@@ -847,6 +1053,7 @@
                 if (k === 'toggle') toggle(); else if (k === 'next') next(false); else if (k === 'prev') prev();
                 else if (k === 'loop') cycleLoop(); else if (k === 'shuffle') toggleShuffle(); else if (k === 'ab') cycleAb();
                 else if (k === 'mute') toggleMute();
+                else if (k === 'close') closePlayer();   // ★ (2026-12-15 14:50, 609차 펜닐 요청 '이어 듣기를 하다 보니 플레이어를 닫을 수 없네 — 닫을 수 있었으면')
                 else if (k === 'queue') { const q = $('#mu-queue'); q.hidden = !q.hidden; if (!q.hidden) drawQueue(true); }
             }
         });
@@ -891,6 +1098,15 @@
             sh.setAttribute('aria-label', C.T(P.shuffle ? 'mu_shuffle_on' : 'mu_shuffle_off'));
             sh.title = C.T(P.shuffle ? 'mu_shuffle_on' : 'mu_shuffle_off') + ' (S)';
         });
+        // ★ (2026-12-15 11:08, 606차 펜닐 요청 '상세에서 랜덤 누르고 아래 다음 곡을 누르면 랜덤 불이 꺼짐 — 랜덤 중인지 구분이 어려움 · 아래 플레이어에 정보가 너무 없음(랜덤인지, 몇 번째인지)') 가수 앞에 섞기 표시(켜짐이면 파란 ⤮)와 대기열 몇 번째 / 몇 곡 — 휴대폰 막대는 섞기·반복 단추가 숨겨져 상태를 볼 곳이 없었음
+        const bp = $('#mu-bpos');
+        if (bp) {
+            const n = P.order.length, i = P.pos + 1;
+            bp.innerHTML = (P.shuffle ? mi('shuffle') : '') + (n > 1 ? '<span>' + i + '/' + n + '</span>' : '');
+            bp.classList.toggle('on', P.shuffle);
+            bp.hidden = !(P.shuffle || n > 1);
+            bp.title = C.T(P.shuffle ? 'mu_shuffle_on' : 'mu_shuffle_off') + (n > 1 ? ' · ' + C.T('mu_qpos', { i, n }) : '');
+        }
         ['#mu-bloop', '#mu-nloop'].forEach((s1) => {
             const lp = $(s1); if (!lp) return;
             lp.classList.toggle('on', P.loop !== 'none');
@@ -944,7 +1160,8 @@
         let h = '<div class="mu-qhead"><b>' + C.esc(C.T('mu_queue')) + '</b><span>' + C.esc(C.T('mu_tracks_n', { n: P.list.length })) + '</span></div><div class="mu-qlist">';
         P.order.forEach((li, i) => {
             const t = P.list[li];
-            h += '<button type="button" class="mu-qi' + (i === P.pos ? ' on' : '') + '" data-q-pos="' + i + '"><span class="mu-qn">' + (i === P.pos ? mi('play') : (i + 1)) + '</span><span class="mu-qt"><b>' + C.esc(t.title) + '</b><span>' + C.esc(t.artist + (t.album ? ' · ' + t.album : '')) + '</span></span></button>';
+            h += '<div class="mu-qrow"><button type="button" class="mu-qi' + (i === P.pos ? ' on' : '') + '" data-q-pos="' + i + '"><span class="mu-qn">' + (i === P.pos ? mi('play') : (i + 1)) + '</span><span class="mu-qt"><b>' + C.esc(t.title) + '</b><span>' + C.esc(t.artist + (t.album ? ' · ' + t.album : '')) + '</span></span></button>'
+                + (i === P.pos ? '' : '<button type="button" class="mu-qx" data-q-del="' + i + '" aria-label="' + C.esc(C.T('mu_qdel')) + '" title="' + C.esc(C.T('mu_qdel')) + '">' + mi('x') + '</button>') + '</div>';   // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 대기열에서 빼기(지금 곡 빼고)
         });
         q.innerHTML = h + '</div>';
         if (scroll) { const on = q.querySelector('.mu-qi.on'); if (on) on.scrollIntoView({ block: 'center' }); }
@@ -997,6 +1214,143 @@
         set('seekto', (d) => { if (d && isFinite(d.seekTime)) seek(d.seekTime); });
         set('seekbackward', (d) => seek(P.audio.currentTime - ((d && d.seekOffset) || 10)));
         set('seekforward', (d) => seek(P.audio.currentTime + ((d && d.seekOffset) || 10)));
+    }
+
+    // ★ (2026-12-15 21:18, 618차 펜닐 요청 '알아서 진행' — 가수 사진 고치기)
+    //   가수 사진 고치기 창(관리자) — 앨범 연결 창과 같은 모양: 지금 상태(자동·직접 고름·안 씀)와 지금 사진, [자동으로 다시 찾기]·[사진 안 씀 / 다시 씀],
+    //   이름으로 Deezer 가수 찾기 → 사진 후보(서버가 대신 받아 보냄) → [이것으로](그 가수 번호의 사진에 고정). 바꾸면 창은 그대로·뒤의 가수 화면 다시 그림·목록은 다음에 새로
+    async function openPicLink(lib, name) {
+        const L = { q: name, res: null, busy: 0, cur: null };
+        C.openModal(C.T('mu_pk_btn') + ' · ' + name, '<div class="mx-loading"><div class="mx-spin"></div></div>', 'mupic');
+        const load = async () => { try { L.cur = await C.api('mu_net_artist', { lib: lib.id, name }); } catch (e) { L.cur = null; } };
+        const draw = () => {
+            const body = document.getElementById('mx-modal-body');
+            if (!body || C.modalHidden()) return;
+            const r = L.cur || {}, st = r.pst || 'auto';
+            let h = '<div class="mx-field"><span class="mx-flabel">' + C.esc(C.T('mu_lk_now')) + ' <em class="mx-elst ' + st + '" title="' + C.esc(C.T('mu_pk_s_' + st + '_t')) + '">' + C.esc(C.T('mx_ed_l_s_' + st)) + '</em></span>';
+            if (st === 'off') h += '<p class="mx-hint">' + C.esc(C.T('mu_pk_offnow')) + '</p>';
+            else if (r.pic) h += '<div class="mu-pkcur"><img alt="" src="' + C.esc(r.pic) + '"><span>' + C.esc(C.T('mu_net_pic_src')) + (r.pid ? ' · <a href="https://www.deezer.com/artist/' + Number(r.pid) + '" target="_blank" rel="noopener noreferrer">Deezer ↗</a>' : '') + '</span></div>';
+            else h += '<p class="mx-hint">' + C.esc(C.T(r.dz === false ? 'mu_pk_off' : 'mu_pk_none')) + '</p>';
+            h += '<div class="mx-eact"><button type="button" class="mx-btn" data-pk="auto"' + (L.busy ? ' disabled' : '') + '>' + C.esc(C.T(st === 'off' ? 'mu_pk_onbtn' : 'mx_ed_l_auto')) + '</button>'
+                + (st === 'off' ? '' : '<button type="button" class="mx-btn" data-pk="off"' + (L.busy ? ' disabled' : '') + '>' + C.esc(C.T('mu_pk_offbtn')) + '</button>') + '</div></div>';
+            if (r.dz !== false) {
+                h += '<div class="mx-field"><label for="mu-pk-q">' + C.esc(C.T('mu_pk_q')) + '</label><div class="mx-elq noy"><input class="mx-input" id="mu-pk-q" data-pkq="1" maxlength="200" value="' + C.esc(L.q) + '">'
+                    + '<button type="button" class="mx-btn primary" data-pk="find"' + (L.busy ? ' disabled' : '') + '>' + C.esc(C.T(L.finding ? 'mx_ed_l_finding' : 'mx_ed_l_find')) + '</button></div>';
+                if (Array.isArray(L.res)) {
+                    if (!L.res.length) h += '<p class="mx-hint">' + C.esc(C.T('mu_pk_nores')) + '</p>';
+                    else h += '<div class="mu-pkres">' + L.res.map((x, i) => { const on = r.pid && x.id === r.pid && st !== 'off'; return '<button type="button" class="mu-pkc' + (on ? ' on' : '') + '" data-pk="pick" data-i="' + i + '"' + (L.busy || on ? ' disabled' : '') + ' title="' + C.esc(x.name + (x.fans ? ' · ' + C.T('mu_pk_fans', { n: Number(x.fans).toLocaleString() }) : '')) + '">'
+                        + '<img alt="" loading="lazy" src="' + C.esc(x.thumb) + '"><b>' + C.esc(x.name) + '</b><small>' + C.esc(on ? C.T('mx_ed_l_cur') : (x.fans ? C.T('mu_pk_fans', { n: Number(x.fans).toLocaleString() }) : '')) + '</small></button>'; }).join('') + '</div>';
+                }
+                h += '<span class="mx-hint">' + C.esc(C.T('mu_pk_hint')) + '</span></div>';
+            }
+            h += '<div class="mx-modal-foot"><button type="button" class="mx-btn" data-m="cancel">' + C.esc(C.T('mx_m_close')) + '</button></div>';
+            body.innerHTML = h;
+        };
+        const act = async (mode, id) => {
+            L.busy++; draw();
+            let res = null;
+            try { res = await C.api('mu_net_plink', {}, 'POST', { lib: lib.id, name, mode, id: id || 0 }); } catch (e) {}
+            L.busy = Math.max(0, L.busy - 1);
+            if (!res || !res.success) { C.toast((res && res.error) || C.T('mx_load_fail'), true); draw(); return; }
+            if (C.S.libData) delete C.S.libData[lib.id];
+            await load();
+            draw();
+            C.toast(C.T(mode === 'id' ? 'mx_ed_l_done' : (mode === 'off' ? 'mu_pk_offdone' : 'mx_ed_l_autodone')));
+            if (C.reroute) C.reroute();
+        };
+        await load();
+        draw();
+        const body = document.getElementById('mx-modal-body');
+        if (!body) return;
+        body.oninput = (e) => { if (e.target.closest('[data-pkq]')) L.q = e.target.value; };
+        body.onkeydown = (e) => { if (e.key === 'Enter' && e.target.closest('[data-pkq]')) { e.preventDefault(); const b = body.querySelector('[data-pk="find"]'); if (b && !b.disabled) b.click(); } };
+        body.onclick = async (e) => {
+            const b = e.target.closest('[data-pk]');
+            if (!b || b.disabled) return;
+            const k = b.dataset.pk;
+            if (k === 'auto' || k === 'off') { act(k); return; }
+            if (k === 'pick') { const x = (L.res || [])[Number(b.dataset.i)]; if (x) act('id', x.id); return; }
+            if (k === 'find') {
+                L.busy++; L.finding = true; draw();
+                let r = null;
+                try { r = await C.api('mu_net_pfind', { lib: lib.id, name, q: L.q }); } catch (x) {}
+                L.busy = Math.max(0, L.busy - 1); L.finding = false;
+                if (!r || !r.success) C.toast((r && r.error) || C.T('mx_load_fail'), true);
+                else L.res = r.items || [];
+                draw();
+            }
+        };
+    }
+
+    // ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행)
+    //   앨범 인터넷 정보 연결 창(관리자) — Plex '연결 고치기'·Jellyfin '확인'처럼: 지금 상태(자동·직접 고름·안 씀)와 연결된 MusicBrainz 앨범(↗),
+    //   [자동으로 다시 찾기]·[인터넷 정보 안 씀 / 다시 씀], 제목·가수로 찾아 [이것으로](그 앨범 번호에 고정 — 30일마다 다시 받을 때도 그 번호로). 주소·번호 붙여 넣기도.
+    //   바꾸면 창은 그대로(상태를 새로) · 뒤의 앨범 화면은 다시 그림 · 목록(앨범 카드의 인터넷 그림)은 다음에 새로
+    async function openLink(lib, al) {
+        const L = { q: al.title || '', a: al.various ? '' : (al.artist || ''), res: null, busy: 0, cur: null };
+        C.openModal(C.T('mu_lk_btn') + ' · ' + al.title, '<div class="mx-loading"><div class="mx-spin"></div></div>', 'mulink');
+        const load = async () => { try { L.cur = await C.api('mu_net_album', { lib: lib.id, key: al.key }); } catch (e) { L.cur = null; } };
+        const draw = () => {
+            const body = document.getElementById('mx-modal-body');
+            if (!body || C.modalHidden()) return;
+            const r = L.cur || {}, d = r.info || null, st = r.st || 'auto';
+            let h = '<div class="mx-field"><span class="mx-flabel">' + C.esc(C.T('mu_lk_now')) + ' <em class="mx-elst ' + st + '" title="' + C.esc(C.T('mx_ed_l_s_' + st + '_t', { p: 'MusicBrainz' })) + '">' + C.esc(C.T('mx_ed_l_s_' + st)) + '</em></span>';
+            if (r.on === false) h += '<p class="mx-hint">' + C.esc(C.T('mu_lk_netoff')) + '</p>';
+            else if (st === 'off') h += '<p class="mx-hint">' + C.esc(C.T('mx_ed_l_off')) + '</p>';
+            else if (d) h += '<div class="mu-lkcur"><b>' + C.esc(d.title || al.title) + '</b><span>' + C.esc([d.date, d.type ? trType(d.type) : '', d.label, d.country].filter(Boolean).join(' · ')) + '</span>'
+                + (r.rg ? '<a href="https://musicbrainz.org/release-group/' + encodeURIComponent(r.rg) + '" target="_blank" rel="noopener noreferrer">' + C.esc(C.T('mu_lk_mb')) + ' ↗</a>' : '') + '</div>';
+            else h += '<p class="mx-hint">' + C.esc(C.T(r.miss === 'err' ? 'mx_ed_l_st_err' : (r.miss === 'miss' ? 'mx_ed_l_st_miss' : 'mx_ed_l_st_none'))) + '</p>';
+            h += '<div class="mx-eact"><button type="button" class="mx-btn" data-lk="auto"' + (L.busy ? ' disabled' : '') + '>' + C.esc(C.T(st === 'off' ? 'mx_ed_l_onbtn' : 'mx_ed_l_auto')) + '</button>'
+                + (st === 'off' ? '' : '<button type="button" class="mx-btn" data-lk="off"' + (L.busy ? ' disabled' : '') + '>' + C.esc(C.T('mx_ed_l_offbtn')) + '</button>') + '</div></div>';
+            if (r.on !== false) {
+                h += '<div class="mx-field"><label for="mu-lk-q">' + C.esc(C.T('mu_lk_q')) + '</label><div class="mx-elq mu-lkq"><input class="mx-input" id="mu-lk-q" data-lkq="q" maxlength="200" value="' + C.esc(L.q) + '" placeholder="' + C.esc(C.T('mu_lk_q_ph')) + '">'
+                    + '<input class="mx-input" data-lkq="a" maxlength="200" value="' + C.esc(L.a) + '" placeholder="' + C.esc(C.T('mu_artist')) + '" aria-label="' + C.esc(C.T('mu_artist')) + '">'
+                    + '<button type="button" class="mx-btn primary" data-lk="find"' + (L.busy ? ' disabled' : '') + '>' + C.esc(C.T(L.finding ? 'mx_ed_l_finding' : 'mx_ed_l_find')) + '</button></div>';
+                if (Array.isArray(L.res)) {
+                    if (!L.res.length) h += '<p class="mx-hint">' + C.esc(C.T('mu_lk_none')) + '</p>';
+                    else h += '<div class="mu-lkres">' + L.res.map((x, i) => { const on = r.rg && x.id === r.rg; return '<div class="mu-lkrow' + (on ? ' on' : '') + '"><span><b>' + C.esc(x.title) + '</b><small>' + C.esc([x.artist, x.date, x.type ? trType(x.type) : ''].filter(Boolean).join(' · ')) + '</small>'
+                        + '<a href="https://musicbrainz.org/release-group/' + encodeURIComponent(x.id) + '" target="_blank" rel="noopener noreferrer" title="' + C.esc(C.T('mu_lk_mb')) + '">↗</a></span>'
+                        + '<button type="button" class="mx-btn" data-lk="pick" data-i="' + i + '"' + (L.busy || on ? ' disabled' : '') + '>' + C.esc(C.T(on ? 'mx_ed_l_cur' : 'mx_ed_l_pick')) + '</button></div>'; }).join('') + '</div>';
+                }
+                h += '<span class="mx-hint">' + C.esc(C.T('mu_lk_hint')) + '</span></div>';
+            }
+            h += '<div class="mx-modal-foot"><button type="button" class="mx-btn" data-m="cancel">' + C.esc(C.T('mx_m_close')) + '</button></div>';
+            body.innerHTML = h;
+        };
+        const act = async (mode, id) => {
+            L.busy++; draw();
+            let res = null;
+            try { res = await C.api('mu_net_link', {}, 'POST', { lib: lib.id, key: al.key, mode, id: id || '' }); } catch (e) {}
+            L.busy = Math.max(0, L.busy - 1);
+            if (!res || !res.success) { C.toast((res && res.error) || C.T('mx_load_fail'), true); draw(); return; }
+            if (C.S.libData) delete C.S.libData[lib.id];   // 목록의 인터넷 그림은 다음에 새로
+            await load();
+            draw();
+            C.toast(C.T(mode === 'rg' ? 'mx_ed_l_done' : (mode === 'off' ? 'mu_lk_offdone' : 'mx_ed_l_autodone')));
+            if (C.reroute) C.reroute();   // 뒤의 앨범 화면(정보·그림)을 새로
+        };
+        await load();
+        draw();
+        const body = document.getElementById('mx-modal-body');
+        if (!body) return;
+        body.oninput = (e) => { const t = e.target.closest('[data-lkq]'); if (t) L[t.dataset.lkq] = t.value; };
+        body.onkeydown = (e) => { if (e.key === 'Enter' && e.target.closest('[data-lkq]')) { e.preventDefault(); const b = body.querySelector('[data-lk="find"]'); if (b && !b.disabled) b.click(); } };
+        body.onclick = async (e) => {
+            const b = e.target.closest('[data-lk]');
+            if (!b || b.disabled) return;
+            const k = b.dataset.lk;
+            if (k === 'auto' || k === 'off') { act(k); return; }
+            if (k === 'pick') { const x = (L.res || [])[Number(b.dataset.i)]; if (x) act('rg', x.id); return; }
+            if (k === 'find') {
+                L.busy++; L.finding = true; draw();
+                let r = null;
+                try { r = await C.api('mu_net_find', { lib: lib.id, key: al.key, q: L.q, a: L.a }); } catch (x) {}
+                L.busy = Math.max(0, L.busy - 1); L.finding = false;
+                if (!r || !r.success) { C.toast((r && r.error) || C.T('mx_load_fail'), true); L.res = L.res || null; }
+                else L.res = r.items || [];
+                draw();
+            }
+        };
     }
 
     // ===== 가사(LRC 시간 맞춤 — 탐색기 _parseLrc 와 같은 규칙) =====

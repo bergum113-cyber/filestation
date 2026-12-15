@@ -61,6 +61,9 @@ class MediaNet {
         return is_array($s) ? $s : [];
     }
 
+    /** ★ (2026-12-15 14:51, 609차 펜닐 요청 '인터넷 전체 받기를 수동으로 눌러 주고 있는데 자동으로 안 되나' · 펜닐 결정: 하루 한 번 자동) 전체 받기 하루 한 번 자동 — 기본 켬 */
+    public static function bgAutoOn(string $sec = 'video'): bool { $s = self::settings(); $k = $sec === 'music' ? 'mu_bg_auto' : 'bg_auto'; return !array_key_exists($k, $s) || !empty($s[$k]); }   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 음악은 mu_bg_auto(따로)
+
     /** 화면(관리자)에 주는 모양 — 키 자체는 보내지 않음 */
     public static function publicSettings(): array {
         $s = self::settings();
@@ -68,7 +71,7 @@ class MediaNet {
         // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 주소는 관리자 화면에만 그대로(이 함수는 관리자 응답에만 쓰임), 토큰은 '있음'만
         return ['tmdb_set' => $k !== '', 'tmdb_tail' => $k !== '' ? substr($k, -4) : '',
                 'mt_url' => (string)($s['mt_url'] ?? ''), 'mt_token_set' => (string)($s['mt_token'] ?? '') !== '',
-                'mu_on' => !empty($s['mu_on']),
+                'mu_on' => !empty($s['mu_on']), 'mu_dz' => !array_key_exists('mu_dz', $s) || !empty($s['mu_dz']), 'r18_on' => !array_key_exists('r18_on', $s) || !empty($s['r18_on']),   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀)
                 'sk_url' => (string)($s['sk_url'] ?? ''), 'sk_key_set' => (string)($s['sk_key'] ?? '') !== ''];   // ★ (2026-12-12 10:34, 547차 펜닐 요청 '섞는 방식에 Shoko 도 쓸 수 있게') Shoko 주소(관리자 화면)·키는 '있음'만   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 인터넷 정보(MusicBrainz·LRCLIB) 켬
     }
 
@@ -123,7 +126,11 @@ class MediaNet {
             if ($sk === '') return ['success' => false, 'error' => __('media_net_sk_login', 'Shoko 에 로그인하지 못했습니다(주소·아이디·비밀번호 확인).')];
             $s['sk_key'] = $sk;
         }
-        if (array_key_exists('mu_on', $in)) $s['mu_on'] = !empty($in['mu_on']);   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 인터넷 정보 켬·끔
+        if (array_key_exists('mu_on', $in)) $s['mu_on'] = !empty($in['mu_on']);
+        if (array_key_exists('mu_bg_auto', $in)) $s['mu_bg_auto'] = !empty($in['mu_bg_auto']);
+        if (array_key_exists('mu_dz', $in)) $s['mu_dz'] = !empty($in['mu_dz']);   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진(Deezer) 켬·끔   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 음악 하루 한 번 자동
+        if (array_key_exists('bg_auto', $in)) $s['bg_auto'] = !empty($in['bg_auto']);   // ★ (2026-12-15 14:51, 609차 펜닐 요청 '인터넷 전체 받기를 수동으로 눌러 주고 있는데 자동으로 안 되나' · 펜닐 결정: 하루 한 번 자동)
+        if (array_key_exists('r18_on', $in)) $s['r18_on'] = !empty($in['r18_on']);   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀)   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 인터넷 정보 켬·끔
         if (!empty($in['mt_token_clear'])) unset($s['mt_token']);
         elseif (isset($in['mt_token']) && trim((string)$in['mt_token']) !== '') {
             $mt = trim((string)$in['mt_token']);
@@ -287,6 +294,47 @@ class MediaNet {
         self::writeBucket($f, $c);
         flock($lh, LOCK_UN);
         fclose($lh);
+    }
+    /** ★ (2026-12-15 15:54, 612차 펜닐 요청 '기존 것 연결 초기화 후 전체 다시 받기·신규 받기·잘못된 연결 다시 받기 같은 것 — 맞는 것 설명 추가와 단추 기능 개선, Plex·젤리핀 등 확인')
+     *  전체 다시 찾기 — 받아 둔 기록은 지우지 않고 받은 시각만 아주 옛날로(1) → 30일이 지난 것과 똑같이 '다시 받을 때'가 되어
+     *  제목으로 처음부터 다시 찾음(연결이 바뀔 수 있음 — Plex·Jellyfin '모든 정보 새로 고침'은 맞춘 작품을 유지해 다름). 다시 받을 때까지 보던 정보는 그대로,
+     *  직접 고른 연결(pin)·정보 고치기·인터넷 정보 안 씀은 다른 곳에 있어 그대로(받을 때 고른 작품으로 다시 받음). 돌린 기록 수 */
+    public static function storeAge(string $name): int {
+        self::storeMigrate($name);
+        $dir = self::storeDir($name);
+        if (!is_dir($dir)) return 0;
+        $n = 0;
+        for ($i = 0; $i < 256; $i++) {
+            $f = $dir . '/' . sprintf('%02x', $i) . '.json';
+            if (!is_file($f)) continue;
+            $lh = @fopen($f . '.lock', 'c');
+            if (!$lh) continue;
+            if (!flock($lh, LOCK_EX)) { fclose($lh); continue; }
+            unset(self::$idxMemo[$f]);
+            $c = self::loadIdx($f);
+            $ch = false;
+            foreach ($c as $k => $r) { if (is_array($r) && (int)($r['t'] ?? 0) > 1) { $c[$k]['t'] = 1; $ch = true; $n++; } }
+            if ($ch) self::writeBucket($f, $c);
+            unset(self::$idxMemo[$f]);
+            flock($lh, LOCK_UN);
+            fclose($lh);
+        }
+        return $n;
+    }
+    public static function refetchAll($ml, string $sec = 'video'): int {
+        $n = 0;
+        foreach ($ml->allLibs() as $l) {
+            if ($sec === 'music') {   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 음악 — 앨범·가수·곡 기록(mb_)
+                if ((string)($l['type'] ?? '') !== 'music' || !class_exists('MusicNet') || !MusicNet::on()) continue;
+                $n += self::storeAge('mb_' . (int)$l['id']);
+                foreach (glob(self::dataDir() . '/media_meta/left_' . (int)$l['id'] . '_*.json') ?: [] as $x) @unlink($x);
+                continue;
+            }
+            if (!in_array((string)($l['type'] ?? ''), ['movie', 'tv', 'home'], true) || !self::canFill($l)) continue;
+            foreach (['tmdb_', 'mt_', 'an_'] as $pf) $n += self::storeAge($pf . (int)$l['id']);
+            foreach (glob(self::dataDir() . '/media_meta/left_' . (int)$l['id'] . '_*.json') ?: [] as $x) @unlink($x);   // 남은 편수를 바로 다시 셈
+        }
+        return $n;
     }
     /** 라이브러리를 지울 때 — 옛 한 파일과 조각 모두 */
     public static function storeDrop(string $name): void {
@@ -457,7 +505,7 @@ class MediaNet {
         if ($src === 'both') {   // ★ (2026-12-09 00:27, 490차 펜닐 요청 '인터넷 정보가 하나씩만 선택 — 복수로도') 품번이 있으면 MetaTube 기록부터 — 받았으면 끝, 못 찾았으면 TMDB 기록을 봄
             if (self::mtOn() && empty($it['is_series']) && self::mtNum($it) !== '') {
                 $mrec = self::mtRec((int)$lib['id'], $key);   // ★ (2026-12-09 07:25, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 한 항목은 그 조각만
-                if ($due($mrec, false) || self::mtStale($it, $mrec)) return true;   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번이 바뀐 옛 기록도
+                if ($due($mrec, false) || self::mtStale($it, $mrec) || self::r18Miss($it, $mrec)) return true;   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀)   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번이 바뀐 옛 기록도
                 if (!empty($mrec['ok'])) return false;
             }
             if (!empty($it['nofold']) && empty($it['is_series'])) {   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번 폴더 안 품번 없는 파일(광고·샘플) — 인터넷 정보 없음. 옛 규칙으로 받아 둔 MetaTube 기록이 있으면 지우러 한 번
@@ -474,7 +522,7 @@ class MediaNet {
         $mt = $src === 'mt';
         if ($mt && !empty($it['is_series'])) return false;
         $tr = $mt ? self::mtRec((int)$lib['id'], $key) : self::tmRec((int)$lib['id'], $key);
-        if ($mt && self::mtStale($it, $tr)) return true;   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번이 바뀐 옛 기록
+        if ($mt && (self::mtStale($it, $tr) || self::r18Miss($it, $tr))) return true;   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀) r18Miss   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번이 바뀐 옛 기록
         if (!$mt && self::tmdbOn() && self::epWrong($lib, $it, $tr)) return true;   // ★ (2026-12-12 12:43, 550차) 회차 파일에 영화가 붙은 옛 기록
         if (!$mt && self::tmdbOn() && self::studioMiss($it, $tr)) return true;   // ★ (2026-12-12 21:51, 559차) 제작사 이름이 앞에 붙은 이름의 옛 못 찾음
         if (!$mt && self::tmdbOn() && self::dirMiss($lib, $it, $tr)) return true;   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요')
@@ -489,8 +537,11 @@ class MediaNet {
     //   (살아 있음 표시가 90초 넘게 그대로) 관리자가 미디어 화면을 열면 이어서 시작. 접속 실패가 나면 10초 쉬고 다음 작품
     // ===================================================================================
     const BG_SHARDS = 4;
-    private static function bgFile(): string { return self::dataDir() . '/media_meta/bgfill.json'; }
-    private static function bgShardFile(int $i): string { return self::dataDir() . '/media_meta/bgfill_s' . $i . '.json'; }
+    // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선')
+    //   음악 전체 받기는 따로(상태 bgfill_mu.json · 갈래 하나 bgfill_mu_s0.json — MusicBrainz 1초 1번이라 갈래를 늘려도 빨라지지 않음). 영상 쪽은 종전 그대로
+    private static function bgFile(string $sec = 'video'): string { return self::dataDir() . '/media_meta/bgfill' . ($sec === 'music' ? '_mu' : '') . '.json'; }
+    private static function bgShardFile(int $i, string $sec = 'video'): string { return self::dataDir() . '/media_meta/bgfill' . ($sec === 'music' ? '_mu' : '') . '_s' . $i . '.json'; }
+    public static function bgShardsOf(string $sec = 'video'): int { return $sec === 'music' ? 1 : self::BG_SHARDS; }
     private static function jsonRead(string $f): array { $c = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null; return is_array($c) ? $c : []; }
     private static function jsonWrite(string $f, array $c): void {
         $dir = dirname($f);
@@ -498,26 +549,26 @@ class MediaNet {
         $tmp = $f . '.tmp' . getmypid();
         if (@file_put_contents($tmp, json_encode($c, JSON_UNESCAPED_UNICODE)) === false || !@rename($tmp, $f)) { @unlink($f); if (!@rename($tmp, $f)) @unlink($tmp); }
     }
-    public static function bgState(): array { $s = self::jsonRead(self::bgFile()); return ['run' => !empty($s['run']), 'gen' => (int)($s['gen'] ?? 0), 'started' => (int)($s['started'] ?? 0)]; }
-    public static function bgShards(): array { $o = []; for ($i = 0; $i < self::BG_SHARDS; $i++) $o[$i] = self::jsonRead(self::bgShardFile($i)); return $o; }
+    public static function bgState(string $sec = 'video'): array { $s = self::jsonRead(self::bgFile($sec)); return ['run' => !empty($s['run']), 'gen' => (int)($s['gen'] ?? 0), 'started' => (int)($s['started'] ?? 0)]; }
+    public static function bgShards(string $sec = 'video'): array { $o = []; for ($i = 0; $i < self::bgShardsOf($sec); $i++) $o[$i] = self::jsonRead(self::bgShardFile($i, $sec)); return $o; }
     /** 지금 돌고 있는 갈래 수(살아 있음 표시가 90초 안) */
-    public static function bgAlive(): int {
-        $st = self::bgState();
+    public static function bgAlive(string $sec = 'video'): int {
+        $st = self::bgState($sec);
         if (!$st['run']) return 0;
         $n = 0;
-        foreach (self::bgShards() as $s) if ((int)($s['gen'] ?? -1) === $st['gen'] && empty($s['fin']) && time() - (int)($s['t'] ?? 0) < 90) $n++;
+        foreach (self::bgShards($sec) as $s) if ((int)($s['gen'] ?? -1) === $st['gen'] && empty($s['fin']) && time() - (int)($s['t'] ?? 0) < 90) $n++;
         return $n;
     }
     /** 시작(이미 돌고 있으면 그대로) — 새 차례 번호를 돌려줌 */
-    public static function bgStart(): array {
-        $st = self::bgState();
-        if (self::bgAlive() > 0) return $st + ['already' => true];
+    public static function bgStart(string $sec = 'video'): array {
+        $st = self::bgState($sec);
+        if (self::bgAlive($sec) > 0) return $st + ['already' => true];
         $st = ['run' => true, 'gen' => $st['gen'] + 1, 'started' => time()];
-        self::jsonWrite(self::bgFile(), $st);
-        for ($i = 0; $i < self::BG_SHARDS; $i++) @unlink(self::bgShardFile($i));
+        self::jsonWrite(self::bgFile($sec), $st);
+        for ($i = 0; $i < self::bgShardsOf($sec); $i++) @unlink(self::bgShardFile($i, $sec));
         return $st;
     }
-    public static function bgStop(): void { $st = self::bgState(); $st['run'] = false; self::jsonWrite(self::bgFile(), $st); }
+    public static function bgStop(string $sec = 'video'): void { $st = self::bgState($sec); $st['run'] = false; self::jsonWrite(self::bgFile($sec), $st); }
     /** 라이브러리의 받을 작품(NFO 없는·다시 물을 때가 된 것) 열쇠 */
     // ★ (2026-12-09 07:36, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 남은 편수 — 화면이 4~5초마다 묻는데 셀 때마다 라이브러리 전체(30만 편이면 4.1초)를 훑음. 라이브러리가 여러 개·수백만 편이면 한 번에 수십 초.
     //   → 30초 동안은 센 값을 다시 씀(사람마다 볼 수 있는 항목이 달라 사람·라이브러리마다 따로 둠: media_meta/left_<라이브러리>_<사람>.json)
@@ -530,6 +581,12 @@ class MediaNet {
         return $n;
     }
     public static function fillKeys($ml, array $lib): array {
+        if ((string)($lib['type'] ?? '') === 'music') {   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 음악 — 물을 때가 된 앨범(볼 수 있는 것만)
+            if (!class_exists('MusicNet') || !MusicNet::on()) return [];
+            $out = [];
+            foreach ($ml->userItems($lib)['items'] as $it) { $k = (string)($it['key'] ?? ''); if ($k !== '' && MusicNet::albumDue($lib, $it)) $out[] = $k; }
+            return $out;
+        }
         if (!in_array((string)($lib['type'] ?? ''), ['movie', 'tv', 'home'], true) || !self::canFill($lib)) return [];
         $nfo = [];
         foreach (($ml->scanned($lib)['items'] ?? []) as $x) if (!empty($x['nfo'])) $nfo[(string)($x['key'] ?? '')] = true;
@@ -547,17 +604,18 @@ class MediaNet {
         return is_array($r) && !empty($r['err']) && empty($r['ok']);
     }
     /** 한 갈래 돌리기(오래 걸림 — 응답을 먼저 보낸 뒤 부름) */
-    public static function bgRun($ml, int $shard, int $gen): void {
-        if ($shard < 0 || $shard >= self::BG_SHARDS) return;
-        $lh = @fopen(self::bgShardFile($shard) . '.lock', 'c');
+    public static function bgRun($ml, int $shard, int $gen, string $sec = 'video'): void {
+        if ($shard < 0 || $shard >= self::bgShardsOf($sec)) return;
+        $mu = $sec === 'music';   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 음악 라이브러리만(앨범 — MusicNet::album, 화면을 열 때와 같음)
+        $lh = @fopen(self::bgShardFile($shard, $sec) . '.lock', 'c');
         if (!$lh || !flock($lh, LOCK_EX | LOCK_NB)) { if ($lh) fclose($lh); return; }   // 같은 갈래가 이미 돌고 있음
         $done = 0; $got = 0; $lastHb = 0;
-        $hb = function (int $lib, bool $fin = false) use ($shard, $gen, &$done, &$got, &$lastHb) {
+        $hb = function (int $lib, bool $fin = false) use ($shard, $gen, $sec, &$done, &$got, &$lastHb) {
             if (!$fin && time() - $lastHb < 3) return;
             $lastHb = time();
-            self::jsonWrite(self::bgShardFile($shard), ['t' => time(), 'gen' => $gen, 'done' => $done, 'got' => $got, 'lib' => $lib, 'fin' => $fin]);
+            self::jsonWrite(self::bgShardFile($shard, $sec), ['t' => time(), 'gen' => $gen, 'done' => $done, 'got' => $got, 'lib' => $lib, 'fin' => $fin]);
         };
-        $on = function () use ($gen): bool { $st = self::bgState(); return $st['run'] && $st['gen'] === $gen; };
+        $on = function () use ($gen, $sec): bool { $st = self::bgState($sec); return $st['run'] && $st['gen'] === $gen; };
         $hb(0, false);
         for ($pass = 0; $pass < 50 && $on(); $pass++) {
             $did = 0;
@@ -567,6 +625,8 @@ class MediaNet {
             $plan = [];
             foreach ($ml->allLibs() as $lib) {
                 if (!$on()) break 2;
+                if ($mu !== ((string)($lib['type'] ?? '') === 'music')) continue;   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 영상 갈래는 음악을, 음악 갈래는 영상을 건너뜀(종전 영상은 fillKeys 가 음악을 빈 목록으로 — 같은 결과)
+                if ($mu) { $keys = self::fillKeys($ml, $lib); if ($keys) $plan[] = [$lib, true, $keys]; continue; }
                 $src = self::srcOf($lib);
                 $slow = $src === 'mt' || $src === 'both' || self::anLib($lib);   // ★ (2026-12-12 10:04, 546차) 애니(AniList 분당 30번)도 한 갈래로
                 if ($slow && $shard !== 0) continue;
@@ -580,6 +640,16 @@ class MediaNet {
                 foreach ($keys as $key) {
                     if (!$on()) break 3;
                     $d = $ml->detail($lib, $key);
+                    if ($mu) {   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 앨범 하나 — MusicBrainz 1초 1번은 MusicNet 이 줄 세움(화면·새 파일 자동 받기와 함께)
+                        if ($d === null || !MusicNet::albumDue($lib, $d)) continue;
+                        MusicNet::album($lib, $d);
+                        if (empty($d['various']) && trim((string)($d['artist'] ?? '')) !== '') MusicNet::artistPic($lib, (string)$d['artist']);   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 그 앨범 가수의 사진(받을 때가 됐을 때만 Deezer 에 물음)
+                        $did++; $done++;
+                        if (MusicNet::albumHas((int)$lib['id'], $key)) $got++;
+                        $hb((int)$lib['id']);
+                        if (MusicNet::albumErr((int)$lib['id'], $key)) sleep(10);
+                        continue;
+                    }
                     if ($d === null || !empty($d['has_nfo'])) continue;
                     if (!self::needFetch($lib, $d)) continue;
                     $mtCalls0 = self::$mtCalls;   // ★ (2026-12-10 22:51, 511차 펜닐 제보 '받는 중 · 남은 11편이 계속' · 로그 media_2026-12-10.log) 바퀴 처음에 고른 뒤 그사이 받아진 것(상세를 열었거나 같은 품번)은 건너뜀 — 1초 쉬기를 쓰지 않게
@@ -597,12 +667,12 @@ class MediaNet {
         // 이 차례에 아직 돌고 있는 갈래가 없으면 '돌리는 중'을 내림(서버가 다시 켜져 멈춘 것과 구별 — 그때는 이어서 시작).
         //   시작 못 한 갈래(요청이 닿지 않음)는 없는 것으로 봄 — 재현: 시험 서버에서 4갈래 중 1갈래 요청이 닿지 않아 끝나도 '돌리는 중'이 남음
         $all = true;
-        foreach (self::bgShards() as $i => $s) if ($i !== $shard && (int)($s['gen'] ?? -1) === $gen && empty($s['fin']) && time() - (int)($s['t'] ?? 0) < 90) $all = false;
+        foreach (self::bgShards($sec) as $i => $s) if ($i !== $shard && (int)($s['gen'] ?? -1) === $gen && empty($s['fin']) && time() - (int)($s['t'] ?? 0) < 90) $all = false;
         // ★ (2026-12-10 22:51, 511차 펜닐 제보 '받는 중 · 남은 11편이 계속' · 로그 media_2026-12-10.log) 시작 뒤 30초 안에는 아직 첫 표시를 남기지 않은 갈래도 도는 것으로 봄 — 종전엔 할 일이 없어 곧바로 끝난 갈래(MetaTube 라이브러리만 남으면 1~3번)가
         //   아직 시작 전인 0번 갈래를 없는 것으로 보고 전체 받기를 내려, 0번이 와서는 '멈춤'을 보고 그냥 끝남(재현: 요청 0번으로 끝). 30초가 지나면 종전대로(닿지 않은 갈래는 없는 것으로)
-        $bgSt0 = self::bgState();
-        if (time() - (int)$bgSt0['started'] < 30) { foreach (self::bgShards() as $i => $s) if ($i !== $shard && (int)($s['gen'] ?? -1) !== $gen) $all = false; }
-        if ($all && $on()) self::bgStop();
+        $bgSt0 = self::bgState($sec);
+        if (time() - (int)$bgSt0['started'] < 30) { foreach (self::bgShards($sec) as $i => $s) if ($i !== $shard && (int)($s['gen'] ?? -1) !== $gen) $all = false; }
+        if ($all && $on()) self::bgStop($sec);
         foreach (glob(self::dataDir() . '/media_meta/left_*.json') ?: [] as $x) @unlink($x);   // ★ (2026-12-09 07:43, 500차) 남은 편수 기억(30초)을 버려 끝난 뒤 바로 새로 셈
         flock($lh, LOCK_UN);
         fclose($lh);
@@ -659,7 +729,7 @@ class MediaNet {
     private static function autoqFile(int $libId): string { return self::dataDir() . '/media_meta/autoq_' . $libId . '.json'; }
     public static function autoWants(array $lib): bool {
         $type = (string)($lib['type'] ?? '');
-        if ($type === 'music') return class_exists('MusicNet') && MusicNet::on();
+        if ($type === 'music') return class_exists('MusicNet') && MusicNet::on() && self::bgAlive('music') === 0;   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 음악 전체 받기가 도는 중이면 그쪽이 받음(영상과 같게)
         return in_array($type, ['movie', 'tv', 'home'], true) && self::canFill($lib) && self::bgAlive() === 0;
     }
     /** 줄에 넣음(겹치면 한 번) — 줄에 남은 것이 있으면 true */
@@ -708,6 +778,7 @@ class MediaNet {
                 if ($music) {
                     if (($d['kind'] ?? '') !== 'album') continue;
                     $r = MusicNet::album($lib, $d);
+                    if (!(is_array($r) && !empty($r['err'])) && empty($d['various']) && trim((string)($d['artist'] ?? '')) !== '') MusicNet::artistPic($lib, (string)$d['artist']);   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 새 앨범 가수의 사진도
                     $n++;
                     if (is_array($r) && !empty($r['ok'])) $got++;
                     if (is_array($r) && !empty($r['err'])) { self::autoQueue($libId, array_slice($keys, $i + 1)); $stop = true; break; }   // 접속이 안 되면 그만(다음 다시 읽기 때)
@@ -1850,6 +1921,14 @@ class MediaNet {
                 else { $rec = ['ok' => false, 'err' => !empty($nr['err']), 't' => $now, 'pin' => 1, 'pk' => $pm]; self::mtPut($libId, $key, $rec); }
             }
         }
+        elseif (is_array($rec) && empty($rec['pin']) && ($now - (int)($rec['t'] ?? 0)) <= self::ttlOf($rec) && !self::mtStale($it, $rec) && self::r18Miss($it, $rec)) {   // ★ (2026-12-14 14:40, 586차 585차 재점검 재현)
+            //   585차는 옛 '못 찾음' 기록을 R18.dev 로 다시 물을 때 MetaTube 검색(느림)까지 다시 했음(3편 → MetaTube 3번)·못 찾음 횟수(mn)·시각도 새로 → R18.dev 만 묻고,
+            //   찾으면 그 기록으로, 못 찾으면 옛 기록에 r1 만 더함(시각·횟수 그대로), 쉬는 중·실패면 그대로 둠
+            $num = self::mtNum($it);
+            $nr = self::r18Fill($num);
+            if (!empty($nr['ok'])) { $nr['t'] = $now; $nr['nk'] = self::numKey($num); $rec = $nr; self::mtPut($libId, $key, $rec); }
+            elseif (!empty($nr['r1'])) { $rec['r1'] = 1; self::mtPut($libId, $key, $rec); }
+        }
         elseif (!is_array($rec) || !empty($rec['pin']) || ($now - (int)($rec['t'] ?? 0)) > self::ttlOf($rec) || self::mtStale($it, $rec)) {   // ★ (2026-12-11 09:54, 518차 펜닐 요청 '인터넷 정보 전체 받기는 처음부터 다시 받는 건가 — 이미 받았다면 더 받을 필요가 없게 개선' · '신규 파일이 갱신되면 메타정보도 자동으로 같이 갱신') 못 찾음은 횟수에 따라·품번 없음은 30일   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번이 바뀐 옛 기록도
             $stale = self::mtStale($it, $rec);
             if ($stale) $c[$key] = null;   // 잘못 받은 옛 기록은 접속 실패 때도 다시 쓰지 않음
@@ -1931,13 +2010,13 @@ class MediaNet {
         $err = false;
         $res = self::mtGet('/v1/movies/search', ['q' => $num], $err, 45);   // 여러 정보처를 한꺼번에 찾아 느릴 수 있음(MetaTube 기본 한도 1분) — 상세 요청 한도 120초 안
         if ($err) return ['ok' => false, 'err' => true];
-        if (!is_array($res)) return ['ok' => false];
+        if (!is_array($res)) return self::r18Fill($num);   // ★ @C@ MetaTube 가 못 찾으면 R18.dev 로
         $want = self::numKey($num);
         $hit = null;
         foreach ($res as $r) {   // 품번이 같은 것만(MetaTube 가 정한 순서 — 첫 것)
             if (is_array($r) && self::numKey((string)($r['number'] ?? '')) === $want && (string)($r['provider'] ?? '') !== '' && (string)($r['id'] ?? '') !== '') { $hit = $r; break; }
         }
-        if (!$hit) { self::log('MetaTube 품번 안 맞음 ' . $num . ' (결과 ' . count($res) . '개)'); return ['ok' => false]; }
+        if (!$hit) { self::log('MetaTube 품번 안 맞음 ' . $num . ' (결과 ' . count($res) . '개)'); return self::r18Fill($num); }   // ★ @C@
         $prov = (string)$hit['provider'];
         $id = (string)$hit['id'];
         if (!preg_match('/^[A-Za-z0-9._\-]{1,40}$/', $prov) || strlen($id) > 200) return ['ok' => false];
@@ -1976,6 +2055,181 @@ class MediaNet {
         foreach ((array)($info['preview_images'] ?? []) as $u) { $u = (string)$u; if (preg_match('#^https?://#i', $u) && strlen($u) <= 1000) $st[] = $u; if (count($st) >= 30) break; }
         if ($st) $d['stills'] = $st;
         return ['ok' => true, 'd' => $d];
+    }
+
+    // ===== R18.dev 보완 =====
+    // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀)
+    //   DMM/FANZA 가 일본 밖 접속을 막아 MetaTube(서버가 한국에 있음)의 FANZA 정보처가 못 찾는 품번이 많음. R18.dev 는 DMM 작품 정보를 공개 JSON 으로 주며
+    //   일본 밖에서도 열림(2026-12-14 확인: SSIS-001). MetaTube 가 품번을 못 찾았을 때만 묻고(MetaTube 가 찾으면 묻지 않음), 받은 것은 MetaTube 기록과 같은 모양으로
+    //   저장(정보처 이름 'R18.dev') — 목록·상세·출연·스틸컷·[정보 고치기] 가 그대로 씀.
+    //   묻는 차례: ① /dvd_id=품번/json → content_id ② /combined=content_id/json(제목·배우·감독·제작사·레이블·시리즈·장르·발매일·길이·표지·스틸컷) — 품번이 다르면 안 씀.
+    //   FC2·HEYZO·'123456-789'(무수정)은 DMM 에 없어 묻지 않음. 접속 실패·429 면 10분 동안 R18.dev 는 쉬고(MetaTube 못 찾음만 적음) 다음에 다시.
+    //   그림은 dmm.co.jp·dmm.com(https)만 FileStation 이 대신 받아 저장(넘겨주기 따라가지 않음 — 'now printing' 바꿔치기 그림은 실패로). 표지는 가로 그림(pl)의 오른쪽을 잘라 포스터로(GD 없으면 통째)
+    //   설정: [공통 설정] MetaTube 아래 'R18.dev 로 보완'(기본 켬, MetaTube 주소가 있을 때만)
+    private static function r18Base(): string { return defined('MEDIA_NET_R18_BASE') ? (string)MEDIA_NET_R18_BASE : 'https://r18.dev'; }
+    public static function r18On(): bool { $s = self::settings(); return self::mtOn() && (!array_key_exists('r18_on', $s) || !empty($s['r18_on'])); }
+    private static function r18WaitFile(): string { return self::dataDir() . '/media_meta/r18_wait'; }
+    private static function r18Waiting(): bool { $f = self::r18WaitFile(); return is_file($f) && time() - (int)@filemtime($f) < self::ERR_TTL; }
+    /** R18.dev 에 물을 만한 품번인지(DMM 품번 모양 — 글자 2~6 + 숫자, 앞 숫자 3자리 허용) */
+    private static function r18Num(string $num): bool {
+        return (bool)preg_match('/^(?:\d{3})?[A-Z]{2,6}-\d{2,5}$/', strtoupper($num)) && !preg_match('/^(?:FC2|HEYZO)/i', $num);
+    }
+    /** JSON GET — 배열 또는 null. $err: 접속 실패·서버 오류·429·403(쉬어야 함) */
+    private static function r18Get(string $url, bool &$err) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => ['Accept: application/json'], CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 6,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_MAXFILESIZE => 4194304, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+            CURLOPT_USERAGENT => 'FileStation/' . (defined('APP_VERSION') ? APP_VERSION : '5')]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $cerr = curl_errno($ch);
+        curl_close($ch);
+        if ($cerr || $body === false || $code === 0 || $code >= 500 || $code === 429 || $code === 403) {
+            $err = true;
+            self::log('R18.dev 접속 실패 HTTP ' . $code . ' curl ' . $cerr);
+            return null;
+        }
+        if ($code !== 200 || strlen((string)$body) > 4194304) return null;
+        $j = json_decode((string)$body, true);
+        return is_array($j) ? $j : null;
+    }
+    /** MetaTube 가 못 찾은 품번 — R18.dev 로 채움. 결과는 MetaTube 와 같은 모양(r1: R18.dev 에도 물어봄) */
+    private static function r18Fill(string $num): array {
+        if (!self::r18On() || !self::r18Num($num)) return ['ok' => false];
+        if (self::r18Waiting()) return ['ok' => false];   // 쉬는 중 — r1 없이(쉬기가 끝난 뒤 r18Miss 가 한 번 다시)
+        $r = self::fetchR18($num);
+        if (!empty($r['err'])) { if (self::cacheDir(self::r18WaitFile())) @touch(self::r18WaitFile()); return ['ok' => false]; }
+        $r['r1'] = 1;
+        return $r;
+    }
+    private static function fetchR18(string $num): array {
+        self::$mtCalls++;   // ★ (2026-12-14 14:40, 586차 585차 재점검 재현) 전체 받기가 R18.dev 만 물었을 때도 1초 쉬게(MetaTube 와 같은 셈)
+        $num = strtoupper($num);
+        $err = false;
+        $j = self::r18Get(self::r18Base() . '/videos/vod/movies/detail/-/dvd_id=' . rawurlencode($num) . '/json', $err);
+        if ($err) return ['ok' => false, 'err' => true];
+        $cid = is_array($j) ? (string)($j['content_id'] ?? '') : '';
+        if (!preg_match('/^[a-z0-9_]{3,40}$/', $cid)) { self::log('R18.dev 품번 없음 ' . $num); return ['ok' => false]; }
+        $c = self::r18Get(self::r18Base() . '/videos/vod/movies/detail/-/combined=' . $cid . '/json', $err);
+        if ($err) return ['ok' => false, 'err' => true];
+        if (!is_array($c)) return ['ok' => false];
+        $dv = self::cut($c['dvd_id'] ?? '', 40);
+        if ($dv === '' || self::numKey($dv) !== self::numKey($num)) { self::log('R18.dev 품번 안 맞음 ' . $num . ' → ' . preg_replace('/[^A-Za-z0-9\-]/', '', $dv)); return ['ok' => false]; }
+        $d = ['provider' => 'R18.dev', 'id' => $cid, 'num' => $dv];
+        $title = self::cut($c['title_ja'] ?? '', 300);
+        if ($title === '') $title = self::cut($c['title_en'] ?? '', 300);
+        $d['title'] = $title !== '' ? (stripos($title, $dv) === 0 ? $title : $dv . ' ' . $title) : $dv;
+        $te = self::cut($c['title_en'] ?? '', 300);
+        if ($te !== '' && $te !== $title && empty($c['title_en_is_machine_translation'])) $d['original_title'] = $te;
+        $pe = self::cut($c['comment_en'] ?? '', 4000);
+        if ($pe !== '') $d['plot'] = $pe;
+        $nm = function ($o) { return is_array($o) ? self::cut(($o['name_kanji'] ?? '') !== '' ? $o['name_kanji'] : ($o['name_romaji'] ?? ''), 80) : ''; };
+        $ds = [];
+        foreach ((array)($c['directors'] ?? []) as $o) { $x = $nm($o); if ($x !== '' && !in_array($x, $ds, true)) $ds[] = $x; if (count($ds) >= 5) break; }
+        if ($ds) $d['directors'] = $ds;
+        $ac = []; $ai = [];
+        foreach ((array)($c['actresses'] ?? []) as $o) {
+            $x = $nm($o);
+            if ($x === '' || in_array($x, $ac, true)) continue;
+            $ac[] = $x;
+            $u = is_array($o) ? (string)($o['image_url'] ?? '') : '';
+            $ai[] = self::r18ImgOk($u) ? $u : '';
+            if (count($ac) >= 20) break;
+        }
+        if ($ac) { $d['actors'] = $ac; $d['aimg'] = $ai; }
+        $gs = [];
+        foreach ((array)($c['categories'] ?? []) as $o) { $x = is_array($o) ? self::cut(($o['name_ja'] ?? '') !== '' ? $o['name_ja'] : ($o['name_en'] ?? ''), 80) : ''; if ($x !== '' && !in_array($x, $gs, true)) $gs[] = $x; if (count($gs) >= 12) break; }
+        if ($gs) $d['genres'] = $gs;
+        foreach (['maker_name' => 'studio', 'label_name' => 'label', 'series_name' => 'set'] as $from => $to) {
+            $v = self::cut(($c[$from . '_ja'] ?? '') !== '' ? $c[$from . '_ja'] : ($c[$from . '_en'] ?? ''), 120);
+            if ($v !== '') $d[$to] = $v;
+        }
+        if (!empty($d['label']) && !empty($d['studio']) && $d['label'] === $d['studio']) unset($d['label']);
+        if (preg_match('/^((?:19|20)\d{2})-(\d{2})-(\d{2})/', (string)($c['release_date'] ?? ''), $m)) { $d['release'] = $m[1] . '-' . $m[2] . '-' . $m[3]; $d['year'] = (int)$m[1]; }
+        $rt = (int)($c['runtime_mins'] ?? 0);
+        if ($rt > 0 && $rt < 1000) $d['runtime'] = $rt;
+        $jk = (string)($c['jacket_full_url'] ?? '');
+        if (self::r18ImgOk($jk)) $d['jacket'] = $jk;
+        $st = [];
+        foreach ((array)($c['gallery'] ?? []) as $g) { $u = is_array($g) ? (string)($g['image_full'] ?? '') : ''; if (self::r18ImgOk($u)) $st[] = $u; if (count($st) >= 30) break; }
+        if ($st) $d['stills'] = $st;
+        self::log('R18.dev 찾음 ' . $num);
+        return ['ok' => true, 'd' => $d];
+    }
+    /** R18.dev 가 준 그림 주소 — https 의 dmm.co.jp·dmm.com 만(시험 서버는 MEDIA_NET_R18_IMG_ANY) */
+    private static function r18ImgOk(string $u): bool {
+        if ($u === '' || strlen($u) > 1000 || preg_match('/[\s\x00-\x1f"<>\\\\]/', $u)) return false;
+        $p = parse_url($u);
+        if (!is_array($p) || isset($p['user']) || isset($p['pass']) || isset($p['port'])) return defined('MEDIA_NET_R18_IMG_ANY') && is_array($p) && preg_match('#^http://127\.0\.0\.1:\d+/#', $u);
+        if (defined('MEDIA_NET_R18_IMG_ANY') && preg_match('#^http://127\.0\.0\.1/#', $u)) return true;
+        return strtolower((string)($p['scheme'] ?? '')) === 'https' && (bool)preg_match('/(?:^|\.)dmm\.(?:co\.jp|com)$/i', (string)($p['host'] ?? ''));
+    }
+    /** MetaTube 못 찾음 기록 가운데 R18.dev 에 아직 안 물어본 것(r1 없음) — R18.dev 를 켠 뒤 한 번 다시(쉬는 중이면 기다림) */
+    private static function r18Miss(array $it, $rec): bool {
+        if (!is_array($rec) || !empty($rec['ok']) || !empty($rec['err']) || !empty($rec['nonum']) || !empty($rec['pin']) || !empty($rec['r1'])) return false;
+        if (!self::r18On() || self::r18Waiting()) return false;
+        return self::r18Num(self::mtNum($it));
+    }
+    /** 그림 보내기(serveImg 에서) — p 포스터(표지 오른쪽) · b 배경(표지 통째) · s 스틸컷 · a 배우 사진 */
+    private static function serveR18Img(array $d, string $k, int $i): bool {
+        if ($k === 'p' || $k === 'b') $u = (string)($d['jacket'] ?? '');
+        elseif ($k === 's') $u = (string)(((array)($d['stills'] ?? []))[$i] ?? '');
+        elseif ($k === 'a') $u = (string)(((array)($d['aimg'] ?? []))[$i] ?? '');
+        else return false;
+        if (!self::r18ImgOk($u)) return false;
+        $dir = self::mtImgDir();
+        $f = self::cachePath($dir, sha1('r18|' . $u . '|' . ($k === 'p' ? 'p' : '')) . '.jpg');
+        if (!is_file($f)) {
+            if (is_file($f . '.err') && time() - (int)@filemtime($f . '.err') < self::ERR_TTL) return false;
+            if (is_file($f . '.miss') && time() - (int)@filemtime($f . '.miss') < self::MISS_TTL) return false;
+            if (!self::cacheDir($f)) return false;
+            $ch = curl_init($u);
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_CONNECTTIMEOUT => 6, CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_MAXFILESIZE => 15728640, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP, CURLOPT_USERAGENT => 'FileStation/' . (defined('APP_VERSION') ? APP_VERSION : '5')]);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $cerr = curl_errno($ch);
+            curl_close($ch);
+            if ($code !== 200 || !is_string($body) || strlen($body) <= 100 || strncmp($body, "\xFF\xD8\xFF", 3) !== 0) {
+                @touch($f . (($code >= 300 && $code < 500) ? '.miss' : '.err'));   // 넘겨주기('now printing')·없음은 하루, 접속 실패는 10분
+                self::log('R18.dev 그림 실패 ' . $k . ' HTTP ' . $code . ($cerr ? ' curl ' . $cerr : ''));
+                return false;
+            }
+            if ($k === 'p' && function_exists('imagecreatefromstring')) {   // 가로 표지(앞·뒤 펼침)의 오른쪽(앞표지)만 — 세로 그림이면 그대로
+                $im = @imagecreatefromstring($body);
+                if ($im) {
+                    $w = imagesx($im); $h = imagesy($im);
+                    if ($w > $h * 1.2) {
+                        $x = (int)round($w * 0.5275); $cw = $w - $x;
+                        $out = imagecreatetruecolor($cw, $h);
+                        if ($out && imagecopy($out, $im, 0, 0, $x, 0, $cw, $h)) { ob_start(); imagejpeg($out, null, 90); $cb = (string)ob_get_clean(); if (strlen($cb) > 100) $body = $cb; }
+                        if ($out) imagedestroy($out);
+                    }
+                    imagedestroy($im);
+                }
+            }
+            $tmp = $f . '.tmp' . getmypid();
+            if (@file_put_contents($tmp, $body) === false || !@rename($tmp, $f)) { @unlink($tmp); return false; }
+            @unlink($f . '.err'); @unlink($f . '.miss');
+            if (mt_rand(1, 50) === 1) self::cacheSweep($dir);
+        } else self::cacheTouch($f);
+        while (ob_get_level()) ob_end_clean();
+        header_remove('Pragma');
+        header_remove('Expires');
+        header('Content-Type: image/jpeg');
+        header('Content-Length: ' . (int)filesize($f));
+        header('Cache-Control: private, max-age=2592000');
+        header('X-Content-Type-Options: nosniff');
+        readfile($f);
+        return true;
+    }
+    /** [연결 시험] 때 R18.dev 도 — 'ok'·'fail'·'off' */
+    public static function r18Test(): string {
+        if (!self::r18On()) return 'off';
+        $err = false;
+        $j = self::r18Get(self::r18Base() . '/videos/vod/movies/detail/-/dvd_id=SSIS-001/json', $err);
+        if (!$err && is_array($j) && (string)($j['content_id'] ?? '') !== '') { @unlink(self::r18WaitFile()); return 'ok'; }
+        return 'fail';
     }
 
     // ★ (2026-12-12 23:18, 562차 펜닐 요청 '정보 고치기에 TMDB 검색만 내가 검색해서 변경 가능 — 다른 것들(MetaTube·AniList)도 가능했으면(계속 이야기했는데 적용 안 됨)')
@@ -2071,9 +2325,20 @@ class MediaNet {
             return $o;
         };
         $out = [];
-        if (in_array($src, ['tmdb', 'both'], true) && in_array((string)($lib['type'] ?? ''), ['movie', 'tv'], true)) $out[] = ['p' => 'tmdb', 'on' => self::tmdbOn() ? 1 : 0] + $one('tmdb', self::tmRec($libId, $key));
-        if (in_array($src, ['mt', 'both'], true) && empty($it['is_series'])) $out[] = ['p' => 'mt', 'on' => self::mtOn() ? 1 : 0] + $one('mt', self::mtRec($libId, $key));
-        if (self::anLib($lib)) $out[] = ['p' => 'an', 'on' => 1] + $one('an', self::anRec($libId, $key));
+        // ★ (2026-12-15 14:52, 609차 펜닐 요청 '연결 지원되는 것 모두와 지금 연결되는 것을 다 표기')
+        //   이 라이브러리 종류가 쓸 수 있는 정보처를 모두(use 0 = 이 라이브러리는 안 씀 — 받은 기록은 보지 않음) + 돕는 곳(aux — R18.dev: MetaTube 보완, Shoko: AniList 찾기 도움)
+        $mv = in_array((string)($lib['type'] ?? ''), ['movie', 'tv'], true);
+        if ($mv) $out[] = in_array($src, ['tmdb', 'both'], true) ? ['p' => 'tmdb', 'use' => 1, 'on' => self::tmdbOn() ? 1 : 0] + $one('tmdb', self::tmRec($libId, $key)) : ['p' => 'tmdb', 'use' => 0, 'on' => self::tmdbOn() ? 1 : 0, 'st' => 'unused'];
+        if (empty($it['is_series'])) {
+            $mtUse = in_array($src, ['mt', 'both'], true);
+            $out[] = $mtUse ? ['p' => 'mt', 'use' => 1, 'on' => self::mtOn() ? 1 : 0] + $one('mt', self::mtRec($libId, $key)) : ['p' => 'mt', 'use' => 0, 'on' => self::mtOn() ? 1 : 0, 'st' => 'unused'];
+            $out[] = ['p' => 'r18', 'aux' => 1, 'use' => $mtUse ? 1 : 0, 'on' => self::r18On() ? 1 : 0];
+        }
+        if ($mv) {
+            $anUse = self::anLib($lib);
+            $out[] = $anUse ? ['p' => 'an', 'use' => 1, 'on' => 1] + $one('an', self::anRec($libId, $key)) : ['p' => 'an', 'use' => 0, 'on' => function_exists('curl_init') ? 1 : 0, 'st' => 'unused'];
+            $out[] = ['p' => 'sk', 'aux' => 1, 'use' => $anUse ? 1 : 0, 'on' => self::skOn() ? 1 : 0];
+        }
         return $out;
     }
     /** AniList 작품 번호로 자세히(anPick 과 같은 모양) */
@@ -2108,7 +2373,7 @@ class MediaNet {
         self::mtGet('/v1/db/version', [], $err, 8, $code);
         if ($code === 401 || $code === 403) return ['ok' => false, 'error' => __('media_net_mt_token', 'MetaTube 토큰이 맞지 않습니다.')];
         if ($err) return ['ok' => false, 'error' => __('media_net_mt_noconn', 'MetaTube 에 연결하지 못했습니다.') . ' (HTTP ' . $code . ')'];
-        return ['ok' => true, 'n' => $n];
+        return ['ok' => true, 'n' => $n, 'r18' => self::r18Test()];   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀)
     }
 
     /**
@@ -2258,6 +2523,7 @@ class MediaNet {
         $prov = (string)($d['provider'] ?? '');
         $id = (string)($d['id'] ?? '');
         if ($prov === '' || $id === '') return false;
+        if ($prov === 'R18.dev') return self::serveR18Img($d, $k, $i);   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀) R18.dev 기록은 그 그림 주소로(MetaTube 에 묻지 않음)
         if ($k === 'a') return self::serveActor($d, $i);   // ★ (2026-12-08 23:12, 484차 펜닐 요청)
         $q = [];
         if ($k === 'p') $path = '/v1/images/primary/';

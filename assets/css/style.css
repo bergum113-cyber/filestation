@@ -1836,6 +1836,13 @@ body {
     background: transparent; color: var(--sidebar-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 #storage-list .st-folder .fs-ico { width: 15px; height: 15px; flex: 0 0 auto; opacity: .8; }
 #storage-list .st-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ★ (2026-12-15 00:19, 594차 펜닐 제보 'E2E 암호화 폴더가 사이드에서 이상하게 보임') 암호화 폴더 자물쇠(목록과 같은 노란색) · 잠긴 보관함의 '잠김 · 눌러서 열기' 줄 */
+#storage-list .st-vlk { flex: 0 0 auto; display: inline-flex; margin-left: -2px; color: #c98a00; }
+#storage-list .st-vlk .fs-ico { width: 12px; height: 12px; opacity: 1; }
+#storage-list .st-vlock-btn { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; white-space: nowrap; overflow: hidden; padding: 2px 4px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 4px; text-align: left; }
+#storage-list .st-vlock-btn .fs-ico { width: 12px; height: 12px; flex: 0 0 auto; }
+#storage-list .st-vlock-btn > span { overflow: hidden; text-overflow: ellipsis; }
+@media (hover: hover) { #storage-list .st-vlock-btn:hover { text-decoration: underline; } }
 @media (hover: hover) { #storage-list .st-folder:hover { background: color-mix(in srgb, var(--sidebar-text) 6%, transparent); } }
 #storage-list .st-row.current .st-folder { background: rgba(128, 128, 128, 0.18); background: color-mix(in srgb, var(--sidebar-text) 12%, transparent); font-weight: 600; }
 /* ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 이동') 놓을 폴더 강조(목록 폴더 위 놓기와 같은 색) · 끄는 폴더는 흐리게 */

@@ -7996,6 +7996,11 @@ const App = {
             const li = this.closest('li.st-node');
             if (li) App._treeGo(li.getAttribute('data-sid'), li.getAttribute('data-path') || '');
         });
+        $('#storage-list').on('click', '.st-vlock-btn', function(e) {   // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임') 잠긴 보관함 줄 — 누르면 그 보관함으로(비밀번호 창)
+            e.preventDefault(); e.stopPropagation();
+            const li = this.closest('li.st-node');
+            if (li) App._treeGo(li.getAttribute('data-sid'), li.getAttribute('data-path') || '');
+        });
         App._treeBindDnd();   // ★ (2026-12-09 08:06, 502차 펜닐 요청 '폴더 트리에서 윈도우 탐색기처럼 마우스로 끌어 폴더 이동·폴더에서 파일 이동')
         
         // 브레드크럼 클릭 (이벤트 위임)
@@ -12653,7 +12658,7 @@ const App = {
         const _dg = this._treeCanDrag() ? ' draggable="true"' : '';
         return `<li class="st-node" data-sid="${e(sid)}" data-path="${e(path)}"${vault ? ' data-vault="1"' : ''}><div class="st-row" style="--d:${depth}"${_dg}>`
             + `<button type="button" class="st-caret" aria-expanded="false" title="${e(t('tree_expand', '하위 폴더 보기'))}">${fsIco('chevron-right')}</button>`
-            + `<button type="button" class="st-folder" title="${e(name)}">${fsIco('folder')}<span class="st-name fs-noico">${e(name)}</span></button>`
+            + `<button type="button" class="st-folder" title="${e(name)}">${fsIco('folder')}<span class="st-name fs-noico">${e(name)}</span>${vault ? `<span class="st-vlk" title="${e(t('vault_folder', '암호화 폴더'))}">${fsIco('lock')}</span>` : ''}</button>`   // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임') 암호화 폴더는 목록처럼 자물쇠 표시
             + `</div><ul class="st-children" data-sid="${e(sid)}" data-path="${e(path)}" hidden></ul></li>`;
     },
     _treeDepth(path) { return path ? String(path).split('/').length : 0; },
@@ -12699,10 +12704,50 @@ const App = {
                 delete ul.dataset.loaded;
                 return false;
             }
-            this._treeFill(ul, sid, path, (r.items || r.files || []).filter(x => x && (x.is_dir || x.isDir)));
+            let _tdirs = (r.items || r.files || []).filter(x => x && (x.is_dir || x.isDir));
+            // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임')
+            //   재현: 보관함 안 큰 파일(5MB 넘음)의 암호 조각 폴더(uuid.chunks)가 폴더로 보였고(눌러 들어가면 조각 파일이 일반 파일로 보임), 잠긴 보관함도 펼치면
+            //   비밀번호 없이 하위 폴더 이름이 보였음 → 보관함이면 조각 폴더는 빼고, 이 창에서 연(키가 있는) 보관함일 때만 하위 폴더를 보임. 아니면 '잠김 · 눌러서 열기' 줄(누르면 비밀번호 창)
+            if (r.is_vault_folder) {
+                _tdirs = _tdirs.filter(x => !this._vaultInternalDir(x));
+                const _open = await this._treeVaultOpen(sid, path);
+                if (!ul.isConnected) return false;
+                if (!_open) { this._treeVaultLocked(ul, path); return true; }
+            }
+            this._treeFill(ul, sid, path, _tdirs);
             return true;
         })();
         try { return await ul._loading; } finally { ul._loading = null; }
+    },
+    // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임') 보관함 안의 암호 조각 폴더(uuid.chunks — 5MB 넘는 파일을 조각으로 둔 곳)인지. 폴더 목록(나무·경로 줄 ›·경로 입력)에서 뺌
+    _vaultInternalDir(x) {
+        return !!(x && (x.is_dir || x.isDir) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.chunks$/i.test(String(x.name || '')));
+    },
+    /** 사이드 나무에서 이 보관함의 하위 폴더를 보여도 되는지 — 이 창에서 연(키가 있는) 보관함이거나, 연 위쪽 보관함과 비밀번호가 같은 하위 보관함 */
+    async _treeVaultOpen(sid, path) {
+        if (this.isVaultUnlocked(sid, path)) return true;
+        const parts = String(path || '').split('/');
+        for (let i = parts.length - 1; i > 0; i--) {
+            const up = parts.slice(0, i).join('/');
+            const k = this.getVaultKey(sid, up);
+            if (k) { try { return await this._vaultKeyMatches(sid, path, k, false); } catch (e) { return false; } }
+        }
+        return false;
+    },
+    _treeVaultLocked(ul, path) {
+        ul.innerHTML = `<li class="st-empty st-vlock" style="--d:${this._treeDepth(path) + 1}"><button type="button" class="st-vlock-btn">${fsIco('lock')}<span>${this.escapeHtml(t('tree_vault_locked', '잠김 · 눌러서 열기'))}</span></button></li>`;
+        delete ul.dataset.loaded;   // 연 뒤 다시 펼치면 새로 읽음
+    },
+    /** 보관함을 열거나 잠근 뒤 — 그 스토리지 나무에서 읽어 둔 보관함 줄을 새로(펼쳐 둔 것은 바로 다시 읽음) */
+    _treeVaultRefresh(sid) {
+        try {
+            document.querySelectorAll(`#storage-list li.st-node[data-sid="${CSS.escape(String(sid))}"][data-vault="1"]`).forEach(li => {
+                const ul = this._treeUl(li);
+                if (!ul) return;
+                delete ul.dataset.loaded;
+                if (!ul.hidden) this._treeLoad(li);
+            });
+        } catch (e) {}
     },
     _treeSetOpen(li, open) {
         const ul = this._treeUl(li), btn = li.querySelector(':scope > .st-caret, :scope > .st-row > .st-caret');
@@ -12757,11 +12802,39 @@ const App = {
             if (!li) return null;
             let vault = false;
             for (let x = li; x && x.matches && x.matches('li.st-node'); x = x.parentElement && x.parentElement.closest('li')) { if (x.getAttribute('data-vault') === '1') { vault = true; break; } }
-            return { el: row, li, sid: li.getAttribute('data-sid'), path: li.getAttribute('data-path') || '', vault };
+            // ★ (2026-12-15 01:08, 596차 점검 재현 — 595차가 넓게 잡은 것) vaultSelf 는 맨 바깥 보관함 줄만(위에 보관함이 없는 줄 = 탐색기 목록에서 보관함 폴더로 보이는 것). 종전엔 하위 보관함 줄도 받아
+            //   맨 위 목록의 파일을 나무의 하위 보관함(보관함/하위B)에 바로 넣을 수 있었음 — 탐색기엔 없는 길(하위 보관함은 보관함 안에서만 보이고, 거기선 끌어 놓기가 안 됨)
+            const _vTop = li.getAttribute('data-vault') === '1' && !(li.parentElement && li.parentElement.closest('li.st-node[data-vault="1"]'));
+            return { el: row, li, sid: li.getAttribute('data-sid'), path: li.getAttribute('data-path') || '', vault, vaultSelf: _vTop };   // ★ (2026-12-15 00:47, 595차 펜닐 요청 'E2E 폴더도 사이드가 탐색기와 같게 — 탐색기는 문제없으니 그대로 옮기면 됨(끌어 복사·이동·붙여넣기 등)') vaultSelf = 그 줄 자신이 보관함(탐색기 목록의 보관함 폴더와 같음)
         }
         const a = t0.closest('#storage-list > li > a[data-id]');
         if (a) return { el: a, li: a.closest('li'), sid: String(a.getAttribute('data-id')), path: '', vault: false };
         return null;
+    },
+    // ★ (2026-12-15 00:47, 595차 펜닐 요청 'E2E 폴더도 사이드가 탐색기와 같게 — 탐색기는 문제없으니 그대로 옮기면 됨(끌어 복사·이동·붙여넣기 등)')
+    //   재현(594차, 실제 마우스처럼 끌기): 탐색기 목록에서 파일·폴더를 보관함 폴더 위에 놓으면 들어가는데(보관함 안에 '⚠ 암호화 안 됨' 표시로 — 탐색기 동작 그대로),
+    //   사이드 나무의 보관함 줄 위에는 놓을 수 없었음 → 같은 스토리지에서 보관함 줄 자신 위에 놓으면 탐색기와 같은 서버 길(drag_drop, Ctrl 은 복사)로.
+    //   다른 스토리지에서 오는 것·보관함 안의 일반 폴더 줄은 종전처럼 막음(탐색기 목록에도 그런 길이 없음). 보관함 안에서 끄는 것은 탐색기처럼 놓이지 않음(종전 그대로)
+    _treeVaultDropOk(tg, srcSidLower) {
+        return !!(tg && tg.vaultSelf && srcSidLower != null && String(srcSidLower) === String(tg.sid).toLowerCase());
+    },
+    async _treeVaultDrop(items, mode, destSid, destPath) {
+        const _paths = items.map(it => it.path);
+        const action = mode === 'copy' ? 'copy' : 'move';
+        const res = await this.api('drag_drop', { storage_id: destSid, sources: _paths, dest: destPath, action });
+        if (res && res.success) {
+            this.toastResponsive(
+                tf('il_drag_complete_msg', { count: _paths.length, action: action === 'copy' ? t('il_copied', '복사') : t('il_moved', '이동') }, `${_paths.length}개 항목을 ${action === 'copy' ? t('copy') : t('move')}했습니다`),
+                tf('il_drag_complete_title', { count: _paths.length, action: action === 'copy' ? t('il_copy_action', '복사') : t('il_move_action', '이동') }, `${_paths.length}개 ${action === 'copy' ? t('copy') : t('move')} 완료`),
+                'success'
+            );
+        } else {
+            const _err = (res && (res.error || (Array.isArray(res.errors) && res.errors.length ? res.errors.slice(0, 3).join('\n') : ''))) || '';
+            this.toast(_err || t('operation_failed', '작업 실패'), 'error');
+            if (!(res && Array.isArray(res.results) && res.results.length)) return;
+        }
+        if (String(this.currentStorage) === String(destSid)) { try { if (this.vault && this.vault.isVaultView) this.vaultLoadFiles(); else this.loadFiles(); } catch (e) {} }
+        try { this._treeAfterMove(destSid, items, destSid, destPath); } catch (e) {}
     },
     _treeWritable(sid) {
         const st = (this.storages || []).find(s => String(s.id) === String(sid));
@@ -12830,6 +12903,8 @@ const App = {
             const li = row && row.closest('li.st-node');
             if (!li) return;
             const sid = li.getAttribute('data-sid'), path = li.getAttribute('data-path') || '';
+            // ★ (2026-12-15 00:47, 595차 펜닐 요청 'E2E 폴더도 사이드가 탐색기와 같게 — 탐색기는 문제없으니 그대로 옮기면 됨(끌어 복사·이동·붙여넣기 등)') 보관함 안쪽 줄(하위 보관함·폴더)은 끌지 않음 — 탐색기도 보관함 안에서는 끌어 놓기가 안 됨(옮기기는 보관함을 열고 잘라내기·붙여넣기). 보관함 줄 자신은 종전처럼 끔
+            if (li.parentElement && li.parentElement.closest('li.st-node[data-vault="1"]')) { e.preventDefault(); return; }
             const name = path.split('/').pop();
             const items = [{ path, name, isDir: true, isVault: li.getAttribute('data-vault') === '1', size: 0, storageId: sid }];
             if (!path || !this._treePutPayload(e.dataTransfer, sid, items)) { e.preventDefault(); return; }
@@ -12851,7 +12926,7 @@ const App = {
             if (!tg) return;
             e.preventDefault();
             const src = this._treeSrcNow();
-            if (tg.vault || !this._treeWritable(tg.sid) || (src && this._treeIntoSelf(src.sid, src.paths, tg.sid, tg.path))) { e.dataTransfer.dropEffect = 'none'; return; }
+            if ((tg.vault && !this._treeVaultDropOk(tg, this._dndSourceSid(e))) || !this._treeWritable(tg.sid) || (src && this._treeIntoSelf(src.sid, src.paths, tg.sid, tg.path))) { e.dataTransfer.dropEffect = 'none'; return; }   // ★ (2026-12-15 00:47, 595차 펜닐 요청 'E2E 폴더도 사이드가 탐색기와 같게 — 탐색기는 문제없으니 그대로 옮기면 됨(끌어 복사·이동·붙여넣기 등)') 보관함 폴더 줄은 탐색기처럼 받음(같은 스토리지)
             const mode = this._dndMode(e, this._dndSourceSid(e), tg.sid);
             e.dataTransfer.dropEffect = mode === 'copy' ? 'copy' : 'move';
             tg.el.classList.add('drag-over');
@@ -12878,7 +12953,7 @@ const App = {
             let data = null;
             try { data = JSON.parse(e.dataTransfer.getData(this._dndMime) || 'null'); } catch (err) {}
             if (!data || data.v !== 1 || !this._dndKeyOk(data.key) || !Array.isArray(data.items) || !data.items.length) return;   // 다른 사이트에서 온 것·지난 끌기 — 조용히 무시
-            if (tg.vault) { this.toast(t('dnd_vault_target', '암호화 폴더 안으로는 끌어 놓을 수 없습니다. 폴더를 열고 붙여넣기를 쓰세요.'), 'warning'); return; }
+            if (tg.vault && !this._treeVaultDropOk(tg, String(data.sid).toLowerCase())) { this.toast(t('dnd_vault_target', '암호화 폴더 안으로는 끌어 놓을 수 없습니다. 폴더를 열고 붙여넣기를 쓰세요.'), 'warning'); return; }
             if (!this._treeWritable(tg.sid)) { this.toast(t('no_write_permission', '쓰기 권한이 없습니다.'), 'error'); return; }
             const srcSid = data.sid;
             const items = data.items.map(it => ({ path: String(it.path), name: String(it.name), isDir: !!it.isDir, isVault: !!it.isVault, size: parseInt(it.size) || 0, storageId: srcSid }));
@@ -12891,6 +12966,7 @@ const App = {
             const _n = p => String(p || '').replace(/^\/+|\/+$/g, '');
             if (String(srcSid) === String(tg.sid) && mode === 'cut' && items.every(it => _n(_par(it.path)) === _n(tg.path))) return;   // 같은 폴더에 그대로 = 아무 일 없음
             const destSid = isNaN(+tg.sid) ? tg.sid : +tg.sid;
+            if (tg.vault) { await this._treeVaultDrop(items, mode, destSid, tg.path); return; }   // ★ (2026-12-15 00:47, 595차 펜닐 요청 'E2E 폴더도 사이드가 탐색기와 같게 — 탐색기는 문제없으니 그대로 옮기면 됨(끌어 복사·이동·붙여넣기 등)') 보관함 폴더 줄 — 탐색기 목록에서 보관함 폴더 위에 놓을 때와 같은 길(drag_drop)
             await this._dndTransfer(items, mode, srcSid, destSid, tg.path);
         });
     },
@@ -14019,7 +14095,7 @@ const App = {
             if (!r || !r.success || !Array.isArray(r.items)) return null;
             const want = parts[i];
             // ★ (2026-10-31 01:54, 재검토 — 재현) 중간 칸은 폴더만 후보(같은 이름의 파일 'photos' 와 폴더 'Photos' 가 함께 있으면 파일을 골라 실패했음)
-            const pool = i < parts.length - 1 ? r.items.filter(x => x.is_dir || x.isDir) : r.items;
+            const pool = (i < parts.length - 1 ? r.items.filter(x => x.is_dir || x.isDir) : r.items).filter(x => !(r.is_vault_folder && this._vaultInternalDir(x)));   // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임') 보관함 암호 조각 폴더는 경로로 못 가게
             let it = pool.find(x => String(x.name) === want);
             if (!it) { const ci = pool.filter(x => String(x.name).toLowerCase() === want.toLowerCase()); if (ci.length === 1) it = ci[0]; }
             if (!it) return null;
@@ -14111,7 +14187,7 @@ const App = {
         // ★ (2026-11-01 01:02, 35차 전체 점검) 기다리는 동안 같은 스토리지 안에서 이동하면 주소창이 다시 그려져 btn 이 빠지고 메뉴가 왼쪽 위에 지난 목록으로 떴음 → 단추가 화면에 없거나 경로가 바뀌었으면 띄우지 않음
         if (sid !== this.currentStorage || !btn.isConnected || (this.currentPath || '') !== _reqPath) return;
         if (!r || !r.success) { this.toast((r && r.error) || t('bc_path_not_found', '경로를 찾을 수 없습니다.'), 'error'); return; }
-        const dirs = (r.items || r.files || []).filter(x => x && (x.is_dir || x.isDir));
+        const dirs = (r.items || r.files || []).filter(x => x && (x.is_dir || x.isDir) && !(r.is_vault_folder && this._vaultInternalDir(x)));   // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임') 보관함 암호 조각 폴더 빼기
         const MAX = 300;
         let html = '';
         if (!dirs.length) html = `<div class="bc-menu-empty">${this.escapeHtml(t('bc_no_subfolders', '하위 폴더가 없습니다'))}</div>`;
@@ -52370,6 +52446,7 @@ const App = {
             this.vault.keys.set(this._vaultCacheKey(pv.storageId, pv.path), result.key);
             // sessionStorage에 저장 (새로고침 유지)
             this._saveVaultKeyToSession(pv.storageId, pv.path, result.key);
+            this._treeVaultRefresh(pv.storageId);   // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임') 사이드 나무의 잠김 줄을 하위 폴더로
 
             // ★ (2026-10-29 11:31, 20차 점검) 성공 시엔 closeModal 의 '취소 → 이전 폴더 복귀' 가 돌지 않게 먼저 비움
             this._pendingVault = null;
@@ -52514,6 +52591,9 @@ const App = {
         // 파일 목록 렌더링
         this._renderVaultFiles(items);
         this.files = items;
+        // ★ (2026-12-15 00:47, 595차 펜닐 요청 'E2E 폴더도 사이드가 탐색기와 같게 — 탐색기는 문제없으니 그대로 옮기면 됨(끌어 복사·이동·붙여넣기 등)') 일반 폴더처럼 사이드 나무를 탐색기에 맞춤 — 재현: 보관함 안 하위 폴더로 들어가도 나무의 지금 폴더 표시가 보관함에 머물고 따라 펼치지 않았고,
+        //   보관함 안에서 새 폴더를 만들어도 나무엔 안 보였음(일반 폴더는 loadFiles 가 _treeOnLoaded 로 맞춤)
+        try { this._treeOnLoaded(storageId, path, items.filter(x => x && x.isDir).map(x => ({ name: x.name, path: x.path, is_dir: true, is_vault: x.isVault === true }))); } catch (e) {}
         try { this.updateSelectionUI(); } catch (e) {}   // ★ (2026-10-30 14:39, 재검토) 보관함 폴더를 열면 상태줄 항목 수·세부 정보 창을 그 폴더로(종전엔 앞 폴더 값이 남았음)
         
         // 선택 상태 초기화
@@ -56018,6 +56098,7 @@ const App = {
         this.vault.currentVaultPath = null;
         this.vault.isVaultView = false;
         $('#vault-toolbar').remove();
+        this._treeVaultRefresh(storageId);   // ★ (2026-12-15 00:19, 594차 펜닐 제보·화면 'E2E 암호화 폴더 — 비밀번호 없이 사이드에서 보임 · 넣어도 제대로 안 보임 · 이상하게 보임') 잠그면 사이드 나무의 그 보관함 하위 폴더도 다시 잠김 줄로
         
         // 상위 폴더로 이동
         const parts = (path || '').split('/');
