@@ -837,6 +837,8 @@ class MediaLibrary {
         $b = trim(self::dropVidExt($base));
         return $b !== '' ? $b : $title;
     }
+    /** ★ (2026-12-16 21:44, 638차) 디스크 표시 — 제목 떼기(parseName)·같은 작품 조각 판단(영화 폴더)이 같이 씀. 앞이 영어 글자면 제목의 일부로 봄(한글·한자·숫자·구분자 뒤는 디스크), 뒤에 (연도)만 있어도 됨 */
+    const DISC_RE = '/[\s._-]*(?<![a-z])(?:cd|dis[ck]|dvd)[\s._-]?\d{1,2}(?:\s?of\s?\d{1,2})?(?=\s*(?:[\(\[]\s*(?:19|20)\d{2}\s*[\)\]])?\s*$)/iu';
     public static function parseName(string $base): array {
         $base = self::dropVidExt($base);   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요')
         $res = '';
@@ -857,7 +859,9 @@ class MediaLibrary {
         $base = (string)preg_replace('/(?<![0-9a-z])\d{3,4}\s?x\s?\d{3,4}(?![0-9])/iu', ' ', $base);   // ★ (2026-12-12 16:17, 558차 — guessit 영화 시험 자료로 잰 실패 유형) 해상도 '1444x866'
         $base = (string)preg_replace('/[\(（\[【]\s*[\)）\]】]/u', ' ', $base);   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요') 해상도를 떼고 남은 빈 괄호('(848X480)' → '( )')
         $base = (string)preg_replace_callback('/\(([^()]*)\)/u', function ($m) { return preg_match(self::TECH_PAREN_RE /* ★ (2026-12-13 10:33, 571차) 'DVD'·'WMV9' 등 더함 */, $m[1]) && !preg_match('/^\s*(?:19|20)\d{2}\s*$/', $m[1]) ? ' ' : $m[0]; }, $base);   // ★ (2026-12-12 16:17, 558차 — guessit 영화 시험 자료로 잰 실패 유형) '(BD 1080p H264 10bit FLAC)' 괄호째
-        $base = (string)preg_replace('/[\s._-]*(?:cd|dis[ck]|dvd)[\s._-]?\d{1,2}(?:\s?of\s?\d{1,2})?$/iu', '', $base);
+        // ★ (2026-12-16 21:44, 638차 펜닐 요청 '제목인지 디스크인지 잘 판단') 디스크 표시(CD1·Disc 2·DVD1) 떼기 — 바로 앞이 영어 글자면 제목의 일부(ABCD1·MyDVD1·Superdisc3 가 AB·My·Super 로 잘리던 것),
+        //   띄어쓰기·점·밑줄·하이픈·숫자·한글·한자 뒤면 디스크 표시. 뒤에 (연도)만 남아도 디스크 표시('Avengers CD1 (2012)'). 같은 작품 조각 판단(아래 $partStem — DISC_RE)과 같은 규칙
+        $base = (string)preg_replace(self::DISC_RE, '', $base);
         $base = (string)preg_replace('/(?<![0-9])\d{3,4}\s?[×]\s?\d{3,4}(?![0-9])/u', ' ', $base);
         $s = preg_replace('/\[[^\]]*\]/u', ' ', $base);
         $sy = preg_replace('/\[(?!(?:19|20)\d{2}\])[^\]]*\]/u', ' ', $base);   // ★ (2026-12-09 00:05, 487차) '[1994]'처럼 대괄호 안 연도는 남김 — 종전엔 대괄호를 통째로 지워 연도를 잃었음(재현: 'The Shawshank Redemption [1994] [FHD]' → 연도 없음, '블레이드 러너 2049 [2017]' → '블레이드 러너' 2049)
@@ -1003,6 +1007,21 @@ class MediaLibrary {
                 }
             }
             $single = count($mains) === 1;
+            // ★ (2026-12-16 18:33, 632차 펜닐 요청 '두 장짜리(CD1·CD2) 작품도 공통 NFO·포스터를 읽게')
+            //   재현: JavSP 등 정리 도구의 기본 출력([품번] 제목/품번-CD1.mp4·품번-CD2.mp4 + movie.nfo·poster.jpg·fanart.jpg)에서 영상이 둘이라 '한 편 폴더'가 아니어서
+            //   공통 이름(movie.nfo·poster·fanart)을 안 써 포스터·배경·NFO 가 없었음 → 폴더 안 영상이 모두 같은 이름 + 디스크 표시(CD1·Disc 2·DVD1 — 제목에서 떼는 규칙과 같음)뿐이면
+            //   같은 작품의 조각으로 보고 한 편 폴더처럼(공통 그림·NFO·폴더 이름 제목). 'Part 1' 은 미니시리즈 회차로 읽으므로 넣지 않음. 서로 다른 작품이 섞이면 종전대로
+            $partStem = '';   // 같은 작품 디스크 조각이면 디스크 표시를 뗀 이름(품번) — '품번.nfo'·'품번-poster' 도 찾음
+            if (!$single && count($mains) <= 9) {
+                $stems = [];
+                foreach ($mains as $n => $_) {
+                    $b0 = self::lower(self::baseOf($n));
+                    $b1 = (string)preg_replace(self::DISC_RE, '', $b0);   // ★ (2026-12-16 18:46, 633차 펜닐 요청 '파일명을 잘 보고 판단 — CD1·CD2 는 같은 편, part 는 시리즈일 수 있음') 디스크 표시 바로 앞이 글자면 조각이 아님(재현: 'ABCD1'·'ABCD2' 를 'AB' 의 CD1·CD2 로 봐 서로 다른 작품이 포스터를 같이 씀) — 구분자·숫자 뒤만('XYZ-555cd1'·'Movie.CD1'·'Film Disc 1')
+                    if ($b1 === $b0 || trim($b1, ' ._-') === '') { $stems = null; break; }
+                    $stems[$b1] = 1;
+                }
+                if ($stems && count($stems) === 1) { $single = true; $partStem = (string)array_key_first($stems); }
+            }
             $folderName = $segs ? end($segs) : '';
             // ★ (2026-12-12 00:19, 541차) 품번 폴더 안 광고 파일 표시(nofold)는 ★ (2026-12-12 01:12, 544차 펜닐 제보·화면 '제대로 안 됨 — 상세를 새로고침해도 광고 파일(18+游戏大全…)을 바라봄') 목록을 다 만든 뒤 markNoFold 로(옛 목록을 읽을 때도 같은 규칙)
             foreach ($mains as $n => $st) {
@@ -1024,10 +1043,12 @@ class MediaLibrary {
                 if ($title !== $t0 && $title === trim(self::dropVidExt($base))) $it['njt'] = 1;   // ★ (2026-12-13 13:18, 578차) 파일 이름 그대로 — 그 이름으로 TMDB·AniList 를 찾지 않음(MediaNet)
                 // 그림: '<이름>-poster' · '<이름>' · (폴더에 영화 하나면) poster·folder·cover·movie
                 $pNames = [$lb . '-poster', $lb];
+                if ($partStem !== '') $pNames = array_merge($pNames, [$partStem . '-poster', $partStem]);   // ★ (2026-12-16 18:33, 632차) 디스크 조각 공통 이름
                 if ($single) $pNames = array_merge($pNames, ['poster', 'folder', 'cover', 'movie']);
                 $poster = self::findImg($node['files'], $pNames);
                 if ($poster !== '') $it['poster'] = self::join($dir, $poster);
                 $fNames = [$lb . '-fanart', $lb . '-backdrop'];
+                if ($partStem !== '') $fNames = array_merge($fNames, [$partStem . '-fanart', $partStem . '-backdrop']);   // ★ (2026-12-16 18:33, 632차)
                 if ($single) $fNames = array_merge($fNames, ['fanart', 'backdrop', 'background']);
                 $fan = self::findImg($node['files'], $fNames);
                 if ($fan !== '') $it['fanart'] = self::join($dir, $fan);
@@ -1036,7 +1057,7 @@ class MediaLibrary {
                 foreach ($node['files'] as $fn => $_) {
                     if (self::extOf($fn) !== 'nfo') continue;
                     $fb = self::lower(self::baseOf($fn));
-                    if ($fb === $lb || ($single && $fb === 'movie')) { $nfo = $fn; if ($fb === $lb) break; }
+                    if ($fb === $lb || ($partStem !== '' && $fb === $partStem) || ($single && $fb === 'movie')) { $nfo = $fn; if ($fb === $lb) break; }   // ★ (2026-12-16 18:33, 632차) 디스크 조각은 '품번.nfo' 도
                 }
                 if ($nfo !== '') {
                     $meta = self::readNfo(self::absOf($realRoot, self::join($dir, $nfo)));
@@ -1465,9 +1486,12 @@ class MediaLibrary {
                     $sName = $t;
                 }
                 [$se, $ep] = self::parseEpisode($base);
-                if ($se === 0 && count($segs) >= 2) { $ds = self::seasonFromDir($segs[count($segs) - 1]); if ($ds >= 0) $se = $ds; }
+                // ★ (2026-12-16 13:51, 623차 펜닐 요청 '알아서 진행' — 622차 결정 필요 항목) 특별편: 파일 이름이 S00E01·0x01 이거나 폴더가 Specials·특별편·Season 0 이면 시즌 0(Plex·Jellyfin 과 같게).
+                //   재현: 'Specials/쇼 S00E01.mp4' 가 아래 '시즌 0 이고 회차 있으면 1' 규칙에 걸려 시즌 1 로 들어감(화면 시즌 1 탭 맨 앞) → 이름·폴더로 시즌 0 이 분명할 때만 그 규칙을 건너뜀. 시즌 표기가 없는 이름(E05·제5화)은 종전대로 시즌 1
+                $sp0 = $se === 0 && (preg_match('/s0{1,2}[ ._-]?x?[ ._-]?e\d{1,4}(?![0-9])/i', $base) || preg_match('/(?<![0-9])0{1,2}[x×]\d{2,3}(?![0-9])/iu', $base) || preg_match('/\S[\s._-]+0{1,2}[x×]\d(?![0-9])/iu', $base));   // 대소문자 무시(parseEpisode 와 같게 — 0X05)
+                if ($se === 0 && !$sp0 && count($segs) >= 2) { $ds = self::seasonFromDir($segs[count($segs) - 1]); if ($ds >= 0) $se = $ds; if ($ds === 0) $sp0 = true; }
                 if ($ep === 0 && count($segs) >= 2 && self::seasonFromDir($segs[count($segs) - 1]) >= 0) $ep = self::leadEpisode($base);   // ★ (2026-12-12 16:17, 558차 펜닐 요청 '연동 룰 — plex·젤리핀·깃허브 등 규칙을 최대한 적용' · guessit·Jellyfin 시험 자료로 잰 실패 유형, 코드는 가져오지 않음) 시즌 폴더 안 '16 Some Title'·'7 - 12 Angry Men' — 앞 번호가 회차(시즌 폴더 안에서만)
-                if ($se === 0 && $ep > 0) $se = 1;
+                if ($se === 0 && $ep > 0 && !$sp0) $se = 1;
                 $rel = self::join($dir, $n);
                 $e = ['key' => self::keyOf($rel), 'path' => $rel, 'season' => $se, 'episode' => $ep, 'title' => $base, 'size' => $st[0], 'mtime' => $st[1]];
                 if ((int)($st[2] ?? 0) > (int)$st[1]) $e['added'] = (int)$st[2];   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
@@ -1487,7 +1511,7 @@ class MediaLibrary {
         foreach ($series as $sKey => $s) {
             [$title, $year] = self::parseName($s['name']);
             $eps = $s['eps'];
-            usort($eps, function ($a, $b) { return [$a['season'], $a['episode'], $a['path']] <=> [$b['season'], $b['episode'], $b['path']]; });
+            usort($eps, function ($a, $b) { return [$a['season'] === 0, $a['season'], $a['episode'], $a['path']] <=> [$b['season'] === 0, $b['season'], $b['episode'], $b['path']]; });   // ★ (2026-12-16 13:51, 623차) 특별편(시즌 0)은 맨 뒤 — 첫 재생 화·다음 화·시리즈 첫 화 그림이 본편 1화부터(화면 시즌 탭도 특별편이 뒤)
             $size = 0; $mt = 0; $ad = 0; $seasons = [];
             foreach ($eps as $e) { $size += $e['size']; $mt = max($mt, $e['mtime']); $ad = max($ad, (int)($e['added'] ?? $e['mtime'])); $seasons[$e['season']] = 1; }
             $it = ['key' => self::keyOf($sKey), 'path' => $s['dir'], 'is_series' => true, 'series_folder' => $s['is_folder'], 'title' => $title, 'year' => $year,

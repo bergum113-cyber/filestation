@@ -710,6 +710,13 @@
         });
         buildBar();
         bindMediaSession();
+        // ★ (2026-12-16 21:44, 638차) 진단 기록(mm_*) — 재생·멈춤·곡 끝·곡 바뀜·화면 켬/끔. 화면이 꺼지거나 떠날 때 남은 기록을 바로 보냄
+        a.addEventListener('play', () => mmLog('play'));
+        a.addEventListener('pause', () => mmLog('pause'));
+        a.addEventListener('ended', () => mmLog('ended'));
+        a.addEventListener('loadstart', () => mmLog('trk'));
+        document.addEventListener('visibilitychange', () => { mmLog('vis'); if (document.hidden) mmFlush(true); });
+        window.addEventListener('pagehide', () => mmFlush(true));
         // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 이어 듣기 — 재생 위치를 5초마다·멈출 때·페이지를 떠날 때 이 기기에 적고, 다시 열면 지난 대기열을 그 곡·위치에서 멈춘 채 막대에 올림
         let qtLast = 0;
         a.addEventListener('timeupdate', () => { if (Date.now() - qtLast > 5000) { qtLast = Date.now(); saveQTime(); } });
@@ -1174,6 +1181,7 @@
     const artOk = new Map();
     function msMeta(c) {
         if (!('mediaSession' in navigator) || typeof window.MediaMetadata !== 'function') return;
+        mmDL().metaAt = Date.now();   // ★ (2026-12-16 21:44, 638차) 진단 기록용 — 마지막 잠금화면 정보 보낸 시각
         const put = (art) => {
             try { navigator.mediaSession.metadata = new MediaMetadata({ title: c.title, artist: c.artist || '', album: c.album || '', artwork: art ? [{ src: absUrl(art), sizes: '512x512' }] : [] }); } catch (e) {}
         };
@@ -1203,9 +1211,66 @@
         if (!isFinite(a.duration) || a.duration <= 0) return;
         try { navigator.mediaSession.setPositionState({ duration: a.duration, playbackRate: a.playbackRate || 1, position: Math.min(a.currentTime, a.duration) }); } catch (e) {}
     }
+    // ★ (2026-12-16 21:44, 638차 펜닐 질문 '예전에도 로그에 기록해 달라고 했는데 확실히 로그에 남긴 하는 건가?')
+    //   [빠짐] 진단 기록(ms_*)은 탐색기 음악 재생기(app.js)에만 있었고, 음악 화면(music.php) 재생기는 잠금화면 단추 7개를 등록하면서도 기록이 하나도 없었다
+    //   → 이 재생기로 들으면 잠금화면 문제가 생겨도 로그에 아무것도 안 남았음. 같은 방식으로 기록(mm_* — 탐색기 ms_* 와 구별):
+    //   mm_act(잠금화면 단추가 들어옴 — a·t·off·sinceMeta·sincePos) · mm_play·mm_pause·mm_ended · mm_trk(곡 바뀜) · mm_vis(화면 켬·끔).
+    //   진단 기록이 꺼져 있으면(서버 data/debug_logs 없음) 첫 응답에서 멈춤. 2초마다 묶어 보내고 화면이 꺼지면 바로(sendBeacon), 실패한 묶음은 한 번만 다시
+    //   동작은 바꾸지 않음(기록만). 상태는 함수에 붙여 둠 — 이 줄보다 먼저 불려도 오류 없게
+    function mmDL() { return mmDL.s || (mmDL.s = { q: [], tm: 0, off: false, actAt: 0, act: '', metaAt: 0 }); }
+    function mmFlush(beacon) {
+        const s = mmDL();
+        try {
+            clearTimeout(s.tm); s.tm = 0;
+            if (s.off || !s.q.length) { s.q = []; return; }
+            const batch = s.q.splice(0, 50);
+            const body = JSON.stringify({ batch });
+            if (beacon && navigator.sendBeacon) { navigator.sendBeacon('api.php?action=debug_log', new Blob([body], { type: 'application/json' })); }
+            else {
+                fetch('api.php?action=debug_log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true, credentials: 'same-origin' })
+                    .then((r) => r.json()).then((j) => { if (j && j.disabled) { s.off = true; s.q = []; } else if (!j || j.success === false) mmRetry(batch); })
+                    .catch(() => mmRetry(batch));
+            }
+            if (s.q.length) mmFlush(beacon);
+        } catch (e) {}
+    }
+    function mmRetry(batch) {
+        const s = mmDL();
+        const back = batch.filter((x) => x && !x._r);
+        if (s.off || !back.length) return;
+        back.forEach((x) => { x._r = 1; });
+        s.q = back.concat(s.q).slice(0, 300);
+        if (!s.tm) s.tm = setTimeout(() => mmFlush(false), 5000);
+    }
+    function mmLog(ev, d) {
+        const s = mmDL();
+        if (s.off) return;
+        try {
+            const a = P.audio, c = P.cur(), now = Date.now(), ms = ('mediaSession' in navigator) ? navigator.mediaSession : null;
+            s.q.push({ event: 'mm_' + ev, t: now, detail: Object.assign({
+                vis: document.visibilityState, state: ms ? ms.playbackState : 'na', hasMeta: !!(ms && ms.metadata),
+                title: c ? String(c.title || '').slice(0, 40) : null, pos: P.pos, n: P.order.length,
+                paused: a ? a.paused : null, cur: a ? Math.round((a.currentTime || 0) * 10) / 10 : null,
+                dur: (a && isFinite(a.duration) && a.duration > 0) ? Math.round(a.duration * 10) / 10 : null, rs: a ? a.readyState : null,
+                sinceAct: s.actAt ? now - s.actAt : null, lastAct: s.act || null,
+                sinceMeta: s.metaAt ? now - s.metaAt : null, sincePos: msPosAt ? now - msPosAt : null
+            }, d || {}) });
+            if (s.q.length >= 25) mmFlush(false);
+            else if (!s.tm) s.tm = setTimeout(() => mmFlush(false), 2000);
+        } catch (e) {}
+    }
+    function mmWrap(k, f) {
+        return (d) => {
+            try {
+                const s = mmDL(); s.actAt = Date.now(); s.act = k;
+                mmLog('act', { a: k, t: (d && d.seekTime != null && isFinite(d.seekTime)) ? Math.round(d.seekTime * 100) / 100 : null, off: (d && d.seekOffset != null) ? d.seekOffset : null });
+            } catch (e) {}
+            return f(d);
+        };
+    }
     function bindMediaSession() {
         if (!('mediaSession' in navigator)) return;
-        const set = (k, f) => { try { navigator.mediaSession.setActionHandler(k, f); } catch (e) {} };
+        const set = (k, f) => { try { navigator.mediaSession.setActionHandler(k, mmWrap(k, f)); } catch (e) {} };   // ★ (2026-12-16 21:44, 638차) 들어올 때마다 mm_act 기록(처리는 그대로)
         // 잠금 화면 재생·일시정지는 지금 상태를 뒤집지 않고 그 뜻대로(탐색기 음악 플레이어 96차와 같음)
         set('play', () => { if (P.cur() && P.audio.paused) P.audio.play().catch(() => {}); });
         set('pause', () => { if (!P.audio.paused) P.audio.pause(); });

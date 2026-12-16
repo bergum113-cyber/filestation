@@ -72,7 +72,8 @@ class MediaNet {
         return ['tmdb_set' => $k !== '', 'tmdb_tail' => $k !== '' ? substr($k, -4) : '',
                 'mt_url' => (string)($s['mt_url'] ?? ''), 'mt_token_set' => (string)($s['mt_token'] ?? '') !== '',
                 'mu_on' => !empty($s['mu_on']), 'mu_dz' => !array_key_exists('mu_dz', $s) || !empty($s['mu_dz']), 'r18_on' => !array_key_exists('r18_on', $s) || !empty($s['r18_on']),   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀)
-                'sk_url' => (string)($s['sk_url'] ?? ''), 'sk_key_set' => (string)($s['sk_key'] ?? '') !== ''];   // ★ (2026-12-12 10:34, 547차 펜닐 요청 '섞는 방식에 Shoko 도 쓸 수 있게') Shoko 주소(관리자 화면)·키는 '있음'만   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 인터넷 정보(MusicBrainz·LRCLIB) 켬
+                'sk_url' => (string)($s['sk_url'] ?? ''), 'sk_key_set' => (string)($s['sk_key'] ?? '') !== '',   // ★ (2026-12-12 10:34, 547차 펜닐 요청 '섞는 방식에 Shoko 도 쓸 수 있게') Shoko 주소(관리자 화면)·키는 '있음'만   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 인터넷 정보(MusicBrainz·LRCLIB) 켬
+                'fa_set' => (string)($s['fa_key'] ?? '') !== '', 'fa_tail' => (string)($s['fa_key'] ?? '') !== '' ? substr((string)$s['fa_key'], -4) : ''];   // ★ (2026-12-16 17:49, 631차 펜닐 요청 '연동 추가할 만한 것 — 메인과 서브 문제없이 정하고 추가(유료 제외)') Fanart.tv 키는 '있음'·끝 4자리만
     }
 
     /** ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 주소 확인 — http(s)://호스트[:포트][/경로] 만(계정·물음표·# 안 됨). 맞으면 끝 / 뗀 주소, 아니면 null */
@@ -125,6 +126,13 @@ class MediaNet {
             $sk = self::skLogin((string)$s['sk_url'], trim((string)$in['sk_user']), (string)($in['sk_pass'] ?? ''));
             if ($sk === '') return ['success' => false, 'error' => __('media_net_sk_login', 'Shoko 에 로그인하지 못했습니다(주소·아이디·비밀번호 확인).')];
             $s['sk_key'] = $sk;
+        }
+        // ★ (2026-12-16 17:49, 631차 펜닐 요청 '연동 추가할 만한 것 — 메인과 서브 문제없이 정하고 추가(유료 제외)') Fanart.tv 프로젝트 키 — 32자리 16진수만(주소에 그대로 들어가므로). fa_clear=1 이면 지움
+        if (!empty($in['fa_clear'])) unset($s['fa_key']);
+        elseif (isset($in['fa_key']) && trim((string)$in['fa_key']) !== '') {
+            $fk = trim((string)$in['fa_key']);
+            if (!preg_match('/^[0-9a-f]{32}$/i', $fk)) return ['success' => false, 'error' => __('media_net_bad_fakey', 'Fanart.tv 키 모양이 아닙니다(32자리).')];
+            $s['fa_key'] = strtolower($fk);
         }
         if (array_key_exists('mu_on', $in)) $s['mu_on'] = !empty($in['mu_on']);
         if (array_key_exists('mu_bg_auto', $in)) $s['mu_bg_auto'] = !empty($in['mu_bg_auto']);
@@ -420,6 +428,9 @@ class MediaNet {
 
     /** 목록 화면용 — 이미 받아 둔 것만(바깥 접속 없음): 포스터·제목 */
     public static function applyCached($lib, array $items): array {
+        // ★ (2026-12-16 17:49, 631차) Fanart.tv(보조) — 받아 둔 것이 있는 라이브러리만, 다른 정보를 다 입힌 뒤 빈 곳에만(faAdd). 바깥 접속 없음
+        static $faIn = false;
+        if (!$faIn && is_array($lib) && isset($lib['id']) && is_dir(self::storeDir('fa_' . (int)$lib['id']))) { $faIn = true; try { $items = self::applyCached($lib, $items); } finally { $faIn = false; } return self::faAdd($lib, $items); }
         // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야')
         //   '인터넷 정보 안 씀' 작품은 빼고 입히고, 'TMDB 작품을 직접 고름'(TMDB+MetaTube 라이브러리) 작품은 TMDB 것만 입힘. 순서는 그대로
         static $inner = false;
@@ -803,6 +814,129 @@ class MediaNet {
     }
 
     // ===================================================================================
+    // ★ (2026-12-16 17:49, 631차 펜닐 요청 '연동 추가할 만한 것 — 메인과 서브 문제없이 정하고 추가(유료 제외)')
+    //   정보처 역할(메인·보조) — 메인: 내 파일(포스터·배경·NFO) → 라이브러리가 고른 정보처(TMDB / MetaTube·R18.dev / AniList·Shoko) → 정보 고치기(직접 고친 칸이 맨 위).
+    //   보조는 메인을 덮지 않고 빈 곳만: Fanart.tv — ① 제목 로고(덧붙임 — 제목을 직접 고쳤으면 화면이 글 제목을 씀) ② 배경이 하나도 없을 때 배경 ③ 포스터가 하나도 없을 때 포스터.
+    //   TMDB 로 연결된 영화·TV 만(작품 번호로 물음 — 제목으로 찾지 않아 잘못 붙을 일이 없음). TV 는 TMDB 의 TVDB 번호로. 상세를 열 때만 바깥에 묻고 30일(못 찾음 7일·접속 실패 10분) 보관.
+    //   기록: media_meta/fa_<라이브러리>_i (열쇠 → {ok, t, id:'m603'|'t81189', tp:그때 TMDB 포스터, d:{logo, bg, poster}}). 그림은 assets.fanart.tv 주소 그대로(화면이 바로 받음 — TMDB 그림과 같은 방식)
+    //   키: 무료 프로젝트 키(fanart.tv → Get an API key). 유료 없음. 스크래핑 없음(공식 API v3)
+    const FA_OK_TTL = 2592000, FA_MISS_TTL = 604800;
+    private static function faKey(): string { return (string)(self::settings()['fa_key'] ?? ''); }
+    public static function faOn(): bool { return self::faKey() !== '' && function_exists('curl_init'); }
+    private static function faBase(): string { return defined('MEDIA_NET_FA_BASE') ? rtrim((string)MEDIA_NET_FA_BASE, '/') : 'https://webservice.fanart.tv/v3'; }
+    /** Fanart.tv 그림 주소 확인 — https://assets.fanart.tv/fanart/… 의 jpg·png 만(http 는 https 로). 아니면 '' */
+    public static function faUrl($u): string {
+        $u = (string)$u;
+        if (strncmp($u, 'http://assets.fanart.tv/', 24) === 0) $u = 'https://' . substr($u, 7);
+        return (strlen($u) <= 300 && preg_match('~^https://assets\.fanart\.tv/fanart/[A-Za-z0-9._\-/]+\.(?:jpg|jpeg|png)$~i', $u) && strpos($u, '..') === false) ? $u : '';
+    }
+    /** GET — 접속 실패·한도·키 틀림이면 $err, 못 찾음(404)이면 null */
+    private static function faGet(string $path, bool &$err, ?int &$code = null): ?array {
+        $ch = curl_init(self::faBase() . $path . '?' . http_build_query(['api_key' => self::faKey()], '', '&', PHP_QUERY_RFC3986));
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => ['Accept: application/json'], CURLOPT_TIMEOUT => 8, CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_MAXFILESIZE => 2097152,
+            CURLOPT_USERAGENT => 'FileStation/' . (defined('APP_VERSION') ? APP_VERSION : '5'), CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+        ]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $cerr = curl_errno($ch);
+        curl_close($ch);
+        if ($cerr || $body === false || $code === 0 || $code >= 500 || $code === 429 || $code === 401 || $code === 403) { $err = true; self::log('Fanart.tv 접속 실패 HTTP ' . $code . ' curl ' . $cerr); return null; }
+        if ($code !== 200) return null;
+        $j = json_decode((string)$body, true);
+        return is_array($j) ? $j : null;
+    }
+    /** 여러 칸의 그림 중 하나 — 말(lang) 차례($langs, 없으면 아무 말) → 추천(likes) 많은 것 */
+    private static function faPick(array $j, array $keys, array $langs): string {
+        $c = [];
+        foreach ($keys as $ki => $k) foreach ((array)($j[$k] ?? []) as $x) {
+            if (!is_array($x)) continue;
+            $u = self::faUrl($x['url'] ?? '');
+            if ($u === '') continue;
+            $l = strtolower((string)($x['lang'] ?? ''));
+            $li = array_search($l, $langs, true);
+            $c[] = [$li === false ? 99 : $li, $ki, -(int)($x['likes'] ?? 0), $u];
+        }
+        if (!$c) return '';
+        usort($c, function ($a, $b) { return [$a[0], $a[1], $a[2]] <=> [$b[0], $b[1], $b[2]]; });
+        return $c[0][3];
+    }
+    /** 작품 번호로 물음 — ['ok','err','d'=>[logo,bg,poster]] */
+    private static function faFetch(bool $tv, int $tmdbId): array {
+        $err = false;
+        if ($tv) {
+            $x = self::tmdbOn() ? self::tmdbGet('/tv/' . $tmdbId . '/external_ids', [], $err) : null;
+            $tvdb = (int)($x['tvdb_id'] ?? 0);
+            if ($tvdb <= 0) return ['ok' => false, 'err' => $err];
+            $j = self::faGet('/tv/' . $tvdb, $err);
+            $keys = [['hdtvlogo', 'clearlogo'], ['showbackground'], ['tvposter']];
+        } else {
+            $j = self::faGet('/movies/' . $tmdbId, $err);
+            $keys = [['hdmovielogo', 'movielogo'], ['moviebackground'], ['movieposter']];
+        }
+        if (!is_array($j)) return ['ok' => false, 'err' => $err];
+        $d = ['logo' => self::faPick($j, $keys[0], ['ko', 'en', '', '00']), 'bg' => self::faPick($j, $keys[1], ['', '00', 'ko', 'en']), 'poster' => self::faPick($j, $keys[2], ['ko', 'en', '', '00'])];
+        $d = array_filter($d, function ($v) { return $v !== ''; });
+        return $d ? ['ok' => true, 'err' => false, 'd' => $d] : ['ok' => false, 'err' => false];
+    }
+    /** 이 작품의 Fanart.tv 기록 — 받아 둔 것이 새것이고 같은 작품 번호면 그것, 아니면($net 이고 켜져 있으면) 물어 저장. 없으면 null */
+    private static function faEnsure(array $lib, string $key, array $d, bool $net): ?array {
+        $tid = (int)($d['tmdb_id'] ?? 0);
+        if ($key === '' || $tid <= 0) return null;
+        $tv = ($d['tmdb_type'] ?? '') === 'tv';
+        $id = ($tv ? 't' : 'm') . $tid;
+        $name = 'fa_' . (int)$lib['id'];
+        $rec = self::storeGet($name, $key);
+        $now = time();
+        $fresh = is_array($rec) && ($rec['id'] ?? '') === $id && ($now - (int)($rec['t'] ?? 0)) < (!empty($rec['ok']) ? self::FA_OK_TTL : (!empty($rec['err']) ? self::ERR_TTL : self::FA_MISS_TTL));
+        if (!$fresh && $net && self::faOn()) {
+            $nr = self::faFetch($tv, $tid);
+            if (!empty($nr['err']) && is_array($rec) && !empty($rec['ok']) && ($rec['id'] ?? '') === $id) { $rec['t'] = $now - self::FA_OK_TTL + self::ERR_TTL; }   // 접속이 잠깐 안 되면 받아 둔 것 그대로(10분 뒤 다시)
+            else $rec = ['ok' => !empty($nr['ok']), 'err' => !empty($nr['err']), 't' => $now, 'id' => $id, 'tp' => (string)($d['tposter'] ?? '')] + (!empty($nr['ok']) ? ['d' => $nr['d']] : []);
+            self::storePut($name, $key, $rec);
+        }
+        return (is_array($rec) && !empty($rec['ok']) && ($rec['id'] ?? '') === $id) ? $rec : null;
+    }
+    /** 빈 곳만 채움(메인을 덮지 않음) — flogo(제목 로고)·fbackdrop(배경이 하나도 없을 때)·fposter(포스터가 하나도 없을 때) */
+    private static function faFill(array $it, ?array $rec): array {
+        if (!is_array($rec) || !is_array($rec['d'] ?? null)) return $it;
+        $fd = $rec['d'];
+        if (($u = self::faUrl($fd['logo'] ?? '')) !== '') $it['flogo'] = $u;
+        if (empty($it['fanart']) && empty($it['landscape']) && empty($it['tbackdrop']) && empty($it['mbackdrop']) && ($u = self::faUrl($fd['bg'] ?? '')) !== '') $it['fbackdrop'] = $u;
+        if (empty($it['poster']) && empty($it['tposter']) && empty($it['mposter']) && ($u = self::faUrl($fd['poster'] ?? '')) !== '') $it['fposter'] = $u;
+        return $it;
+    }
+    /** 목록·홈 — 받아 둔 Fanart.tv 를 빈 곳에만(바깥 접속 없음). 인터넷 정보 안 씀·NFO 작품은 빼고, TMDB 포스터가 그때와 다르면(다른 작품으로 다시 연결됨) 뺌 */
+    private static function faAdd(array $lib, array $items): array {
+        $libId = (int)$lib['id'];
+        $all = self::storeAll('fa_' . $libId);
+        if (!$all) return $items;
+        $fl = MediaLibrary::netFlags($libId);
+        foreach ($items as &$it) {
+            if (!is_array($it)) continue;
+            $k = (string)($it['key'] ?? '');
+            $r = $all[$k] ?? null;
+            if (!is_array($r) || empty($r['ok']) || !empty($it['has_nfo']) || isset($fl['off'][$k])) continue;
+            if (isset($it['tposter']) && (string)($r['tp'] ?? '') !== '' && (string)$it['tposter'] !== (string)$r['tp']) continue;
+            if (!isset($it['file_title']) && empty($it['tposter']) && empty($it['tbackdrop'])) continue;   // 지금 TMDB 정보로 보이는 작품만
+            $it = self::faFill($it, $r);
+        }
+        unset($it);
+        return $items;
+    }
+    /** [연결 시험] — 저장된 키로 영화 하나(매트릭스, TMDB 603)를 물음 */
+    public static function faTest(): array {
+        if (!function_exists('curl_init')) return ['ok' => false, 'error' => 'curl'];
+        if (self::faKey() === '') return ['ok' => false, 'error' => __('media_net_fa_nokey', 'Fanart.tv 키를 먼저 저장해 주세요.')];
+        $err = false; $code = 0;
+        $j = self::faGet('/movies/603', $err, $code);
+        if ($code === 401 || $code === 403) return ['ok' => false, 'error' => __('media_net_fa_badkey', 'Fanart.tv 키가 맞지 않습니다. fanart.tv 에서 받은 프로젝트 키를 다시 확인해 주세요.') . ' (HTTP ' . $code . ')'];
+        if ($err || !is_array($j)) return ['ok' => false, 'error' => __('media_net_fa_noconn', 'Fanart.tv 에 접속하지 못했습니다. 서버의 인터넷·방화벽을 확인해 주세요.') . ' (HTTP ' . $code . ')'];
+        return ['ok' => true];
+    }
+
+    // ===================================================================================
     // ★ (2026-12-11 10:25, 519차 펜닐 요청 '미디어 상세정보에서 주연 배우의 다른 작품 연동·시리즈 연동이 자동으로 · 정보 고치기 시리즈 검색 · 다른 작품 항목' · 펜닐 결정: 배우 화면으로 이동·같은 시리즈/배우/제작사·레이블·같은 라이브러리만·TMDB 컬렉션은 상세를 열 때 하나씩)
     //   작품 사이 연결 — 배우(a)·시리즈(s)·제작사(st)·레이블(lb). 같은 라이브러리 안에서만, 그 사용자가 볼 수 있는 작품만.
     //   색인(media_meta/rel_<라이브러리>.json): 작품마다 NFO(n)·TMDB(t)·MetaTube(m) 에서 뽑은 것을 따로 둠(받은 시각·NFO 고친 시각이 그대로면 다시 읽지 않음 —
@@ -979,6 +1113,36 @@ class MediaNet {
             } elseif (self::relNorm((string)($b[$kind] ?? '')) === $nv) { $ks[] = $k; $shown = (string)$b[$kind]; }
         }
         return ['name' => $shown, 'img' => $img, 'keys' => $ks];
+    }
+    /** ★ (2026-12-16 15:33, 628차 펜닐 요청 '검색을 라이브러리 전체 통합으로 · 배우도 검색 · 포스터를 작품별처럼 배우별로도')
+     *  배우 모으기 — $sets(relMany 와 같은 모양: [[라이브러리, 볼 수 있는 작품(열쇠 → 작품)], …])에서 배우마다 작품 수·사진 하나.
+     *  작품 수는 같은 시리즈 회차(작품의 es — markEp)를 한 편으로 셈(모아 보기 화면이 회차를 한 장으로 묶는 것과 같게). $q 가 있으면 이름에 그 글이 든 배우만.
+     *  차례: 작품 많은 순 → 이름순. 쓰는 곳: api.php media_people(배우별 보기)·media_find(통합 찾기) */
+    public static function relPeople($ml, array $sets, string $q = '', int $max = 3000): array {
+        $nq = self::relNorm($q);
+        $by = [];
+        foreach ($sets as $st) {
+            $lid = (int)$st[0]['id'];
+            foreach (self::relAll($ml, $st[0], $st[1]) as $k => $b) {
+                $k = (string)$k; $it = $st[1][$k] ?? null;
+                $g = $lid . '|' . ((is_array($it) && !empty($it['es'])) ? 's:' . self::relNorm((string)$it['es']) : 'k:' . $k);
+                foreach ((array)($b['a'] ?? []) as $i => $n) {
+                    $n = (string)$n; $nv = self::relNorm($n);
+                    if ($nv === '' || ($nq !== '' && mb_strpos($nv, $nq, 0, 'UTF-8') === false)) continue;
+                    if (!isset($by[$nv])) $by[$nv] = ['name' => $n, 'img' => '', 'g' => []];
+                    $by[$nv]['g'][$g] = 1;
+                    if ($by[$nv]['img'] === '') $by[$nv]['img'] = self::relImg($lid, $k, $b, (int)$i);
+                }
+            }
+        }
+        $o = [];
+        foreach ($by as $nv => $x) $o[] = ['name' => $x['name'], 'img' => $x['img'], 'n' => count($x['g']), '_s' => (string)$nv];
+        usort($o, function ($a, $b) { return ($b['n'] <=> $a['n']) ?: strcmp($a['_s'], $b['_s']); });
+        $tot = count($o);
+        $o = array_slice($o, 0, max(0, $max));
+        foreach ($o as &$x) unset($x['_s']);
+        unset($x);
+        return ['total' => $tot, 'people' => $o];
     }
     /** 정보 고치기의 고르기 목록 — 이 라이브러리에 있는 시리즈·제작사·레이블·배우 이름(많이 쓴 순, 2000개까지) */
     public static function relNames($ml, array $sets): array {   // ★ (2026-12-11 14:41, 527차 펜닐 요청 '정보 고치기 자세히 시리즈 고르기 방식 개선 — 스틸컷처럼 · 자동·직접 입력·목록 모두 만족') 모든 라이브러리($sets — relMany 주석) · 시리즈는 편수(sc)도
@@ -1197,6 +1361,7 @@ class MediaNet {
         if (empty($it['poster']) && !empty($d['tposter'])) $it['tposter'] = $d['tposter'];
         if (empty($it['fanart']) && !empty($d['tbackdrop'])) $it['tbackdrop'] = $d['tbackdrop'];
         if (empty($it['stills']) && !empty($d['tstills'])) $it['tstills'] = $d['tstills'];   // ★ (2026-12-08 23:12, 484차 펜닐 요청) 내 폴더 스틸컷이 있으면 그것이 먼저
+        $it = self::faFill($it, self::faEnsure($lib, $key, $d, $open));   // ★ (2026-12-16 17:49, 631차) Fanart.tv(보조) — 제목 로고 + 빈 배경·포스터만 채움(상세를 열 때만 바깥에 물음)
         $it['from_tmdb'] = true;
         return $it;
     }
@@ -1779,6 +1944,7 @@ class MediaNet {
         self::storeDrop('mt_' . $libId);   // ★ (2026-12-09 07:25, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 옛 한 파일과 조각 모두
         self::storeDrop('tmdb_' . $libId);
         self::storeDrop('an_' . $libId);   // ★ (2026-12-12 10:04, 546차) 애니 기록도
+        self::storeDrop('fa_' . $libId);   // ★ (2026-12-16 17:49, 631차) Fanart.tv 기록도
         self::reviewDrop($libId);   // ★ (2026-12-12 15:32, 557차) 연결 점검 '확인함' 표시도
         foreach (['tmdb', 'mt', 'an'] as $kind) {   // ★ (2026-12-09 01:50, 499차 펜닐 요청 '파일이 수만 개인데 언제 될지 모르겠네 — 개선 필요') 작품별 자세한 정보 폴더도
             $dd = self::detDir($kind, $libId);
@@ -2329,6 +2495,7 @@ class MediaNet {
         //   이 라이브러리 종류가 쓸 수 있는 정보처를 모두(use 0 = 이 라이브러리는 안 씀 — 받은 기록은 보지 않음) + 돕는 곳(aux — R18.dev: MetaTube 보완, Shoko: AniList 찾기 도움)
         $mv = in_array((string)($lib['type'] ?? ''), ['movie', 'tv'], true);
         if ($mv) $out[] = in_array($src, ['tmdb', 'both'], true) ? ['p' => 'tmdb', 'use' => 1, 'on' => self::tmdbOn() ? 1 : 0] + $one('tmdb', self::tmRec($libId, $key)) : ['p' => 'tmdb', 'use' => 0, 'on' => self::tmdbOn() ? 1 : 0, 'st' => 'unused'];
+        if ($mv) $out[] = ['p' => 'fa', 'aux' => 1, 'use' => in_array($src, ['tmdb', 'both'], true) ? 1 : 0, 'on' => self::faOn() ? 1 : 0];   // ★ (2026-12-16 19:15, 634차 펜닐 요청 '라이브러리 관리·연결 탭 — 주/보조 안 된 것 추가, 보조는 새 줄이 (주와) 안 맞게 — 보조니까') Fanart.tv — TMDB 보조(631차)
         if (empty($it['is_series'])) {
             $mtUse = in_array($src, ['mt', 'both'], true);
             $out[] = $mtUse ? ['p' => 'mt', 'use' => 1, 'on' => self::mtOn() ? 1 : 0] + $one('mt', self::mtRec($libId, $key)) : ['p' => 'mt', 'use' => 0, 'on' => self::mtOn() ? 1 : 0, 'st' => 'unused'];

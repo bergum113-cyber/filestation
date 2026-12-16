@@ -2222,6 +2222,32 @@ class FSAudioPlayer {
                     });
                 }
             };
+            // ★ (2026-12-16 21:19, 637차 펜닐 요청 '알아서 진행' — 636차 다음 시작점 · 12-16 로그 '잠금화면에서 끌어도 다음 곡으로 안 넘어감 → 일시정지·재생하니 됨')
+            //   [왜] 끌기(seekto)만 기록이 있고 재생·멈춤·10초 뒤로/앞으로·이전/다음은 잠금화면에서 들어와도 기록이 없어, 끌기가 막힌 동안
+            //   '끌기만 막힌 것'인지 '잠금화면 조작이 모두 안 들어온 것'인지 가를 수 없었다. 곡 넘기는 중(_trkSwitching)이라 버린 탐색도 기록이 없었다.
+            //   [어떻게] 처리기마다 앞에 기록 한 줄(ms_act — a 단추·t 끌기 위치·off 10초 값·sw 곡 넘기는 중·cur·dur·sinceMeta 마지막 잠금화면 정보 보내기 뒤 ms)을 붙여 감쌈.
+            //   처리 자체는 그대로 부른다(동작 변경 없음). 504차 다시 등록도 같은 감싼 처리기를 씀. 진단 기록이 꺼져 있으면 _msLog 가 곧바로 끝남
+            Object.keys(_msHandlers).forEach((_act) => {
+                const _fn = _msHandlers[_act];
+                _msHandlers[_act] = (details) => {
+                    try {
+                        const _n = Date.now(), _au = this.audio;
+                        this._msActAt = _n;
+                        this._msActName = _act;
+                        const _d = _au ? _au.duration : NaN;
+                        this._msLog('act', {
+                            a: _act,
+                            t: (details && details.seekTime != null && isFinite(details.seekTime)) ? Math.round(details.seekTime * 100) / 100 : null,
+                            off: (details && details.seekOffset != null) ? details.seekOffset : null,
+                            sw: !!this._trkSwitching,
+                            cur: _au ? Math.round((_au.currentTime || 0) * 10) / 10 : null,
+                            dur: (isFinite(_d) && _d > 0) ? Math.round(_d * 10) / 10 : null,
+                            sinceMeta: this._msMetaSetAt ? _n - this._msMetaSetAt : null
+                        });
+                    } catch (e) {}
+                    return _fn(details);
+                };
+            });
             this._msHandlers = _msHandlers;   // ★ (2026-12-09 08:54, 504차 펜닐 제보 '아이폰 잠금화면이 10초 뒤로·앞으로 대신 이전·다음 곡(회색)으로 바뀌고 진행 막대가 안 됨' · 사진) 강한 재획득 뒤 다시 등록할 때 같은 처리기를 씀(_reacquireMediaSession)
             const _msOk = [], _msFail = {};
             Object.keys(_msHandlers).forEach((_act) => {
@@ -5589,6 +5615,9 @@ class FSAudioPlayer {
             sincePs:   _ago(this._psSentAt),          // 마지막 위치 보고 뒤 경과(ms)
             sinceHard: _ago(this._lastHardReacqAt),   // 마지막 강한 재획득 뒤 경과(ms)
             sinceSeek: _ago(this._lastSeektoAt),      // 마지막 탐색 요청 수신 뒤 경과(ms)
+            sinceMeta: _ago(this._msMetaSetAt),       // ★ (2026-12-16 21:19, 637차) 마지막 잠금화면 정보 보내기(2초 제목·30초 표지·곡 전환) 뒤 경과(ms)
+            sinceAct:  _ago(this._msActAt),           // ★ (2026-12-16 21:19, 637차) 마지막 잠금화면 조작(단추·끌기 — ms_act) 뒤 경과(ms)
+            lastAct:   this._msActName || null,       // ★ (2026-12-16 21:19, 637차) 그 조작 이름
             lastPsOk:  (typeof this._lastRestorePs === 'boolean') ? this._lastRestorePs : null
         };
     }
@@ -6775,10 +6804,25 @@ const App = {
                             this._debugLogDisabled = true;
                             this._debugLogQ = [];
                         }
-                    }).catch(() => {});
+                        else if (!j || j.success === false) this._debugLogRetry(batch);   // ★ (2026-12-16 21:44, 638차) 서버가 받지 못함(한도 등) — 한 번 다시
+                    }).catch(() => this._debugLogRetry(batch));   // ★ (2026-12-16 21:44, 638차) 망이 끊겨 못 보냄 — 한 번 다시
                 }
                 if (this._debugLogQ.length) this._debugLogFlush(useBeacon);   // 50건 넘게 쌓였으면 이어서
             } catch(e) {}
+        };
+        // ★ (2026-12-16 21:44, 638차 펜닐 질문 '예전에도 로그에 기록해 달라고 했는데 확실히 로그에 남긴 하는 건가?')
+        //   [빠짐] 묶음 보내기가 망 끊김(지하철 등)·서버 거절로 실패하면 그 묶음(최대 50건)을 조용히 버렸다 → 실패한 묶음은 **한 번만** 다시 보냄
+        //   (다시 보낸 것은 표시(_r)가 있어 또 실패하면 버림 — 요청이 늘어나 한도에 걸리는 일 없게. 쌓아 두는 것은 300건까지, 5초 뒤)
+        //   sendBeacon(화면 꺼질 때)은 브라우저가 맡아 보내므로 그대로
+        this._debugLogRetry = function(batch) {
+            try {
+                if (this._debugLogDisabled || !Array.isArray(batch)) return;
+                const back = batch.filter((x) => x && !x._r);
+                if (!back.length) return;
+                back.forEach((x) => { x._r = 1; });
+                this._debugLogQ = back.concat(this._debugLogQ).slice(0, 300);
+                if (!this._debugLogTimer) this._debugLogTimer = setTimeout(() => this._debugLogFlush(false), 5000);
+            } catch (e) {}
         };
         if (!this._debugLogHooked) {
             this._debugLogHooked = true;
@@ -13022,6 +13066,7 @@ const App = {
             isFirstLoad: !this.currentStorage
         });
         const isFirstLoad = !this.currentStorage;
+        if (!isFirstLoad) this._navFrom = { sid: id, osid: this.currentStorage, from: this.currentPath || '', to: typeof path === 'string' ? path : '', at: Date.now() };   // ★ (2026-12-16 22:31, 640차) 다른 스토리지에서 사이드로 보관함을 눌렀다 [취소]하면 원래 스토리지·폴더로(navigate 의 639차 기록과 같은 모양 + 원래 스토리지 osid)
         this._searchSeq = (this._searchSeq || 0) + 1;   // ★ (2026-10-28 18:04) 진행 중인 검색 응답은 버림(doSearch 의 번호 비교)
         
         // vault 뷰 해제
@@ -14250,6 +14295,7 @@ const App = {
     
     // 폴더 이동
     navigate(path, addHistory = true, selectFile = null) {
+        this._navFrom = { sid: this.currentStorage, from: this.currentPath || '', to: path || '', at: Date.now() };   // ★ (2026-12-16 22:09, 639차 펜닐 제보 'E2E 폴더 — 사이드에서 들어가면 폴더마다 비밀번호를 물음') 사이드에서 보관함을 눌렀다 [취소]하면 누르기 전 자리로 돌아가게(vaultOpenFolder·closeModal)
         // vault 뷰에서 다른 폴더로 이동 시 vault 해제
         if (this.vault && this.vault.isVaultView) {
             this.vault.isVaultView = false;
@@ -52160,6 +52206,35 @@ const App = {
         return ok;
     },
     
+    // ★ (2026-12-16 22:09, 639차 펜닐 제보 'E2E 폴더 — 사이드에서 들어가면 폴더마다 비밀번호를 물음 · 탐색기와 같게') 이 보관함을 열 수 있는, 이미 연 키 찾기.
+    //   후보: 같은 스토리지에서 연 **위쪽 보관함**(가까운 것부터)만 — 탐색기에서 위에서부터 내려가며 물려받는 것과 같음. 같은 키 객체는 한 번만.
+    //   아래쪽 보관함 키는 보지 않음: 하위에서 [잠금]은 같은 키 객체만 지워, 따로 연 아래쪽 키가 남으면 잠근 위 보관함이 그 키로 비밀번호 없이 다시 열릴 수 있어서
+    //   이 폴더 확인값(validator)으로 하나씩 검사해 맞는 첫 키. 확인값이 없거나 정보를 못 읽으면 null(물려주지 않고 비밀번호 창으로 — 안전 쪽). 검사는 vault_info 1번 + 후보 20개까지
+    async _vaultRelatedKey(storageId, path) {
+        try {
+            const pre = `${storageId}:`;
+            const anc = [];
+            for (const [ck, k] of this.vault.keys) {
+                if (!k || typeof ck !== 'string' || !ck.startsWith(pre)) continue;
+                const p = ck.slice(pre.length);
+                if (!p || p === path) continue;
+                if (path.startsWith(p + '/')) anc.push([p.length, k]);
+            }
+            if (!anc.length) return null;
+            anc.sort((a, b) => b[0] - a[0]);
+            const cands = [];
+            for (const [, k] of anc) if (!cands.includes(k)) cands.push(k);
+            const info = await this.api('vault_info', { storage_id: storageId, path: path }, 'GET');
+            if (!info || !info.success || !info.is_vault) return null;
+            const validator = info.passwordValidator || info.password_validator;
+            if (!validator) return null;
+            for (const k of cands.slice(0, 20)) {
+                try { if (await E2ECrypto.verifyPassword(k, validator)) return k; } catch (e) {}
+            }
+        } catch (e) {}
+        return null;
+    },
+
     /** 암호화 폴더 생성 */
     async vaultCreate() {
         
@@ -52379,6 +52454,27 @@ const App = {
             }
         }
         
+        // ★ (2026-12-16 22:09, 639차 펜닐 제보 'E2E 폴더 — 탐색기에서 처음 폴더에 비밀번호를 넣으면 하위 폴더는 안 묻는데, 사이드에서 들어가면 폴더마다 물음 · 탐색기와 같게')
+        //   재현(보관함 잠금트리/하위A/하위A2·하위B, 같은 비밀번호): 탐색기 목록으로 내려가면 위 '부모 키 물려받기'로 안 묻는데, 사이드(_treeGo → navigate)는
+        //   navigate 가 보관함 보기를 먼저 꺼서 위 갈래를 못 타 — 보관함을 열어 둔 채여도 하위A·하위B·하위A2 를 모두 다시 물었음(보관함 밖에서 깊은 폴더를 바로 눌러도 같음).
+        //   → 이미 연 **위쪽 보관함**(가까운 것부터)의 키 중 이 폴더 비밀번호 확인값(validator)과 맞는 것이 있으면 물려줌(탐색기 물려받기와 같은 결과).
+        //   확인값으로 반드시 검사 — 비밀번호가 다른 보관함(옮겨 넣은 것 등)은 종전처럼 묻는다(37차 안전장치 그대로). 확인값이 없으면 물려주지 않고 묻는다
+        {
+            const _rk = await this._vaultRelatedKey(storageId, path);
+            if (_isMoved()) return;
+            if (_rk) {
+                try { const _hs = history.state; if (!(this.vault && this.vault.isVaultView) && !(_hs && !_hs.board && String(_hs.storageId) === String(storageId) && (_hs.path || '') === path)) history.pushState({ storageId: storageId, path: path, vaultFrom: (_hs && !_hs.board && String(_hs.storageId) === String(storageId)) ? (_hs.path || '') : null }, '', `#storage=${storageId}&path=${encodeURIComponent(path)}`); } catch (e) {}   // 위 첫 갈래(이미 연 보관함)와 같은 기록 처리
+                this.vault.keys.set(this._vaultCacheKey(storageId, path), _rk);   // 같은 키 객체 — 잠글 때 함께 잠김(vaultLock)
+                this.currentPath = path;
+                this.vault.currentVaultPath = path;
+                this.vault.isVaultView = true;
+                this._saveVaultKeyToSession(storageId, path, _rk);
+                this._treeVaultRefresh(storageId);   // 사이드 나무의 잠김 줄도 열린 것으로(비밀번호로 열 때와 같게)
+                await this.vaultLoadFiles();
+                return;
+            }
+        }
+        
         // vault 정보 가져오기
         const info = await this.api('vault_info', { storage_id: storageId, path: path }, 'GET');
         if (_isMoved()) return;   // ★ (2026-11-01 10:14, 38차 점검) vault_info 를 기다리는 사이 다른 곳으로 갔으면 손대지 않음(위 키 확인 분기와 같음)
@@ -52395,6 +52491,10 @@ const App = {
         }
         
         // 잠금 해제 모달 표시
+        // ★ (2026-12-16 22:09, 639차 펜닐 제보 'E2E 폴더 — 사이드에서 들어가면 폴더마다 비밀번호를 물음') [취소]하면 돌아갈 자리 — 사이드(navigate)로 왔으면 누르기 전 자리.
+        //   재현: 잠긴 보관함의 깊은 폴더(잠금트리/하위A/하위A2)를 사이드로 누르고 [취소] → navigate 가 위치를 이미 바꿔 둬 '이전 폴더'를 몰라 바로 위(하위A)로 감 → 그것도 보관함이라
+        //   또 묻고 → [취소] → 잠금트리 또 묻고(한 번 눌러 비밀번호 창 3번). 탐색기 목록에서 연 경우(navigate 를 안 거침)는 종전 그대로(null)
+        { const _nf = this._navFrom; const _no = (_nf && _nf.osid != null) ? _nf.osid : storageId; this._vaultBack = (_nf && String(_nf.sid) === String(storageId) && _nf.to === path && (_nf.from !== path || String(_no) !== String(storageId)) && Date.now() - _nf.at < 30000) ? { sid: storageId, path: _nf.from, osid: _no } : null; }   // ★ (2026-12-16 22:31, 640차) osid — 다른 스토리지에서 왔으면 그 스토리지
         this._pendingVault = { storageId, path, salt: info.salt, validator: info.passwordValidator };
         const folderName = path.split('/').pop();
         $('#vault-unlock-folder-name').text('📁 ' + folderName);
@@ -56077,6 +56177,7 @@ const App = {
     vaultLock() {
         const storageId = this.currentStorage;
         const path = this.vault.currentVaultPath;
+        const _lkGone = [];   // ★ (2026-12-16 22:31, 640차) 이번에 잠근(키를 지운) 보관함 경로 — 아래 '어디로 물러날지'에 씀
         
         if (path) {
             // ★ (2026-10-29 21:31, 24차 점검) 이 보관함과 그 아래 보관함, 그리고 같은 키를 쓰는 위쪽 보관함 키도 지움 — 종전엔 지금 보관함 키 하나만 지워,
@@ -56089,6 +56190,7 @@ const App = {
                 if (p === path || p.startsWith(path + '/') || (_lkKey && kv === _lkKey)) {   // ★ (2026-10-29 22:39, 24차 점검) 같은 키(같은 보관함에서 이어 연 위·형제 하위 보관함) 전부 — 종전 조건은 위쪽만이라 형제 하위 보관함이 비밀번호 없이 열렸음(2회차 재검토)
                     this.vault.keys.delete(ck);
                     this._removeVaultKeyFromSession(storageId, p);
+                    _lkGone.push(p);   // ★ (2026-12-16 22:31, 640차)
                 }
             }
             this.vault.keys.delete(this._vaultCacheKey(storageId, path));
@@ -56104,6 +56206,14 @@ const App = {
         const parts = (path || '').split('/');
         parts.pop();
         this.currentPath = parts.join('/');
+        // ★ (2026-12-16 22:31, 640차 펜닐 요청 '알아서 진행' — 639차에 남긴 것) 하위 보관함 안에서 잠그면 바로 위 폴더로 물러나는데, 그 위도 방금 함께 잠긴(같은 키) 보관함이면
+        //   곧바로 비밀번호 창이 떴음(재현: 잠금트리 → 하위A 에서 [잠금] → 잠금트리 비밀번호 창 · 다른금고/하위A 에서 [잠금] → 다른금고 비밀번호 창, 탐색기로만 들어가도 같음).
+        //   → 이번에 함께 잠근 보관함 중 지금 폴더의 가장 위쪽 것 **바깥**으로 물러남. 비밀번호가 달라 열린 채 남은 위 보관함(다른금고를 잠갔을 때의 잠금트리)이면 거기 머묾. 맨 위 보관함에서 잠그면 종전과 같음
+        {
+            let _lkTop = path || '';
+            for (const g of _lkGone) if (g && g.length < _lkTop.length && (path || '').startsWith(g + '/')) _lkTop = g;
+            if (_lkTop !== (path || '')) { const _tp = _lkTop.split('/'); _tp.pop(); this.currentPath = _tp.join('/'); }
+        }
         // ★ (2026-11-13 09:56, 110차 RGR26-4) 지금 기록이 부모에서 들어오며 쌓은 보관함 기록(vaultFrom = 부모)이면 '뒤로' 한 칸 물러나 그 부모 기록으로(목록은 popstate 가 그림),
         //   아니면 지금 기록을 부모 주소로 바꿈 — 종전(109차)엔 보관함 기록이 남아 잠금 뒤 첫 '뒤로'가 부모→부모로 헛돌았음(재현). 주소가 보관함 경로에 남아 새로 고치면 비밀번호 창이 뜨던 것(원본부터)도 같이 풀림
         //   (바꾸기만 하면 [부모, 부모] 가 되어 헛도는 건 그대로였음 — 재현)
@@ -57950,6 +58060,19 @@ function closeModal() {
                 App._pendingVault = null;
                 // _prevPath가 vault 경로와 같거나 없으면 → 상위 폴더로
                 const prevPath = App._prevPath || '';
+                // ★ (2026-12-16 22:09, 639차 펜닐 제보 'E2E 폴더 — 사이드에서 들어가면 폴더마다 비밀번호를 물음') 사이드로 눌렀던 것이면 누르기 전 자리로(맨 위 '' 도) — 종전엔 바로 위 폴더로 가
+                //   그것도 보관함이면 또 물었음. 그 자리가 이 보관함 안쪽이면 이미 연(키가 있는) 곳일 때만. 아니면 아래 종전 규칙 그대로
+                const _vb = App._vaultBack; App._vaultBack = null;
+                if (_vb && _vb.osid != null && String(_vb.osid) !== String(_vb.sid) && String(_vb.sid) === String(App.currentStorage)) {   // ★ (2026-12-16 22:31, 640차) 다른 스토리지에서 사이드로 왔으면 그 스토리지·폴더로(종전엔 이 보관함 바로 위로 가 또 물었음)
+                    App.vault.isVaultView = false;
+                    App.vault.currentVaultPath = null;
+                    App.selectStorage(_vb.osid, _vb.path);
+                } else
+                if (_vb && String(_vb.sid) === String(App.currentStorage) && _vb.path !== vaultPath && (!_vb.path.startsWith(vaultPath + '/') || App.isVaultUnlocked(App.currentStorage, _vb.path))) {
+                    App.vault.isVaultView = false;
+                    App.vault.currentVaultPath = null;
+                    App.navigate(_vb.path);
+                } else
                 // ★ (2026-11-01 11:42, 39차 점검) prevPath.startsWith(vaultPath) 에 '/' 가 없어 이전 경로 'Docs2'·보관함 'Docs' 면 Docs2 대신 보관함 상위로 갔음 → 하위 경로일 때만
                 if (!prevPath || prevPath === vaultPath || vaultPath.startsWith(prevPath + '/') === false && prevPath.startsWith(vaultPath + '/')) {
                     // 상위 폴더로 이동

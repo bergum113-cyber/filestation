@@ -17589,6 +17589,8 @@ try {
         case 'media_related':    // ★ (2026-12-11 10:25, 519차 펜닐 요청 '배우의 다른 작품·시리즈 연동 · 정보 고치기 시리즈 검색 · 다른 작품 항목') 상세 아래 '다른 작품' 줄
         case 'media_rel_list':   //   배우·시리즈·제작사·레이블 모아 보기
         case 'media_rel_names':  //   정보 고치기 고르기 목록(관리자)
+        case 'media_find':       // ★ (2026-12-16 15:33, 628차 펜닐 요청 '검색을 라이브러리 전체 통합으로 · 배우도 검색 · 포스터를 작품별처럼 배우별로도') 모든 영상 라이브러리에서 작품·배우 찾기
+        case 'media_people':     //   라이브러리의 배우 모아 보기(배우별 보기)
         case 'media_search':   // ★ (2026-12-07 22:19, 431차 펜닐 제보) 음악 곡 제목·곡 가수로 찾기(목록에는 곡 목록이 없어서)
         case 'media_tracks':   // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') 앨범 여러 개의 곡을 한 번에(POST — 앨범 열쇠 목록)
             $auth->requireLogin();
@@ -17607,7 +17609,7 @@ try {
             // ★ (2026-12-06 21:32, 420차 펜닐 요청) 화면 요청은 옛 캐시를 바로 씀(다시 읽기는 media_refresh) — 목록(home·items)은 캐시가 아예 없어도 빈 목록으로 바로
             $ml->allowStale = true;
             // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') media_tracks 도 — 캐시가 아직 없으면 빈 결과(라이브러리 화면이 이미 목록을 받은 뒤라 보통은 있음)
-            $ml->allowEmpty = in_array($action, ['media_home', 'media_items', 'media_search', 'media_tracks'], true);   // ★ (2026-12-07 22:30, 432차 재검토) 검색도 — 캐시가 아직 없으면 빈 결과(종전엔 검색 요청이 라이브러리 전체를 읽었음, 재현: 새 라이브러리)
+            $ml->allowEmpty = in_array($action, ['media_home', 'media_items', 'media_search', 'media_tracks', 'media_find', 'media_people'], true);   // ★ (2026-12-07 22:30, 432차 재검토) 검색도 — 캐시가 아직 없으면 빈 결과(종전엔 검색 요청이 라이브러리 전체를 읽었음, 재현: 새 라이브러리)
             if ($action === 'media_libs') {
                 $mlLibs = [];
                 foreach (array_filter($ml->visibleLibs(), $mlIn) as $l) $mlLibs[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id']];
@@ -17645,13 +17647,28 @@ try {
                 $mlRecent = [];
                 foreach ($mlLibs as $l) {
                     $mlU = $ml->userItems($l);
-                    if (in_array((string)$l['type'], ['movie', 'tv', 'home'], true)) $mlU['items'] = MediaLibrary::applyFrames((int)$l['id'], MediaNet::applyCached($l, $mlU['items']));   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면   // ★ (2026-12-08 01:01, 454차) · ★ (2026-12-08 12:41, 464차 펜닐 요청) 라이브러리마다 TMDB·MetaTube
-                    if ((string)$l['type'] === 'music') $mlU['items'] = MusicNet::applyCached($l, $mlU['items']);   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 받아 둔 인터넷 앨범 그림(내 그림이 없을 때 카드가 씀)
-                    if (in_array((string)$l['type'], ['movie', 'home'], true)) $mlU['items'] = MediaNet::markEp($mlU['items']);   // ★ (2026-12-12 21:51, 559차) 홈 '새로 추가' 줄도 같은 시리즈를 한 장으로(화면이 묶음)
-                    $mlItems = $mlU['items'];
-                    usort($mlItems, function ($a, $b) use ($mlAt) { return $mlAt($b) - $mlAt($a); });   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 새로 추가 날짜 기준
-                    $mlRand = $mlU['items'];   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 홈 '골라 보기'·'오늘의 앨범' — 라이브러리마다 무작위 12개
-                    shuffle($mlRand);
+                    // ★ (2026-12-16 12:54, 621차 펜닐 요청 '미디어 접속 시 로딩 속도 개선 필요')
+                    //   재현(시험 라이브러리 작품 2만·인터넷 정보 기록 2만): 홈 요청 약 330ms 중 인터넷 정보 덧씌우기(모든 작품) 약 145ms · 날짜순 정렬(비교 함수로 2만 개) 약 68ms —
+                    //   화면에 보내는 것은 라이브러리마다 '최근'(최대 48)·'골라 보기'(최대 16)·전체 최근(24)뿐이라, 정렬은 날짜 값을 한 번만 뽑아 정렬(PHP 8 안정 정렬 — 같은 날짜는 종전처럼 원래 순서)하고
+                    //   덧씌우기(인터넷 정보·장면 그림·고친 정보·회차 표시 — 모두 작품 하나씩만 보고 순서·개수는 그대로)는 그 작품들에만. 결과는 종전과 같음(무작위 줄은 원래 매번 다름)
+                    $mlRaw = $mlU['items'];
+                    $mlKs = [];
+                    foreach ($mlRaw as $mlI => $mlX) $mlKs[$mlI] = $mlAt($mlX);
+                    arsort($mlKs);
+                    $mlRecN = in_array((string)$l['type'], ['movie', 'home'], true) ? max(48, $mlHn * 3) : $mlHn;
+                    $mlTop = array_slice(array_keys($mlKs), 0, max($mlRecN, 24));
+                    $mlRi = array_keys($mlRaw);
+                    shuffle($mlRi);
+                    $mlRi = array_slice($mlRi, 0, $mlHp);
+                    $mlNeed = array_values(array_unique(array_merge($mlTop, $mlRi)));
+                    $mlSub = array_map(function ($x) use ($mlRaw) { return $mlRaw[$x]; }, $mlNeed);
+                    if (in_array((string)$l['type'], ['movie', 'tv', 'home'], true)) $mlSub = MediaLibrary::applyFrames((int)$l['id'], MediaNet::applyCached($l, $mlSub));   // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면   // ★ (2026-12-08 01:01, 454차) · ★ (2026-12-08 12:41, 464차 펜닐 요청) 라이브러리마다 TMDB·MetaTube
+                    if ((string)$l['type'] === 'music') $mlSub = MusicNet::applyCached($l, $mlSub);   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 받아 둔 인터넷 앨범 그림(내 그림이 없을 때 카드가 씀)
+                    if (in_array((string)$l['type'], ['movie', 'home'], true)) $mlSub = MediaNet::markEp($mlSub);   // ★ (2026-12-12 21:51, 559차) 홈 '새로 추가' 줄도 같은 시리즈를 한 장으로(화면이 묶음)
+                    $mlDone = [];
+                    foreach ($mlNeed as $mlJ => $mlX) $mlDone[$mlX] = $mlSub[$mlJ];
+                    $mlItems = array_map(function ($x) use ($mlDone) { return $mlDone[$x]; }, $mlTop);   // 날짜순 앞쪽(덧씌운 것) — 아래 'recent'·전체 최근이 씀   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 새로 추가 날짜 기준
+                    $mlRand = array_map(function ($x) use ($mlDone) { return $mlDone[$x]; }, $mlRi);   // 골라 보기(덧씌운 것) — 아래 array_slice 로 같은 개수   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 홈 '골라 보기'·'오늘의 앨범' — 라이브러리마다 무작위 12개
                     $mlOut[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id'], 'count' => count($mlU['items']), 'recent' => array_slice($mlItems, 0, in_array((string)$l['type'], ['movie', 'home'], true) ? max(48, $mlHn * 3) : $mlHn),   /* ★ (2026-12-12 21:51, 559차) 영화·홈 비디오는 48개 — 회차를 묶어도 16장이 차게 */
                                 'random' => array_slice($mlRand, 0, $mlHp)];   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 골라 보기·오늘의 앨범 개수(종전 12)
                     // ★ (2026-12-08 13:54, 469차 펜닐 제보) 음악 — 그림을 고른 앨범(지금 사용자가 볼 수 있는 것만): 열쇠 → [곡 t, 그림 i]. 홈 '최근 들은 앨범'(이 기기에 저장된 기록)을 서버 기준 그림으로 그리게
@@ -17677,9 +17694,52 @@ try {
                            'stale' => array_keys($ml->staleIds), 'scanning' => array_keys($ml->emptyIds)];   // ★ (2026-12-06 21:32, 420차 펜닐 요청) 화면이 이 라이브러리들을 뒤에서 다시 읽음
                 break;
             }
+            // ★ (2026-12-16 15:33, 628차 펜닐 요청 '검색을 라이브러리 전체 통합으로 · 배우도 검색 · 포스터를 작품별처럼 배우별로도')
+            //   통합 찾기 — 이 사용자가 볼 수 있는 영상 라이브러리(영화·TV·홈 비디오) 모두에서 작품(제목·파일 제목·연도·장르·파일 이름 — 종전 라이브러리 안 찾기와 같은 기준)과
+            //   배우(이름에 그 글이 든 — 받아 둔 정보·NFO·정보 고치기 출연, 상세 출연과 같은 차례)를 찾음. 지금 보던 라이브러리(lib)가 먼저. 작품 600·배우 60까지(전체 수는 따로).
+            //   카드 모양은 목록과 같음(받아 둔 인터넷 정보·정한 장면·고친 정보·회차 표시) + 그 작품의 라이브러리(_lib·_sid·_type) — 화면이 라이브러리별로 나눠 그림
+            if ($action === 'media_find') {
+                $mfQ = trim((string)($_GET['q'] ?? ''));
+                if ($mfQ === '' || mb_strlen($mfQ, 'UTF-8') > 100) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                $mfQl = mb_strtolower($mfQ, 'UTF-8');
+                $mfCur = (int)($_GET['lib'] ?? 0);
+                $mfLibs = array_values(array_filter($ml->visibleLibs(), function ($l) use ($mlIn) { return $mlIn($l) && in_array((string)($l['type'] ?? ''), ['movie', 'tv', 'home'], true); }));
+                usort($mfLibs, function ($a, $b) use ($mfCur) { return ((int)$b['id'] === $mfCur) <=> ((int)$a['id'] === $mfCur); });   // 지금 라이브러리 먼저(나머지는 원래 차례 — 안정 정렬)
+                $mfSets = []; $mfItems = []; $mfN = []; $mfOut = [];
+                foreach ($mfLibs as $l) {
+                    $mfLid = (int)$l['id'];
+                    $mfIts = MediaLibrary::applyFrames($mfLid, MediaNet::applyCached($l, $ml->userItems($l)['items']));
+                    if (in_array((string)$l['type'], ['movie', 'home'], true)) $mfIts = MediaNet::markEp($mfIts);
+                    $mfMap = []; $mfN[$mfLid] = 0;
+                    foreach ($mfIts as $x) {
+                        $k = (string)($x['key'] ?? '');
+                        if ($k === '') continue;
+                        $mfMap[$k] = $x;
+                        $mfHay = (string)($x['title'] ?? '') . ' ' . (string)($x['file_title'] ?? '') . ' ' . (string)($x['year'] ?? '') . ' ' . implode(' ', array_map('strval', (array)($x['genres'] ?? []))) . ' ' . basename(str_replace('\\', '/', (string)($x['path'] ?? '')));
+                        if (mb_strpos(mb_strtolower($mfHay, 'UTF-8'), $mfQl, 0, 'UTF-8') === false) continue;
+                        $mfN[$mfLid]++;
+                        if (count($mfItems) < 600) { $x['_lib'] = $mfLid; $x['_sid'] = (int)$l['storage_id']; $x['_type'] = (string)$l['type']; $mfItems[] = $x; }
+                    }
+                    $mfSets[] = [$l, $mfMap];
+                    $mfOut[] = ['id' => $mfLid, 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'storage_id' => (int)$l['storage_id'], 'n' => $mfN[$mfLid]];
+                }
+                $mfP = MediaNet::relPeople($ml, $mfSets, $mfQ, 60);
+                $result = ['success' => true, 'q' => $mfQ, 'libs' => $mfOut, 'items' => $mfItems, 'n' => array_sum($mfN), 'people' => $mfP['people'], 'people_n' => $mfP['total']];
+                break;
+            }
             $mlLib = $ml->getLib((int)($_GET['lib'] ?? 0));
             if (!$mlLib || !$ml->canSeeLib($mlLib) || !$mlIn($mlLib)) {
                 $result = ['success' => false, 'error' => __('media_err_nolib', '라이브러리를 찾을 수 없습니다.')];
+                break;
+            }
+            if ($action === 'media_people') {   // ★ (2026-12-16 15:33, 628차 펜닐 요청 '검색을 라이브러리 전체 통합으로 · 배우도 검색 · 포스터를 작품별처럼 배우별로도') 배우별 보기 — 이 라이브러리(볼 수 있는 작품)의 배우: 이름·사진·작품 수(회차는 한 편으로), 작품 많은 순(5000명까지)
+                if (!in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                $mpIts = $ml->userItems($mlLib)['items'];
+                if (in_array((string)$mlLib['type'], ['movie', 'home'], true)) $mpIts = MediaNet::markEp($mpIts);
+                $mpMap = [];
+                foreach ($mpIts as $x) { $k = (string)($x['key'] ?? ''); if ($k !== '') $mpMap[$k] = $x; }
+                $mpP = MediaNet::relPeople($ml, [[$mlLib, $mpMap]], '', 5000);
+                $result = ['success' => true, 'lib' => ['id' => (int)$mlLib['id'], 'name' => (string)$mlLib['name'], 'type' => (string)$mlLib['type']], 'people' => $mpP['people'], 'total' => $mpP['total']];
                 break;
             }
             if ($action === 'media_related' || $action === 'media_rel_list' || $action === 'media_rel_names') {   // ★ (2026-12-11 10:25, 519차 펜닐 요청 '배우의 다른 작품·시리즈 연동 · 정보 고치기 시리즈 검색 · 다른 작품 항목')
@@ -18371,6 +18431,11 @@ try {
             if ((string)($input['kind'] ?? '') === 'tmdb') {   // ★ (2026-12-08 22:38, 481차 펜닐 요청) TMDB 키 [연결 시험]
                 $mntR = MediaNet::tmdbTest();
                 $result = $mntR['ok'] ? ['success' => true, 'cleared' => MediaNet::clearMisses('tmdb')] : ['success' => false, 'error' => (string)$mntR['error']];   // ★ (2026-12-08 23:55, 486차) 성공하면 못 찾음 기록 지움
+                break;
+            }
+            if ((string)($input['kind'] ?? '') === 'fanart') {   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가할 만한 것 — 메인과 서브 정하고 추가(유료 제외)') Fanart.tv [연결 시험] — 저장된 키로
+                $mntR = MediaNet::faTest();
+                $result = $mntR['ok'] ? ['success' => true] : ['success' => false, 'error' => (string)$mntR['error']];
                 break;
             }
             if ((string)($input['kind'] ?? '') === 'music') {   // ★ (2026-12-08 22:59, 483차 펜닐 요청) 음악 인터넷 정보 [연결 시험] — 세 곳 각각
@@ -21963,13 +22028,22 @@ try {
         }
     }
     
-    $jsonOutput = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE);
+    // ★ (2026-12-16 12:54, 621차 펜닐 요청 '미디어 접속 시 로딩 속도 개선 · 사진/음악도 확인')
+    //   재현(작품 2만·사진 2만): 라이브러리 목록(media_items) 응답이 5~7MB — 들여쓰기(PRETTY_PRINT)와 압축 없음. 이 두 요청(목록·홈)만 들여쓰기 없이 + 64KB 가 넘고 브라우저가
+    //   gzip 을 받으면 PHP 가 압축해 보냄(내용은 같음). 다른 요청·이어 보내는 응답은 종전 그대로(113차 결정 — API 를 통째로 압축하지 않음). 앞에 다른 출력이 섞였거나 서버 압축이 켜져 있으면 압축 안 함
+    $fsBigJson = in_array((string)($action ?? ''), ['media_items', 'media_home'], true);
+    $jsonOutput = json_encode($result, JSON_UNESCAPED_UNICODE | ($fsBigJson ? 0 : JSON_PRETTY_PRINT) | JSON_INVALID_UTF8_SUBSTITUTE);
     if ($jsonOutput === false) {
         // JSON 인코딩 실패 시 UTF-8 정리 후 재시도
         $jsonOutput = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
         if ($jsonOutput === false) {
             $jsonOutput = json_encode(['success' => false, 'error' => 'JSON encoding failed: ' . json_last_error_msg()]);
         }
+    }
+    if ($fsBigJson && strlen($jsonOutput) > 65536 && !headers_sent() && function_exists('gzencode') && !ini_get('zlib.output_compression')
+        && stripos((string)($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''), 'gzip') !== false && !ob_get_length()) {   // ★ (2026-12-16 12:54, 621차 펜닐 요청 '미디어 접속 시 로딩 속도 개선 · 사진/음악도 확인')
+        $fsGz = gzencode($jsonOutput, 5);
+        if ($fsGz !== false) { header('Content-Encoding: gzip'); header('Vary: Accept-Encoding'); header('Content-Length: ' . strlen($fsGz)); $jsonOutput = $fsGz; }
     }
     echo $jsonOutput;
     _sessionDebugLog('EXIT', 'success=' . (isset($result['success']) ? ($result['success'] ? '1' : '0') : '?'));

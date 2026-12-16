@@ -115,27 +115,43 @@
         const more = $('.ph-more', C.main);
         const st = { hash: location.hash, el: box, list, o, groups, shown: 0, tiles: 0 };
         P.grid = st;
+        // ★ (2026-12-16 12:54, 621차 펜닐 요청 '사진/음악도 접속 시 로딩 속도 문제 있나 확인')
+        //   재현(같은 날 사진 2만 장 — 찍은 날 정보가 없는 사진을 한꺼번에 넣은 경우): 나눠 그리기(360장)가 '날짜 묶음' 단위라 그 날짜를 통째로 — 사진 칸 2만 개를 한 번에 만들어 첫 그림까지 약 2초.
+        //   → 360장보다 큰 날짜 묶음만 360장씩 나눠 그림(머리글과 앞부분 → 내려가면 같은 칸에 이어 붙임). 작은 묶음은 종전처럼 통째로. 날짜 바로가기로 더 아래를 고르면 그 앞 묶음은 다 그린 뒤 그 날짜를 엶
+        const tileHtml = (i) => { const p = list[i]; return '<a class="ph-tile" href="' + C.esc(photoHref(p)) + '" data-i="' + i + '" title="' + C.esc(p.name) + '" style="background:hsl(' + C.hue(p.path) + ' 18% 22%)"><img loading="lazy" decoding="async" alt="" src="' + C.esc(thumb(p)) + '"></a>'; };
+        const secOpen = (g, gi) => { const y = new Date(g.t * 1000).getFullYear(); return '<section class="ph-day" data-gi="' + gi + '"><h2>' + C.esc(fmt(y === nowY ? F_DAY : F_DAYY, g.t)) + '</h2><div class="ph-grid">'; };
         const groupHtml = (g, gi) => {
-            const y = new Date(g.t * 1000).getFullYear();
-            let s = '<section class="ph-day" data-gi="' + gi + '"><h2>' + C.esc(fmt(y === nowY ? F_DAY : F_DAYY, g.t)) + '</h2><div class="ph-grid">';
-            for (let i = g.from; i <= g.to; i++) {
-                const p = list[i];
-                s += '<a class="ph-tile" href="' + C.esc(photoHref(p)) + '" data-i="' + i + '" title="' + C.esc(p.name) + '" style="background:hsl(' + C.hue(p.path) + ' 18% 22%)"><img loading="lazy" decoding="async" alt="" src="' + C.esc(thumb(p)) + '"></a>';
-            }
+            let s = secOpen(g, gi);
+            for (let i = g.from; i <= g.to; i++) s += tileHtml(i);
             return s + '</div></section>';
         };
+        st.part = null;   // 다 못 그린 날짜 묶음(늘 맨 끝 묶음) { gi, next }
         st.renderMore = (upTo) => {
-            if (st.shown >= groups.length) return false;
-            let s = '';
+            if (st.shown >= groups.length && !st.part) return false;
+            let s = '', cont = '';
             const target = st.tiles + CHUNK;
-            while (st.shown < groups.length && (st.tiles < target || (upTo != null && st.shown <= upTo))) {
-                const g = groups[st.shown];
-                s += groupHtml(g, st.shown);
-                st.tiles += g.to - g.from + 1;
-                st.shown++;
+            if (st.part) {   // 다 못 그린 묶음부터 이어서
+                const g = groups[st.part.gi];
+                const last = (upTo != null && st.part.gi < upTo) ? g.to : Math.min(g.to, st.part.next + Math.max(1, target - st.tiles) - 1);
+                for (let i = st.part.next; i <= last; i++) cont += tileHtml(i);
+                st.tiles += last - st.part.next + 1;
+                st.part.next = last + 1;
+                if (st.part.next > g.to) st.part = null;
             }
-            box.insertAdjacentHTML('beforeend', s);
-            if (st.shown >= groups.length) more.remove();
+            while (!st.part && st.shown < groups.length && (st.tiles < target || (upTo != null && st.shown <= upTo))) {
+                const gi = st.shown, g = groups[gi], n = g.to - g.from + 1;
+                if (n <= CHUNK || (upTo != null && gi < upTo)) { s += groupHtml(g, gi); st.tiles += n; st.shown++; continue; }   // 종전과 같음(통째로)
+                const last = g.from + Math.max(1, Math.min(CHUNK, target - st.tiles)) - 1;
+                s += secOpen(g, gi);
+                for (let i = g.from; i <= last; i++) s += tileHtml(i);
+                s += '</div></section>';
+                st.tiles += last - g.from + 1;
+                st.shown++;
+                if (last < g.to) st.part = { gi, next: last + 1 };
+            }
+            if (cont) { const grid = box.lastElementChild && box.lastElementChild.querySelector('.ph-grid'); if (grid) grid.insertAdjacentHTML('beforeend', cont); }
+            if (s) box.insertAdjacentHTML('beforeend', s);
+            if (st.shown >= groups.length && !st.part) more.remove();
             return true;
         };
         st.renderMore();
