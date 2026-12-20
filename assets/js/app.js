@@ -2262,6 +2262,88 @@ class FSAudioPlayer {
             // ★ (2026-09-18) 어떤 액션이 등록됐는지 한 번 남긴다 — init 때 1회뿐이라 부하가 없다.
             //   다음 로그에서 "seekto 가 등록조차 안 됐는지" 가 바로 확정된다.
             this._msLog('action_handlers', { ok: _msOk, fail: _msFail });
+            // ★ (2026-12-17 08:16, 644차 펜닐 제보·사진 '잠금화면이 10초 뒤로·앞으로 대신 이전·다음 곡(◀◀▶▶)으로 바뀌고 끌기가 간헐적으로 안 됨 — 수정할 때마다 반복')
+            //   [원인 후보 — WebKit 버그 326021, 2026-10-02 고침] 곡을 새로 열면 브라우저가 '아직 끌기 불가'로 잠금화면 단추를 정하고, 곡 길이를 알아 '끌기 가능'으로 바뀌어도
+            //   단추 목록이 그대로면 다시 계산하지 않고 건너뜀 → 끌기·10초(탐색 계열)가 빠진 채 ◀◀▶▶·안 끌리는 막대로 남음. 단추 목록이 바뀌어야(멈춤→재생 등) 다시 계산돼 풀림.
+            //   README 기록(09-19 '탐색 계열만 함께 죽고 재생·멈춤은 됨' · 09-22/504차 '멈춤→재생하면 풀림' · 끌기 요청이 아예 안 옴)과 맞고, 12-17 로그는 강한 재획득 없이도 생김.
+            //   [우회] 곡이 재생되기 시작하고 0.8초·3초 뒤(곡 길이를 안 뒤) 잠금화면에 보이지 않는 '정지(stop)' 단추를 넣거나 빼 단추 목록을 실제로 바꿈 → 브라우저가 건너뛰지 못하고
+            //   탐색 단추를 다시 등록함(사람이 멈춤→재생으로 풀던 것을 자동으로). 재생·위치·표지는 건드리지 않음. 화면이 꺼지면 타이머가 늦어지므로 꺼진 동안에도 오는 timeupdate 로 잼.
+            //   '정지'가 실제로 들어오면(차량·이어폰 등) 일시정지로 처리. 기록 ms_kick(n 몇 번째·stop 넣음/뺌·dur·rs·vis) — 다시 ◀◀▶▶ 가 나오면 그 직전 기록으로 판단
+            this._msStopFn = () => {
+                try { this._msActAt = Date.now(); this._msActName = 'stop'; this._msLog('act', { a: 'stop' }); } catch (e) {}
+                if (!this.audio.paused) this.togglePlay();
+            };
+            this._msKick = (n) => {
+                try {
+                    if (this._msRereg) this._msRereg(null);   // ★ (2026-12-17 16:17, 647차 펜닐 제보 '계속 잠김화면 플레이어 단추가 이상 — 잠금화면·제어 센터 둘 다, 곡 바꾸려면 잠금 풀고 웹하드 들어가야 함' · 12-17 16:10 로그) 넣고 빼기 전에 7단추를 먼저 다시 등록(버려진 단추를 되살린 뒤 목록을 바꿈)
+                    const _on = !this._msStopOn;
+                    navigator.mediaSession.setActionHandler('stop', _on ? this._msStopFn : null);
+                    this._msStopOn = _on;
+                    const _d = this.audio.duration;
+                    this._msLog('kick', { n: n, stop: _on, dur: (isFinite(_d) && _d > 0) ? Math.round(_d) : null });
+                } catch (e) {
+                    try { this._msLog('kick', { n: n, err: (e && e.name) || 'error' }); } catch (e2) {}
+                }
+            };
+            this._msKickFor = null;
+            this._msKickAt = 0;
+            this._msKickN = 0;
+            a.addEventListener('playing', () => {
+                const _key = this.currentIndex + '|' + (a.currentSrc || a.src || '');
+                if (this._msKickFor !== _key) { this._msKickFor = _key; this._msKickAt = Date.now(); this._msKickN = 0; }
+            });
+            a.addEventListener('loadstart', () => { this._msKickFor = null; });   // ★ (2026-12-17 15:21, 645차 644 재검토 재현) 같은 곡을 다시 불러오면(곡 1개 전체 반복·같은 곡 다시 누름) 키가 같아 우회가 빠졌음 — 새로 불러올 때만 오는 loadstart 에 키를 비워 새 곡처럼 다시 2번. 멈춤→재생에는 안 옴
+            a.addEventListener('timeupdate', () => {
+                if (!this._msKickAt || this._msKickN >= 2 || a.paused) return;
+                const _d = a.duration;
+                if (!(isFinite(_d) && _d > 0)) return;
+                const _el = Date.now() - this._msKickAt;
+                if ((this._msKickN === 0 && _el >= 800) || (this._msKickN === 1 && _el >= 3000)) {
+                    this._msKickN++;
+                    this._msKick(this._msKickN);
+                }
+            });
+            // ★ (2026-12-17 15:49, 646차 펜닐 관찰 '처음 재생하면 스크롤바 비활성·다음 곡 단추 — 일시정지나 다음 곡 하면 새로 그려져 10초·스크롤바 됨, 잠긴 채 끝까지 끌어 다음 곡이면 기본 모양 → 저절로 다시 그려짐')
+            //   12-17 15:36 로그: 처음 재생은 0.8초·3초 넣고 빼기가 화면 켜진 동안 끝나고 잠근 뒤엔 단추 목록이 한 번도 안 바뀜(잠긴 채 곡이 바뀔 땐 꺼진 동안 돌아 저절로 다시 그려짐).
+            //   → 재생 중 화면이 꺼지면 0.5초 뒤 한 번 더 넣고 빼기(꺼질 때마다 1번, 곡 길이를 알 때만). 꺼진 동안에도 오는 timeupdate 로 잼(document 리스너를 따로 달지 않음). 기록 ms_kick n:'h'
+            this._msHidAt = 0;
+            this._msHidSeen = false;
+            a.addEventListener('timeupdate', () => {
+                if (document.visibilityState !== 'hidden') { this._msHidSeen = false; this._msHidAt = 0; return; }
+                if (!this._msHidSeen) { this._msHidSeen = true; this._msHidAt = Date.now(); }
+                if (!this._msHidAt || a.paused || Date.now() - this._msHidAt < 500) return;
+                const _d = a.duration;
+                if (!(isFinite(_d) && _d > 0)) return;
+                this._msHidAt = 0;
+                this._msKick('h');
+            });
+            // ★ (2026-12-17 16:17, 647차 펜닐 제보 '계속 잠김화면 플레이어 단추가 이상 — 잠금화면·제어 센터 둘 다, 곡 바꾸려면 잠금 풀고 웹하드 들어가야 함' · 12-17 16:10 로그)
+            //   [원인 — 웹 검색으로 찾은 다른 프로젝트들의 확인 내용과 같음] iOS(WebKit)는 페이지가 '지금 재생 중'이 되기 **전에** 등록한 잠금화면 단추를 버리고,
+            //   재생 세션이 새로 시작될 때(첫 재생·새 곡)도 다시 버림 → 버려지면 iOS 기본 모양(◀◀▶▶·끌기 안 됨)으로 그려짐(github thecrateapp/crate #281, weitzman/splitopen #15 — iOS 26.5 시뮬레이터 mediaremoted 기록으로 확인).
+            //   우리는 재생기를 만들 때(재생 전, 16:10:02 로그 state none) 한 번만 등록하고, 재생이 시작돼도 다시 등록하지 않았음(강한 재획득 때만 — 504차).
+            //   사람이 멈춤→재생하면 풀리던 것도 재생 세션이 바뀌며 다시 계산된 것으로 보임.
+            //   → 재생이 시작될 때마다(첫 재생·곡 바뀜·멈춤→재생) 7단추를 같은 처리기로 **다시 등록**(놓지 않고 덮어쓰기만 — 504차와 같은 방식). 기록 ms_rereg(why·ok·fail)
+            this._msRereg = (why) => {
+                if (!('mediaSession' in navigator) || !this._msHandlers || this._destroyed) return 0;
+                const _ok = [], _fail = [];
+                Object.keys(this._msHandlers).forEach((_act) => { try { navigator.mediaSession.setActionHandler(_act, this._msHandlers[_act]); _ok.push(_act); } catch (e) { _fail.push(_act + ':' + ((e && e.name) || 'err')); } });
+                if (why) { try { this._msLog('rereg', { why: why, ok: _ok.length, fail: _fail }); } catch (e) {} }
+                return _ok.length;
+            };
+            a.addEventListener('playing', () => { this._msRereg('playing'); });
+            // ★ (2026-12-17 17:18, 648차 펜닐 제보 '작동이 아직도 마음대로 — 웹하드에서 재생 걸고 다른 탭(다른 사이트)으로 간 뒤 잠금' · 12-17 17:12~17:15 로그)
+            //   로그: 17:13:29 잠금화면 재생(다른 탭·잠김) 뒤 다시 등록만 하고 넣고 빼기 없음 → 17:13:31·32 '다음 곡' 입력(= ◀◀▶▶ 모양) /
+            //   17:13:35 재생 뒤 정지 단추 넣고 빼기 2번 → 17:13:38 '10초 앞으로' 입력(= 정상). 15:36:36 재생(같은 곡이라 넣고 빼기 없음) → 15:36:40 '다음 곡'.
+            //   즉 같은 단추를 다시 등록만 해서는 안 바뀌고, 단추 목록이 실제로 바뀌어야 다시 그려짐. 645 의 '같은 곡 멈춤→재생엔 안 함'이 빈틈이었음.
+            //   또 처음 재생(17:12:38)은 2초·4초 넣고 빼기 뒤에도 17:12:46 '다음 곡' 입력 → 3초로는 모자랄 때가 있음.
+            //   → 재생이 시작될 때마다(멈춤→재생·잠금화면 재생·곡 바뀜·끌기 뒤 다시 재생) 0.8초·3초 넣고 빼기를 다시 하고, 8초에 한 번 더. 기록 ms_kick n 1·2·3
+            a.addEventListener('playing', () => { this._msKickAt = Date.now(); this._msKickN = 0; });
+            a.addEventListener('timeupdate', () => {
+                if (!this._msKickAt || this._msKickN !== 2 || a.paused) return;
+                const _d = a.duration;
+                if (!(isFinite(_d) && _d > 0)) return;
+                if (Date.now() - this._msKickAt >= 8000) { this._msKickN = 3; this._msKick(3); }
+            });
             // positionState 업데이트
             // ★ (2026-09-17) 종전에는 timeupdate 마다(초당 4회쯤) 제한 없이 호출했다.
             //   MediaSession 명세는 **위치가 불연속으로 바뀔 때**(탐색·트랙 전환·배속 변경) 부르라고 한다.
@@ -5896,6 +5978,7 @@ class FSAudioPlayer {
                 } catch(e) {}
                 this._lastRestorePs = _psPushed;   // ★ (2026-09-23) 건강 상태 계측용
                 this._msLog('reacquire_done', { reason: reason || '', via: via, psPushed: _psPushed });
+                if (_hard) { this._msKickAt = Date.now(); this._msKickN = 0; }   // ★ (2026-12-17 08:16, 644차) 강한 재획득(세션을 비웠다 되살림) 뒤에도 0.8초·3초 뒤 탐색 단추 다시 등록
             };
             this._reacqRestore = restore;   // 복귀 시 재시도용
             // ★ (2026-08-20) 복원을 **다음 틱이 아니라 실제 시간차를 두고** 한다.
@@ -6587,6 +6670,8 @@ class FSAudioPlayer {
                     navigator.mediaSession.setActionHandler(a, null);
                 });
             } catch(e) {}
+            try { navigator.mediaSession.setActionHandler('stop', null); } catch (e) {}   // ★ (2026-12-17 08:16, 644차) 탐색 단추 다시 등록용 '정지' 단추도 해제
+            this._msStopOn = false;
         }
         // ★ MediaSession 복원 핸들러 제거 (메모리 누수 방지)
         if (this._pageshowHandler) {
@@ -16767,6 +16852,29 @@ const App = {
         };
         img.onerror = () => {
             _removeFromInFlight();
+            // ★ (2026-12-20 02:16, 692차 재점검 재현 — 690차 썸네일 차례 기다림 25초 초과 503)
+            //   서버가 동영상 썸네일을 만드느라 바쁘면(다른 화면이 한꺼번에 요청) 차례를 못 받아 503 — 종전엔 한 번 실패로 이 폴더를 다시 열 때까지 썸네일이 안 나왔음
+            //   (재현: 다른 요청 250건 뒤 탐색기 6건 중 3건 503). 3초·7초 뒤 두 번 더(폴더를 옮겼으면 하지 않음). 그래도 안 되면 종전처럼 실패 표시
+            // ★ (2026-12-20 02:35, 693차 펜닐 질문 '스펙이 안 좋은 서버여도 문제 없게') 693차부터 서버는 바쁘면 바로 503 — 같은 주소를 직접 물어(fetch) 응답 번호로 나눔:
+            //   200 → 바로 다시 줄에(이제 만들어져 있어 빠름) · 503·429·502·504·연결 실패 → 점점 늘려(3·6·9…최대 20초) 최대 12번 · 그 밖(404 등) → 종전처럼 실패 표시.
+            //   종전(692차): rt < 2 이면 3초·7초 뒤 그대로 다시 줄에(응답 번호를 안 봄)
+            const rt = Number(el.dataset.thumbRt || 0);
+            if (rt < 12 && el.isConnected) {
+                el.dataset.thumbRt = String(rt + 1);
+                delete el.dataset.thumbLoaded;
+                this._thumbLoading--;
+                this._processThumbQueue();
+                const again = (ms) => setTimeout(() => { if (el.isConnected && !el.dataset.thumbLoaded) this._enqueueThumb(el); }, ms);
+                setTimeout(() => {
+                    if (!el.isConnected || el.dataset.thumbLoaded) return;
+                    fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then((r) => {
+                        if (r.ok) again(0);
+                        else if ([503, 429, 502, 504].includes(r.status)) again(Math.floor(Math.random() * 1500));
+                        else el.dataset.thumbFailed = '1';
+                    }).catch(() => again(1000));
+                }, Math.min(20000, 3000 * (rt + 1)) + Math.floor(Math.random() * 1500));
+                return;
+            }
             el.dataset.thumbFailed = '1';
             this._thumbLoading--;
             this._processThumbQueue();
@@ -29110,9 +29218,12 @@ const App = {
                 const canDelete = !isDeleted && (c.author_id == this.user?.id || this._boardCanModerate());
                 const canReply = !isDeleted && c.depth < 3;
                 const isReply = c.depth > 0;
+                // ★ (2026-12-19 14:53, 681차 펜닐 요청·화면 '게시판 댓글을 이미지2처럼 — 프로필 그림 말고 줄(유튜브식)') 줄기: 이 쪽에서 바로 다음 댓글이 답글이면(같은 스레드가 이어짐) 원댓글·답글 아래로 줄기를 이어 그림 — 마지막 답글에서 끝남
+                const thMore = !!(pageComments[idx + 1] && pageComments[idx + 1].depth > 0);
+                const thCls = (isReply ? ' cmt-item-reply' : '') + (thMore ? ' cmt-th-more' : '');
                 
                 if (isDeleted) {
-                    return `<div class="cmt-item ${isReply ? 'cmt-item-reply' : ''}">
+                    return `<div class="cmt-item${thCls}">
                         <div class="cmt-deleted-msg">${t('comment_deleted','삭제된 댓글입니다.')}</div>
                     </div>`;
                 }
@@ -29179,7 +29290,7 @@ const App = {
                 let editContent = (c.content || '') + editMediaHtml;
 
                 
-                return `<div class="cmt-item ${isReply ? 'cmt-item-reply' : ''}" data-id="${c.id}" data-content="${this.escapeHtml(editContent).replace(/"/g, '&quot;')}">
+                return `<div class="cmt-item${thCls}" data-id="${c.id}" data-content="${this.escapeHtml(editContent).replace(/"/g, '&quot;')}">
                     <div class="cmt-info">
                         <span class="cmt-name">${this.escapeHtml(c.author_name)}</span>
                         <span class="cmt-date">${c.created_at}</span>

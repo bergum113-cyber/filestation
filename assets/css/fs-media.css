@@ -83,7 +83,14 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-poster .mx-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.55); }
 .mx-poster .mx-bar span { display: block; height: 100%; background: var(--mx-accent); }
 .mx-poster .mx-badge { position: absolute; top: 6px; right: 6px; padding: 1px 6px; border-radius: 4px; background: rgba(0,0,0,.65); color: #fff; font-size: 11px; font-weight: 700; }
-.mx-card:hover .mx-poster { box-shadow: inset 0 0 0 2px var(--mx-accent); }
+/* ★ (2026-12-20 00:52, 686차 펜닐 제보 '상세 배우 출연작·제작사·시리즈·레이블, 라이브러리·홈 포스터에서 마우스 hover 선택이 안 보임')
+   재현: 그림이 있는 포스터는 마우스를 올려도 바뀌는 픽셀 26개(모서리) — 안쪽 테두리(inset box-shadow)는 칸 안 그림 아래에 그려져 그림이 덮음(그림 없는 칸만 보였음). 묶음 카드는 겹친 모양(box-shadow)까지 사라졌음
+   → 그림 위에 얹는 테두리로 · 묶음 카드 겹친 모양 그대로 · 마우스 있는 기기만(휴대폰은 누른 뒤 남지 않게)
+   종전: .mx-card:hover .mx-poster { box-shadow: inset 0 0 0 2px var(--mx-accent); }
+   (외곽선(outline)도 칸 안에 깔린 그림(position:absolute)이 덮어 시험에서 그대로 안 보였음 → 그림 위에 얹는 얇은 막(::before)에 테두리 — 선택 모드 동그라미(::after)와 겹치지 않음, 눌림은 아래로 통과) */
+@media (hover: hover) {
+  .mx-card:hover .mx-poster::before { content: ''; position: absolute; inset: 0; z-index: 2; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--mx-accent); pointer-events: none; }
+}
 .mx-card .mx-ct { font-size: 13px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mx-card .mx-cs { font-size: 12px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* ★ (2026-12-12 21:51, 559차 펜닐 요청 '드라마·애니·시리즈물 포스터 보기 개선' · 펜닐 결정: 시리즈 하나로 묶기) 묶은 시리즈 카드 — 뒤에 한 장 더 겹친 모양 · 회차 수 표시 크게 */
@@ -122,7 +129,7 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 
 /* 목록형(표) */
 .mx-table { flex: 1 1 auto; min-width: 0; border: 1px solid var(--mx-line); border-radius: 10px; overflow: hidden; margin-right: 20px; }
-.mx-tr { display: grid; grid-template-columns: 44px minmax(0, 3fr) 64px minmax(0, 1.4fr) 72px 84px 96px 52px; gap: 10px; align-items: center; padding: 6px 12px; border-top: 1px solid var(--mx-line); min-height: 52px; }
+.mx-tr { display: grid; grid-template-columns: 44px minmax(0, 3fr) 64px minmax(0, 1.4fr) 72px 84px 96px; /* ★ (2026-12-19 13:44, 680차 펜닐 요청 '목록을 보면 재생 버튼은 필요 없고 제거') 재생 칸(52px) 뺌 */ gap: 10px; align-items: center; padding: 6px 12px; border-top: 1px solid var(--mx-line); min-height: 52px; }
 .mx-tr:first-child { border-top: 0; }
 .mx-tr.head { background: #141821; color: var(--mx-muted); font-size: 12px; min-height: 38px; }
 .mx-tr.head button { border: 0; background: none; color: inherit; padding: 0; text-align: left; font-size: 12px; }
@@ -140,8 +147,8 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 
 /* ===== 상세 ===== */
 .mx-dhead { position: relative; overflow: hidden; background: #1a1f2c; }
-.mx-dhead .mx-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .35; }
-.mx-dhead .mx-backdrop.blur { filter: blur(24px); transform: scale(1.15); opacity: .4; }
+.mx-dhead .mx-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: var(--mx-bgo, .35); filter: var(--mx-bgf, none); }   /* ★ (2026-12-18 00:27, 649차 펜닐 요청 '상세 배경 밝기·흐림 % 조정') 공통 설정 [상세 배경 ›] 값(없으면 종전 .35·선명) */
+.mx-dhead .mx-backdrop.blur { filter: var(--mx-bgfb, blur(24px)); transform: scale(1.06); transform-origin: center top; object-position: center top; opacity: var(--mx-bgob, .4); }   /* ★ (2026-12-18 00:27, 649차) 표지로 만든 배경 — 조정값이 없으면 종전 24px·.4 */   /* ★ (2026-12-18 09:54, 652차 펜닐 요청 '표지로 만든 배경이 너무 확대되고 나와야 하는 위치가 다른 경우가 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 위 기준·확대 줄임) 종전 가운데 기준·1.15배(PC 에서 표지 세로 39~61% 만 보임) → 위 기준(TMDB·MetaTube 배경처럼 위부터)·1.06배(흐린 가장자리만 가림) */
 .mx-dhead::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 70%; background: linear-gradient(rgba(16,19,24,0), var(--mx-bg)); }
 .mx-dtop { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 12px 20px; }
 .mx-dwrap { position: relative; z-index: 1; max-width: 1376px; margin: 0 auto; padding: 24px 32px 28px; display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-end; }
@@ -190,6 +197,15 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-epc:hover { background: #151a22; }
 .mx-grphd { display: flex; align-items: center; justify-content: space-between; gap: 10px; }   /* ★ (2026-12-13 00:49, 565차) 회차 목록 머리 + [묶음에서 빼기] */
 .mx-grphd .mx-btn { min-height: 30px; padding: 0 10px; font-size: 12px; }
+/* ★ (2026-12-20 00:43, 685차 펜닐 요청 '상세에서 묶음에서 빼기 할 때 한 화 한 화 선택해서 빼야 하니 힘듦 — 개선') 고르기 모드 */
+.mx-grpact { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.mx-grppickn { font-size: 12px; font-weight: 600; color: var(--mx-muted); margin-right: 2px; }
+.mx-grphd .mx-btn.danger:not([disabled]) { background: #c0392b; border-color: #c0392b; color: #fff; }
+.mx-picking .mx-epc { position: relative; cursor: pointer; }
+.mx-picking .mx-epc:not(.pk) { opacity: .55; }
+.mx-picking .mx-epc.pk .mx-poster { box-shadow: 0 0 0 3px #e5534b; }
+.mx-picking .mx-epc::before { content: ''; position: absolute; z-index: 3; top: 12px; left: 12px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; background: rgba(0, 0, 0, .45); box-sizing: border-box; }
+.mx-picking .mx-epc.pk::before { content: '✓'; background: #e5534b; border-color: #e5534b; color: #fff; font-size: 12px; font-weight: 700; line-height: 16px; text-align: center; }
 .mx-epc.cur b { color: var(--mx-accent, #5b8cff); }   /* ★ (2026-12-13 00:20, 563차) 지금 상세에 보이는 회차 — 글자만 */
 /* ★ (2026-12-13 11:14, 573차 펜닐 요청 '지금 몇 화를 고르고 있는지 체크 · 목록에 인터넷 정보·묶음 상태 · 팝업 작업') */
 .mx-epnow { font-style: normal; display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; padding: 1px 7px; border-radius: 99px; background: var(--mx-accent, #5b8cff); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 1px; }
@@ -498,7 +514,7 @@ body.mx-playing .mx-main { padding-bottom: 0; }
   .mx-top, .mx-tools, .mx-row-head { padding-left: 20px; padding-right: 20px; }
   .mx-strip { padding: 0 20px 8px; }
   .mx-libbody { padding-left: 20px; }
-  .mx-tr { grid-template-columns: 44px minmax(0, 3fr) 56px minmax(0, 1.2fr) 72px 52px; }
+  .mx-tr { grid-template-columns: 44px minmax(0, 3fr) 56px minmax(0, 1.2fr) 72px; }   /* 680차: 재생 칸 뺌 */
   .mx-tr .mx-c-size, .mx-tr .mx-c-added { display: none; }
   .mx-dwrap { padding: 20px 20px 24px; gap: 24px; }
   .mx-dbody { padding: 8px 20px 32px; }
@@ -534,7 +550,7 @@ body.mx-playing .mx-main { padding-bottom: 0; }
   .mx-grid.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mx-poster .mx-ph { font-size: 12px; }
   .mx-table { margin-right: 0; border-radius: 8px; }
-  .mx-tr { grid-template-columns: 36px minmax(0, 1fr) 44px; gap: 10px; padding: 6px 8px; }
+  .mx-tr { grid-template-columns: 36px minmax(0, 1fr); gap: 10px; padding: 6px 8px; }   /* 680차: 재생 칸 뺌 */
   .mx-tr .mx-c-year, .mx-tr .mx-c-genre, .mx-tr .mx-c-res, .mx-tr .mx-c-size, .mx-tr .mx-c-added { display: none; }
   .mx-tr.head { display: none; }
   .mx-tr:nth-child(2) { border-top: 0; }
@@ -564,7 +580,15 @@ body.mx-playing .mx-main { padding-bottom: 0; }
 .mu-cover.round { border-radius: 50%; }
 .mu-card { position: relative; }
 .mu-cardlink { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.mu-card:hover .mu-cover { box-shadow: inset 0 0 0 2px var(--mx-accent); }
+/* ★ (2026-12-20 01:04, 687차 펜닐 제보 '음악 라이브러리·홈·앨범·아티스트에서도 마우스 hover 선택이 안 보임') 686차 포스터와 같은 까닭 — 안쪽 테두리를 그림(position:absolute)이 덮음
+   → 그림 위에 얹는 얇은 막(::before)에 테두리, 마우스 있는 기기만. 아티스트 동그라미도 따라 둥글게(border-radius: inherit)
+   종전: .mu-card:hover .mu-cover { box-shadow: inset 0 0 0 2px var(--mx-accent); } */
+@media (hover: hover) {
+  .mu-card:hover .mu-cover::before { content: ''; position: absolute; inset: 0; z-index: 2; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--mx-accent); pointer-events: none; }
+}
+/* ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악 전체 라이브러리에서 노래·앨범·아티스트 찾기') 찾은 노래 줄 — 번호(누르면 재생)·제목/가수·앨범 */
+.mu-tr.mu-fsong { grid-template-columns: 40px minmax(0, 1fr); }
+.mu-fsall { margin-top: 8px; }
 .mu-cardplay { position: absolute; right: 8px; top: calc(100% - 92px); width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--mx-accent); color: var(--mx-on-accent); display: grid; place-items: center; opacity: 0; transform: translateY(6px); transition: opacity .15s, transform .15s; box-shadow: 0 6px 16px rgba(0,0,0,.45); }
 .mu-cardplay svg { width: 20px; height: 20px; }
 .mu-card:hover .mu-cardplay, .mu-cardplay:focus-visible { opacity: 1; transform: none; }
@@ -611,7 +635,7 @@ body.mx-bgfull .mx-dhead::after, body.mx-bgfull .mu-head:has(> .mu-bg:not([hidde
    화면 전체: 상세 화면 전체 뒤에 넓이에 맞춘 그림을 위부터 이어 붙임(스크롤하면 같이 움직임, Jellyfin 처럼 — 좌우 안 잘림). 포스터를 흐리게 깐 것(그림이 없는 작품)·음악에서 앨범 그림을 깐 것(배경 그림 파일이 없는 앨범)은 종전대로 — 음악 앨범 그림은 590차부터 미디어와 같게(아래 590차) */
 .mx-dhead .mx-backdrop:not(.blur) { height: auto; bottom: auto; object-fit: initial; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
 body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg { position: relative; }
-body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--mx-bgu) center top / 100% auto repeat-y; opacity: .35; pointer-events: none; }
+body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--mx-bgu) center top / 100% auto repeat-y; opacity: var(--mx-bgo, .35); filter: var(--mx-bgf, none); pointer-events: none; }   /* ★ (2026-12-18 00:27, 649차) 이어 붙이기도 같은 밝기·흐림 */
 body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg .mx-dhead .mx-backdrop:not(.blur) { visibility: hidden; }
 body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg .mx-dhead:not(:has(.mx-backdrop.blur))::after { display: none; }
 /* ★ (2026-12-14 22:10, 589차 펜닐 요청 '전체를 2가지로 — 현재 상태(588차 이어 붙이기)·화면 전체(584차 화면 고정)')
@@ -625,6 +649,50 @@ body.mx-bgfix .mx-dhead .mx-backdrop:not(.blur) { object-fit: cover; object-posi
    고침: 메뉴 오른쪽(상세 화면 넓이)에만 깖 — 이어 붙이기와 같은 넓이. 어둡게 덮는 막도 같게. 휴대폰 세로(메뉴 없음)는 그대로 */
 body.mx-bgfix .mx-dhead .mx-backdrop { left: var(--mx-ml, 0px); width: calc(100% - var(--mx-ml, 0px)); }
 body.mx-bgfix .mx-dhead::after { left: var(--mx-ml, 0px); }
+/* ★ (2026-12-18 13:56, 656차 펜닐 제보·화면 '상세 배경이 PC 기준 — 휴대폰 가로·세로 해상도별로 안 맞음 · 위쪽만·이어 붙이기·꽉 채움에 따라 글자가 안 보임 · 배경 그림이 없거나 이상하면 이미지 8(myComix)처럼'
+   · 펜닐 결정: 글자 쪽만 어둡게 받침 · 이상한 배경 = 방향 다름·해상도 작음·세로 그림)
+   재현(655, 밝은 그림 · 밝기 90%): 이어 붙이기 글자 대비 1.6(필요 3~4.5) · 위쪽만 PC 제목 2.4~3.7 · 휴대폰 세로 이어 붙이기는 220px 그림이 반복, 꽉 채움은 가로 그림을 크게 확대(넓이 26%만 보임) · 표지로 만든 배경은 어느 방식이든 회색 흐림뿐
+   ① 이미지 8 방식(.mx-bgfit — 판단은 fs-media.js bgFitWant): 그림 전체를 가운데·위 기준(scale-down — 크면 줄이고 작으면 늘리지 않음) + 남는 곳은 같은 그림을 흐리게 꽉 채움(.mx-bdfill).
+      표지로 만든 배경도 흐리지 않은 표지(흐림 조정값이 있으면 그 값)로. 전체(이어 붙이기·꽉 채움)는 상세 화면에 고정, 위쪽만은 위쪽 칸 안에서 */
+.mx-dhead > .mx-bdfill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: blur(30px) brightness(.75); transform: scale(1.12); opacity: var(--mx-bgob, .4); pointer-events: none; }
+#mx-main .mx-dhead.mx-bgfit > .mx-backdrop { inset: 0; width: 100%; height: 100%; bottom: 0; object-fit: scale-down; object-position: center top; transform: none; filter: var(--mx-bgf, none); -webkit-mask-image: none; mask-image: none; visibility: visible; }
+#mx-main .mx-dhead.mx-bgfit > .mx-backdrop.blur { object-fit: contain; }   /* ★ (2026-12-19 00:28, 665차 펜닐 제보·화면 'PC 에서 연결이 없어 자체 표지로 만든 배경이 너무 확대 — PC·모바일 가로세로·해상도별 확인' · 펜닐 결정: 안 B(그림 전체를 화면에 맞춰 가운데 + 양옆 흐림 — myComix 처럼) · PC·휴대폰·태블릿 모두) 표지·썸네일 배경은 화면에 맞춰 키움(작은 그림도 화면 높이·넓이까지 — 잘림 없음). 진짜 배경(세로 그림을 가로 화면에)은 종전 scale-down */
+body.mx-bgfull #mx-main .mx-dhead.mx-bgfit > .mx-backdrop, body.mx-bgfull #mx-main .mx-dhead.mx-bgfit > .mx-bdfill { position: fixed; top: 0; bottom: 0; left: var(--mx-ml, 0px); width: calc(100% - var(--mx-ml, 0px)); height: 100%; z-index: -1; }
+body.mx-bgfull #mx-main .mx-dhead.mx-bgfit::after { left: var(--mx-ml, 0px); }
+/* ★ (2026-12-18 16:04, 659차 펜닐 제보 '배경 가로 형태는 문제없는데 세로 화면은 전체로 해도 윗부분밖에 안 됨' · 펜닐 결정: 꽉 채움만 화면 꽉 · 이어 붙이기는 그림 전체 + 아래 흐림을 더 밝게)
+   재현(658 · iPhone 13 세로): 이어 붙이기·꽉 채움 모두 그림 전체가 위에만 · 아래 흐린 채움은 흐림 30px·밝기 75%·화면 전체 어두운 막(아래 80%)이 겹쳐 거의 검정 — 위쪽에만 배경이 있는 것처럼 보임
+   이어 붙이기 + 이미지 8 방식: 아래 흐림을 덜 흐리고(20px) 밝기 그대로 · 화면 전체 어두운 막은 빼서(655 이어 붙이기처럼 — 글자는 656차 글자 받침) 화면 전체에 배경이 있게 */
+body.mx-bgfull:not(.mx-bgfix) #mx-main .mx-dhead.mx-bgfit > .mx-bdfill { filter: blur(20px); }
+body.mx-bgfull:not(.mx-bgfix) #mx-main .mx-dhead.mx-bgfit:not(:has(> .mx-backdrop.blur))::after { display: none; }
+/* ② 글자 받침: 밝기를 기본(35%)보다 올렸을 때만(html.mx-bgbr · 세기 --mx-bgs 0~1 — fs-media.js bgAdj) 제목·정보 칸 뒤와(전체 방식이면) 줄거리 칸 뒤를 어둡게 + 글자 그림자. 그림 위쪽은 그대로 밝음 */
+/* 663차: 어두운 막 끔(펜닐 결정 — 글자 그림자만) · 종전: html.mx-bgbr .mx-dhead:has(> .mx-backdrop) .mx-dwrap::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: var(--mx-bgs, 0); background: linear-gradient(to top, rgba(16,19,24,.88), rgba(16,19,24,.72) 55%, rgba(16,19,24,0)); } */
+/* 663차: 어두운 막 끔(펜닐 결정 — 글자 그림자만) · 종전: html.mx-bgbr body.mx-bgfull #mx-main:has(.mx-dhead > .mx-backdrop) .mx-dbody { position: relative; z-index: 0; } */
+/* 663차: 어두운 막 끔(펜닐 결정 — 글자 그림자만) · 종전: html.mx-bgbr body.mx-bgfull #mx-main:has(.mx-dhead > .mx-backdrop) .mx-dbody::before { content: ''; position: absolute; inset: -40px 0 0; z-index: -1; pointer-events: none; opacity: var(--mx-bgs, 0); background: linear-gradient(rgba(16,19,24,0), rgba(16,19,24,.85) 40px); } */   /* 칸 위 40px 에서 진해지기 시작 — 줄거리 첫 줄도 받침 위(첫 재기에서 PC 이어 붙이기 줄거리 2.6) */
+/* ★ (2026-12-19 01:04, 667차 펜닐 제보·화면 '모바일에서 [재생] 단추·구역 제목 글자가 뭉개지거나 번져 보임 — PC 는 문제없음')
+   원인: 656차 글자 그림자를 칸 전체(.mx-dinfo·.mx-dbody)에 걸어 안쪽 모두가 물려받음 — 파란 [재생] 단추의 검은 글자·자기 바탕이 있는 상자·작은 회색 글자에도 검은 그림자(+10px 번짐)
+   수정: 배경 그림 바로 위의 맨 글자만(제목·부제·연도 줄·줄거리·구역 제목·정보 줄 — 파일 정보 상자 안은 뺌) · 그림자는 짧게(번짐 10px 뺌). 단추·칩·상자는 그림자 없음(PC 와 같음)
+   종전: html.mx-bgbr .mx-dhead:has(> .mx-backdrop) .mx-dinfo, html.mx-bgbr body.mx-bgfull #mx-main:has(.mx-dhead > .mx-backdrop) .mx-dbody { text-shadow: 0 1px 3px rgba(0,0,0,.85), 0 0 10px rgba(0,0,0,.45); } */
+html.mx-bgbr .mx-dhead:has(> .mx-backdrop) :is(.mx-dinfo h1, .mx-dsub, .mx-dmeta), html.mx-bgbr body.mx-bgfull #mx-main:has(.mx-dhead > .mx-backdrop) .mx-dbody :is(.mx-plot, .mx-h2, .mx-kv:not(.mx-aside .mx-kv)) { text-shadow: 0 1px 2px rgba(0,0,0,.8); }
+/* ★ (2026-12-18 23:02, 663차 펜닐 제보·화면 7장 '모바일·태블릿 배경 — 확대·특정 부위만 보이지 않게 꽉 채우거나 이어 붙이기 · 밝기 100% 면 PC 처럼 원본 · 썸네일·AniList 배경 없음도' · 펜닐 결정: 어두운 막 빼고 글자 그림자만 · 꽉 채움이 크게 잘리면 넓이 맞춤 그림을 고정해 이어 붙임 · 썸네일·표지는 같은 꼴 + 흐림)
+   재현(662 · 밝기 100% · 시험 브라우저 PC·아이패드 프로 세로·가로·아이패드 미니 세로·가로·아이폰 16 프로 맥스 세로·가로 × 위쪽만·이어 붙이기·꽉 채움 × TMDB·AniList 배너·동영상 썸네일 그림): 화면 평균 밝기 PC 45~65 · 휴대폰·태블릿 35~59 — 656차 글자 받침(어두운 막)을 빼면 PC 만큼(아이패드 프로 37→47 · 아이폰 49→59)
+      · 꽉 채움이 휴대폰 세로·태블릿에서 그림을 화면 높이에 맞춰 크게 확대(일부만 보임) · 썸네일(320×180)·표지 배경은 위 가운데 작게 + 둘레 흐림(이미지 8 방식)
+   아래는 휴대폰·태블릿(html.mx-mob — fs-media.js bgMob)만. PC 는 손대지 않음. 판단·표시는 fs-media.js bgApply 휴대폰 갈래(.mx-bgsoft · #mx-main.mx-hasbg · .mx-bgsoftm · .mx-bgrep) */
+/* 위쪽만: 표지·썸네일도 진짜 배경처럼 넓이에 맞춰 위에(아래로 흐려짐) + 흐림. 작은 그림(2배 넘게 늘림)도 흐림 */
+html.mx-mob .mx-dhead.mx-bgsoft > .mx-backdrop { height: auto; bottom: auto; object-fit: initial; transform: none; object-position: center top; filter: var(--mx-bgfb, blur(24px)); -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+/* 이어 붙이기: 표지·썸네일도 넓이 맞춤 그림을 아래로 이어 붙임(흐림) — 위쪽 그림·화면 전체 어두운 막은 숨김(종전 진짜 배경과 같음) */
+html.mx-mob body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg .mx-dhead > .mx-backdrop { visibility: hidden; }
+html.mx-mob body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg .mx-dhead::after { display: none; }
+html.mx-mob body.mx-bgfull:not(.mx-bgfix) #mx-main.mx-hasbg.mx-bgsoftm::before { filter: var(--mx-bgfb, blur(24px)); opacity: var(--mx-bgob, .4); }
+/* 꽉 채움 — 크게 잘리는 화면(.mx-bgrep): 넓이 맞춤 그림을 화면에 고정해 아래로 이어 붙임(확대·잘림 없음 · 스크롤해도 제자리). 조금만 잘리는 화면은 종전(PC 와 같은 화면 꽉) */
+html.mx-mob body.mx-bgfix #mx-main.mx-hasbg.mx-bgrep::before { content: ''; position: fixed; top: 0; bottom: 0; left: var(--mx-ml, 0px); right: 0; z-index: -1; background: var(--mx-bgu) center top / 100% auto repeat-y; opacity: var(--mx-bgo, .35); filter: var(--mx-bgf, none); pointer-events: none; }
+html.mx-mob body.mx-bgfix #mx-main.mx-hasbg.mx-bgrep.mx-bgsoftm::before { filter: var(--mx-bgfb, blur(24px)); opacity: var(--mx-bgob, .4); }
+html.mx-mob body.mx-bgfix #mx-main.mx-hasbg.mx-bgrep .mx-dhead > .mx-backdrop { visibility: hidden; }
+/* 꽉 채움 — 조금만 잘리는 화면: 표지·썸네일은 PC 표지 배경과 같은 화면 꽉 + 흐림 · 작은 진짜 그림도 흐림 */
+html.mx-mob body.mx-bgfix #mx-main.mx-hasbg:not(.mx-bgrep) .mx-dhead.mx-bgsoft > .mx-backdrop { height: 100%; bottom: 0; object-fit: cover; -webkit-mask-image: none; mask-image: none; }
+/* ★ (2026-12-18 23:50, 664차 펜닐 요청 '이어 붙이기·꽉 채움은 상세 배경 조정에서 가장 밝고 쨍함 ~ 어두운 막(위 15%→가운데 55%→아래 80%)까지 간단하면서 조정 가능하게 · 위쪽만은 제외')
+   [조정 ›] 어두운 막 값이 있으면(html.mx-bgdk · 세기 --mx-bgdk 0~1 — fs-media.js bgAdj) 이어 붙이기·꽉 채움 둘 다 화면에 고정한 막(위 15%→가운데 55%→아래 80% — 종전 꽉 채움 막)을 그 세기로.
+   이어 붙이기는 종전에 막이 없었음(숨김 규칙들을 !important 로 덮음). 값이 없으면 이 규칙은 안 걸림(종전 그대로 · PC 포함). 위쪽만(.mx-bgfull 아님)은 그대로 */
+html.mx-bgdk body.mx-bgfull #mx-main .mx-dhead::after { display: block !important; position: fixed; top: 0; right: 0; bottom: 0; left: var(--mx-ml, 0px); height: auto; z-index: -1; opacity: var(--mx-bgdk, 1); background: linear-gradient(rgba(16,19,24,.15), rgba(16,19,24,.55) 45%, rgba(16,19,24,.8)); }
 .mu-cover.big { flex: none; width: 232px; box-shadow: 0 8px 40px rgba(0,0,0,.5); }
 .mu-hinfo { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1 1 320px; }
 .mu-kind { font-size: 13px; font-weight: 600; }
@@ -880,6 +948,7 @@ body.mx-music { -webkit-tap-highlight-color: transparent; }
 .mx-strip img { -webkit-user-drag: none; }
 .mx-dots { display: flex; justify-content: center; align-items: center; gap: 2px; padding: 6px 0 0; }
 .mx-dots[hidden] { display: none; }
+.mx-dots.mx-dtxt { font-size: 12px; color: var(--mx-muted); font-variant-numeric: tabular-nums; height: 26px; }   /* ★ (2026-12-19 15:45, 683차) 15쪽 넘는 줄은 점 대신 '3 / 66' */
 .mx-dots button { display: inline-flex; align-items: center; justify-content: center; height: 20px; padding: 0 3px; border: 0; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .mx-dots button::before { content: ''; display: block; width: 8px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.28); transition: width .2s ease, background-color .2s ease; }
 .mx-dots button:hover::before { background: rgba(255,255,255,.5); }
@@ -1216,6 +1285,7 @@ a.mx-ftile { text-decoration: none; }
 .mx-hsteps li { margin: 0 0 8px; }
 .mx-hsteps a { color: var(--mx-accent); }
 .mx-hpath { color: var(--mx-muted); font-size: 12px; word-break: break-all; }
+.mx-hint.mx-sslw, .mx-sslw { color: #ffb454; }   /* ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 경고 */
 .mx-pre { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; }
 .mx-pre code { flex: 1 1 auto; min-width: 0; display: block; padding: 6px 8px; border-radius: 6px; background: rgba(127,127,127,.14); font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; user-select: all; -webkit-user-select: all; }
 .mx-pre .mx-btn { flex: none; min-height: 30px; padding: 0 10px; font-size: 12px; }
@@ -1371,6 +1441,7 @@ textarea.mx-input.mx-etext { height: auto; min-height: 84px; padding: 7px 10px; 
 .mx-elall span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .mx-elall b { font-size: 14px; color: var(--mx-text, #e8ecf2); }
 .mx-elall small { font-size: 12px; color: var(--mx-muted); line-height: 1.4; }
+.mx-elall.mx-elft { margin-top: 10px; border-color: rgba(127, 127, 127, .35); background: var(--mx-surface); }   /* ★ (2026-12-19 11:35, 676차) '제목은 파일 이름으로' — 묶음 칸(파란)과 구별되게 회색 테두리 */
 .mx-ehint { font-size: 12px; line-height: 1.45; color: var(--mx-muted); padding: 7px 10px; border-radius: 8px; background: var(--mx-surface); }
 .mx-elrow.noi { grid-template-columns: minmax(0, 1fr) auto; min-height: 40px; }
 .mx-elist { display: flex; flex-direction: column; gap: 6px; max-height: min(300px, 36dvh); overflow-y: auto; }
@@ -1401,6 +1472,14 @@ a.mx-person:hover b, a.mx-person:focus-visible b { color: var(--mx-accent); }
 /* ★ (2026-12-16 15:08, 626차 펜닐 요청 '안내가 각 줄 제목 옆에') 제목 + 안내 묶음 — 넓으면 한 줄, 좁으면 안내가 제목 아래로. 제목은 길면 … */
 .mx-reltt { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 0; }
 .mx-relhead .mx-reltt .mx-h2 { flex: 0 1 auto; max-width: 100%; }
+/* ★ (2026-12-19 15:42, 683차 펜닐 요청 '상세의 시리즈·제작사·레이블 줄이 몇 개 보이는지 — 개수 표시, 좌우가 많으면 느리니 더 보기 눌러서 늘어나게') 개수 · 줄 끝 '더 보기'·'모두 보기' 칸(카드 넓이, 포스터 높이) */
+.mx-relcnt { font-size: 13px; font-weight: 600; color: var(--mx-muted); }
+.mx-relmore { align-self: start; aspect-ratio: 2 / 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1px dashed rgba(127, 127, 127, .45); border-radius: 8px; background: transparent; color: var(--mx-text, #e8ecf2); font: inherit; cursor: pointer; text-decoration: none; }
+.mx-strip.wide .mx-relmore { aspect-ratio: 16 / 9; }
+.mx-relmore:hover { background: rgba(127, 127, 127, .12); }
+.mx-relmore b { font-size: 26px; line-height: 1; font-weight: 400; }
+.mx-relmore span { font-size: 13px; font-weight: 600; }
+.mx-relmore small { font-size: 11px; color: var(--mx-muted); }
 .mx-relnote { color: var(--mx-muted); font-size: 12px; white-space: nowrap; }
 /* ★ (2026-12-16 16:12, 629차 펜닐 요청 'PC·모바일 해상도·줄 크기와 상관없이 안내는 무조건 제목 아래') 상세 아래 관련 작품 줄만 — 제목 줄과 안내 줄을 늘 위아래로(통합 찾기 결과의 편수 표시는 그대로) */
 #mx-related .mx-reltt { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; }
@@ -1468,3 +1547,69 @@ a.mx-person:hover b, a.mx-person:focus-visible b { color: var(--mx-accent); }
 .mx-dlogo { display: block; max-width: min(460px, 100%); max-height: 130px; object-fit: contain; object-position: left center; }
 .mx-hlogo { display: block; max-width: min(420px, 80%); max-height: 110px; object-fit: contain; object-position: left center; }
 @media (max-width: 599px) { .mx-dlogo { max-height: 90px; } .mx-hlogo { max-height: 70px; } }
+/* ★ (2026-12-18 00:27, 649차 펜닐 요청 '상세 배경 밝기·흐림 % 조정') 상세 배경 조정 화면 — 슬라이더·지금 값 */
+.mx-range { width: 100%; margin: 2px 0; accent-color: var(--mx-accent); cursor: pointer; }
+.mx-bgav { font-size: 12px; color: var(--mx-text); font-variant-numeric: tabular-nums; }
+
+/* ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶음 설명·목록 묶음 경계·묶음 통째로 고르기')
+   목록 보기 — 같은 묶음 줄은 머리 줄(초록 글자 · N편 묶음) 아래 왼쪽 초록 띠로 이어짐, 마지막 줄 아래 조금 띄움 · [선택] 중엔 머리 줄에 '눌러서 통째로 고르기' */
+.mx-tr.mx-grph { display: flex; align-items: center; gap: 8px; min-height: 30px; padding-top: 4px; padding-bottom: 4px; background: rgba(120,200,140,.07); box-shadow: inset 4px 0 0 #5fb37a; }
+.mx-tr.mx-grph:not(.head):hover { background: rgba(120,200,140,.12); }
+.mx-ghic { width: 44px; flex: none; }
+.mx-ghtt { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: #8fd6a3; font-size: 12px; text-decoration: none; }
+.mx-ghtt b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-ghtt i { font-style: normal; flex: none; opacity: .85; }
+.mx-ghsel { display: none; color: var(--mx-muted); flex: none; }
+.mx-selmode .mx-ghsel { display: inline; }
+.mx-selmode .mx-tr.mx-grph { cursor: pointer; }
+.mx-tr.mx-ingrp { box-shadow: inset 4px 0 0 #5fb37a; background: rgba(120,200,140,.025); }
+.mx-tr.mx-grpend { border-bottom: 1px solid rgba(120,200,140,.35); }
+.mx-selmode .mx-tr.mx-grph.mx-picked { background: rgba(91,149,255,.16); box-shadow: inset 4px 0 0 var(--mx-accent); }
+/* 묶음 안내 — [?] 단추로 열고 닫음 */
+.mx-ghbtn { min-width: 34px; padding: 0 10px; font-weight: 700; }
+.mx-ghbtn[aria-expanded="true"] { border-color: var(--mx-accent); color: var(--mx-accent); }
+.mx-grphd .mx-ghbtn { margin-left: auto; }
+.mx-grphelp { margin: 8px 0 4px; padding: 10px 14px; border: 1px solid var(--mx-line-2); border-radius: 10px; background: var(--mx-surface-2, #171c26); font-size: 13px; line-height: 1.55; max-width: 720px; }
+.mx-grphelp b { display: block; margin-bottom: 4px; }
+.mx-grphelp ul { margin: 0; padding-left: 18px; color: var(--mx-text-2); }
+.mx-grphelp li + li { margin-top: 2px; }
+
+/* ★ (2026-12-20 02:04, 691차 펜닐 제보·화면 '[?] 안내 내용이 왼쪽에 붙음 — 정렬 맞춰 줘 / 목록에서 이웃한 묶음이 같은 초록이라 같은 묶음처럼 보일 수 있음 — 구분감')
+   ① 라이브러리 [?] 안내 칸 — 위 도구 줄·선택 막대와 같은 왼쪽 여백(종전: 여백 없이 화면 왼쪽에 붙음)
+   ② 이웃한 묶음은 초록·주황 번갈아 + 묶음 머리 줄 위를 한 칸 띄움(어두운 띠) — 같은 색이 이어져 한 묶음처럼 보이지 않게 */
+#mx-grphelp { margin: 0 28px 12px; }
+#mx-grphelp .mx-grphelp { margin: 0; }
+@media (max-width: 1023px) { #mx-grphelp { margin: 0 20px 12px; } }
+@media (max-width: 599px) { #mx-grphelp { margin: 0 16px 10px; } }
+.mx-tr.mx-grph { border-top: 6px solid var(--mx-bg); }
+.mx-tr.mx-grph.mx-galt { background: rgba(224,170,80,.08); box-shadow: inset 4px 0 0 #d9a441; }
+.mx-tr.mx-grph.mx-galt:not(.head):hover { background: rgba(224,170,80,.14); }
+.mx-tr.mx-galt .mx-ghtt { color: #e8c27a; }
+.mx-tr.mx-ingrp.mx-galt { box-shadow: inset 4px 0 0 #d9a441; background: rgba(224,170,80,.03); }
+.mx-tr.mx-grpend.mx-galt { border-bottom-color: rgba(224,170,80,.4); }
+.mx-selmode .mx-tr.mx-grph.mx-galt.mx-picked { background: rgba(91,149,255,.16); box-shadow: inset 4px 0 0 var(--mx-accent); }
+.mx-selmode .mx-tr.mx-ingrp.mx-galt.mx-picked { box-shadow: inset 3px 0 0 var(--mx-accent); background: rgba(91,149,255,.16); }
+
+/* ★ (2026-12-20 14:43, 698차 펜닐 요청 '상세에서 자기 라이브러리로 가는 단추 — 라이브러리 처음으로 가지 말고 그 작품이 있는 포스터/목록 자리로 — 어느 쯤인지 알 수 있게')
+   돌아온 작품 카드·목록 줄을 표시(699차부터 계속 남김 — 다시 그리면 없어짐) */
+/* ★ (2026-12-20 15:46, 701차 펜닐 요청·화면 '마우스 hover 시와 똑같은 걸로') 본 작품 표시를 마우스 올림과 같은 모양으로 — 카드: 그림 위 안쪽 2px 테두리(686차 hover 와 같은 규칙, 기기 상관없이), 목록 줄: hover 와 같은 바탕
+   종전: .mx-card.mx-focus .mx-poster, .mx-card.mx-focus .mx-wide { outline: 3px solid var(--mx-accent); outline-offset: 2px; }
+         .mx-tr.mx-focus { background: rgba(91,149,255,.16); } */
+.mx-card.mx-focus .mx-poster::before { content: ''; position: absolute; inset: 0; z-index: 2; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--mx-accent); pointer-events: none; }
+.mx-grpcard.mx-focus .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22), inset 0 0 0 2px var(--mx-accent); }   /* ★ (2026-12-20 15:58, 702차 재점검 재현 — 묶음 카드 본 작품 표시가 hover 와 38픽셀 다름) 묶음 카드 hover(98줄)와 같은 겹친 모양 + 안쪽 테두리 */
+.mx-tr.mx-focus { background: #151a22; }
+/* ★ (2026-12-20 15:52, 702차 재점검 재현 — 691차 주황 묶음 줄 규칙이 마우스 올림·본 작품 바탕보다 우선)
+   재현(목록 보기 애니고르기): 주황 묶음 줄은 마우스를 올려도·본 작품 표시가 붙어도 바탕이 그대로(rgba 224,170,80,.03) — 초록 묶음 줄·보통 줄은 #151a22 로 바뀜.
+   → 주황 묶음 줄도 같은 바탕(왼쪽 주황 띠는 그대로). 고르는 중 파란 표시는 이 규칙보다 우선(종전 그대로) */
+.mx-tr.mx-ingrp.mx-galt:not(.head):not(.mx-picked):hover, .mx-tr.mx-ingrp.mx-galt.mx-focus:not(.mx-picked) { background: #151a22; }   /* 고른 줄(.mx-picked)은 빼서 파란 표시 그대로 */
+
+/* ★ (2026-12-20 16:12, 703차 펜닐 요청 '마우스 hover 시나 선택되었을 때 테두리를 살짝 더 크게, 색상을 다른 걸로')
+   마우스 올림(686·694차)·본 작품 표시(698·701·702차) 테두리: 2px 파랑(--mx-accent) → 3px 흰색. 파랑은 [선택]으로 고른 표시, 초록·주황은 묶음 색이라 겹치지 않게.
+   위 규칙(92·98·587·1598·1599줄 근처)은 그대로 두고 여기서 덮음. 지금 보는 작품 표시(.mx-relcur)·사진 띠(.ph-fthumb.on)는 그대로 */
+/* ★ (2026-12-20 16:33, 704차 펜닐 결정 '원래 파랑 두 겹으로') 아래 네 줄 703차 흰색 3px(inset 0 0 0 3px #fff) → 파랑 3px + 안쪽 검정 1.5px 두 겹 — 파랑 줄은 어두운 그림에서, 검정 줄은 밝은 그림에서 보임 */
+@media (hover: hover) {
+  .mx-card:hover .mx-poster::before, .mu-card:hover .mu-cover::before { box-shadow: inset 0 0 0 3px var(--mx-accent), inset 0 0 0 4.5px #000; }
+  .mx-grpcard:hover .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22), inset 0 0 0 3px var(--mx-accent), inset 0 0 0 4.5px #000; }
+}
+.mx-card.mx-focus .mx-poster::before { box-shadow: inset 0 0 0 3px var(--mx-accent), inset 0 0 0 4.5px #000; }
+.mx-grpcard.mx-focus .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22), inset 0 0 0 3px var(--mx-accent), inset 0 0 0 4.5px #000; }

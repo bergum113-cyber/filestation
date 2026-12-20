@@ -3356,14 +3356,14 @@ class FileManager {
     }
 
     // 썸네일 생성/반환
-    public function thumbnail(int $storageId, string $relativePath, int $size = 200): void {
+    public function thumbnail(int $storageId, string $relativePath, int $size = 200, int $maxSize = 400): void {   // ★ (2026-12-19 00:49, 666차 펜닐 제보 '표지·썸네일로 만든 배경 — 되긴 되었는데 배경 화질이 표지 대비 엄청 떨어짐') $maxSize: 미디어 상세 배경만 1280(api.php thumbnail bg=1)
         if (!$this->storage->checkPermission($storageId, 'can_read')) {
             http_response_code(403);
             exit;
         }
         
         // 사이즈 제한
-        $size = max(50, min(400, $size));
+        $size = max(50, min(max(400, min(1280, $maxSize)), $size));   // 666차: 종전 min(400, $size) — 넘겨받은 최대(400~1280)까지
         
         // 원격 스토리지는 미지원
         if ($this->isRemoteStorage($storageId)) {
@@ -3413,6 +3413,12 @@ class FileManager {
         $cacheKey = md5($cacheKey . '|tv' . self::THUMB_VER);
         $cachePath = $cacheDir . DIRECTORY_SEPARATOR . $cacheKey . '.jpg';
         if (!is_file($cachePath)) { foreach (array_unique(array_merge([$tbPrevPath], $tbOldPaths)) as $tbOld) { @unlink($tbOld); @unlink($tbOld . '.fail'); @unlink($tbOld . '.nocover'); } }   // ★ (2026-11-12 21:13, 104차 펜닐 요청 썸네일 B안) 위 설명 + 364차 앞의 모든 판
+        // ★ (2026-12-20 17:14, 707차 펜닐 요청 '폴더에 같은 파일명의 이미지가 있으면 동영상 썸네일을 대체해야' — 적용 범위 '전부'(탐색기·미디어 카드·상세 배경), 이름 '둘 다')
+        //   동영상 옆에 같은 이름의 그림('6.wmv.jpg' 먼저, 없으면 '6.jpg')이 있으면 ffmpeg 장면 대신 그 그림으로 썸네일을 만듦.
+        //   캐시 이름에 그림의 경로·수정 시각·크기를 넣어 그림을 넣거나 바꾸면 새로 만들고, 그림이 없는 동영상은 캐시 이름이 종전과 같음(다시 만들지 않음).
+        //   그림 썸네일을 못 만들면(깨진 그림) 아래에서 종전처럼 ffmpeg 로. 장면 그림(video_frame — 장면 고르기·미리보기)은 그대로 영상 장면
+        $tbSide = in_array($ext, self::THUMB_VIDEO_EXTS, true) ? $this->videoSideImage($basePath, $fullPath) : '';
+        if ($tbSide !== '') $cachePath = $cacheDir . DIRECTORY_SEPARATOR . md5($cacheKey . '|side|' . $tbSide . '|' . (int)@filemtime($tbSide) . '|' . (int)@filesize($tbSide)) . '.jpg';
         
         // 캐시된 썸네일이 있으면 바로 반환
         if (is_file($cachePath)) {
@@ -3422,21 +3428,57 @@ class FileManager {
         // 이미지 파일 썸네일
         $imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
         if (in_array($ext, $imageExts)) {
-            $this->generateImageThumbnail($fullPath, $cachePath, $size);
+            // ★ (2026-12-20 03:04, 694차 펜닐 요청 '저사양이든 고사양이든 멈추지 않게 느리지 않게 — 알아서 안전하게')
+            //   재현(CPU 1개·일꾼 16개, 6000x4000 사진 60장 썸네일 동시): PHP 메모리 합 2GB·가벼운 요청 1초 뒤 14.4초 — 큰 사진을 푸는 데 요청마다 100MB 넘게 씀(Windows 는 일꾼이 한 프로세스라 서버 전체가 위험).
+            //   → 동영상과 같은 차례 제한(그림은 따로 'im' 칸 — 동영상 만들기에 막히지 않게). 종전: 바로 generateImageThumbnail
+            // ★ (2026-12-20 12:42, 696차 재점검 재현 — 694차 그림 차례 제한이 작은 사진까지 막음)
+            //   재현(CPU 제한 없음·일꾼 64, 1600x1200 사진 60장 동시): 693 은 60장 모두 1.3초 안에, 694~695 는 49장이 503(화면이 3초쯤 뒤 다시 — 폴더가 늦게 채워짐).
+            //   → 머리만 읽어(getimagesize — 그림 전체를 풀지 않음) 400만 화소 이하는 종전처럼 바로 만듦(푸는 데 16MB 안팎). 큰 그림·크기를 못 읽는 형식만 차례 제한
+            $giSz = @getimagesize($fullPath);
+            $giBig = !($giSz && (int)$giSz[0] > 0 && (int)$giSz[0] * (int)$giSz[1] <= 4000000);
+            $tbSlot = $giBig ? $this->thumbSlotTake($cacheDir, $cachePath, 25, 'im') : null;   // 696차: 종전 $this->thumbSlotTake($cacheDir, $cachePath, 25, 'im')
+            if ($tbSlot === false) { if (is_file($cachePath)) $this->sendThumbnail($cachePath); http_response_code(503); header('Retry-After: 3'); header('Cache-Control: no-store'); exit; }
+            if (is_file($cachePath)) { $this->thumbSlotFree($tbSlot); $this->sendThumbnail($cachePath); }
+            try { $this->generateImageThumbnail($fullPath, $cachePath, $size); } finally { $this->thumbSlotFree($tbSlot); }
             if (is_file($cachePath)) {
                 $this->sendThumbnail($cachePath);
             }
         }
         
         // 동영상 썸네일 (ffmpeg 필요)
-        $videoExts = ['mp4', 'webm', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp'];
+        // ★ (2026-12-20 17:01, 706차 펜닐 제보 'asf 파일 재생은 잘되는데 썸네일이 안 만들어지네') asf 추가 — asf 는 wmv 와 같은 그릇(ASF)인데 이 목록에만 빠져 썸네일 요청이 404(재현: 같은 내용 파일을 .asf 로 두면 404·.wmv 면 200). 재생 목록(app.js previewExtensions)·미디어(MediaLibrary::VIDEO_EXT)·파일 종류(getFileType)에는 이미 있음. 종전 목록은 asf 만 없던 것
+        $videoExts = self::THUMB_VIDEO_EXTS;   // 707차: 목록을 위 옆 그림 찾기와 함께 쓰려고 상수로 옮김(내용 같음) — 종전 ['mp4', 'webm', 'mkv', 'avi', 'mov', 'wmv', 'asf', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp']
         if (in_array($ext, $videoExts)) {
+            if ($tbSide !== '') {   // ★ (2026-12-20 17:14, 707차 펜닐 요청 '폴더에 같은 파일명의 이미지가 있으면 동영상 썸네일을 대체해야' — 적용 범위 '전부'(탐색기·미디어 카드·상세 배경), 이름 '둘 다') 옆 그림 — 그림 썸네일과 같은 차례 규칙(400만 화소 넘는 그림만 'im' 차례)
+                $sdSz = @getimagesize($tbSide);
+                $sdBig = !($sdSz && (int)$sdSz[0] > 0 && (int)$sdSz[0] * (int)$sdSz[1] <= 4000000);
+                $sdSlot = $sdBig ? $this->thumbSlotTake($cacheDir, $cachePath, 25, 'im') : null;
+                if ($sdSlot === false) { if (is_file($cachePath)) $this->sendThumbnail($cachePath); http_response_code(503); header('Retry-After: 3'); header('Cache-Control: no-store'); exit; }
+                if (is_file($cachePath)) { $this->thumbSlotFree($sdSlot); $this->sendThumbnail($cachePath); }
+                try { $this->generateImageThumbnail($tbSide, $cachePath, $size); } catch (\Throwable $e) {} finally { $this->thumbSlotFree($sdSlot); }
+                if (is_file($cachePath)) $this->sendThumbnail($cachePath);
+            }
+            // ★ (2026-12-20 01:57, 690차 펜닐 제보·서버 기록 '갑자기 사이트가 죽었음 — 로딩 부하?')
+            //   서버 기록: 01:28~01:30 동영상 썸네일 요청이 1분에 1000건 넘게(미디어 목록 표지가 640 크기로 바뀌어 캐시가 없는 것을 새로 만듦) — 요청마다 ffmpeg 를 바로 돌려
+            //   한꺼번에 수십 개가 돌았고(HTTP/2 는 브라우저가 한 번에 다 보냄) 썸네일 하나에 30초 넘게 걸리며 다른 화면까지 멈춤. 시험 재현: 동시 90건 → ffmpeg 86개 동시·메모리 부족.
+            //   → 새로 만드는 동영상 썸네일은 동시에 몇 개만(CPU 수에 맞춰 2~4개) — 나머지는 차례를 기다림(최대 25초, 그 사이 다른 요청이 같은 썸네일을 만들었으면 그걸 보냄).
+            //   25초 안에 차례가 안 오면 503(잠깐 뒤 다시 — 실패 표시 .fail 은 남기지 않음, 화면이 다시 요청). 캐시가 있는 썸네일은 종전처럼 바로
+            $tbSlot = $this->thumbSlotTake($cacheDir, $cachePath, 25);
+            if ($tbSlot === false) {
+                if (is_file($cachePath)) $this->sendThumbnail($cachePath);
+                http_response_code(503);
+                header('Retry-After: 3');
+                header('Cache-Control: no-store');
+                exit;
+            }
+            if (is_file($cachePath)) { $this->thumbSlotFree($tbSlot); $this->sendThumbnail($cachePath); }   // 기다리는 사이 다른 요청이 만들었음
             try {
                 $this->generateVideoThumbnail($fullPath, $cachePath, $size);
             } catch (\Throwable $e) {
                 // 에러 로그 (500 디버깅용)
                 @file_put_contents($cachePath . '.fail', date('Y-m-d H:i:s') . ' Exception in generateVideoThumbnail: ' . $e->getMessage() . "\n" . $e->getFile() . ':' . $e->getLine());
             }
+            $this->thumbSlotFree($tbSlot);
             if (is_file($cachePath)) {
                 $this->sendThumbnail($cachePath);
             }
@@ -3444,7 +3486,10 @@ class FileManager {
         
         // PDF 썸네일 (Imagick 필요)
         if ($ext === 'pdf') {
-            $this->generatePdfThumbnail($fullPath, $cachePath, $size);
+            $tbSlot = $this->thumbSlotTake($cacheDir, $cachePath, 25, 'im');   // ★ (2026-12-20 03:04, 694차 펜닐 요청 '저사양이든 고사양이든 멈추지 않게 느리지 않게 — 알아서 안전하게') PDF 첫 장 그리기(Imagick)도 그림과 같은 차례 — 종전: 바로 generatePdfThumbnail
+            if ($tbSlot === false) { if (is_file($cachePath)) $this->sendThumbnail($cachePath); http_response_code(503); header('Retry-After: 3'); header('Cache-Control: no-store'); exit; }
+            if (is_file($cachePath)) { $this->thumbSlotFree($tbSlot); $this->sendThumbnail($cachePath); }
+            try { $this->generatePdfThumbnail($fullPath, $cachePath, $size); } finally { $this->thumbSlotFree($tbSlot); }
             if (is_file($cachePath)) {
                 $this->sendThumbnail($cachePath);
             }
@@ -3735,7 +3780,8 @@ class FileManager {
     }
 
     /** ★ (2026-10-02) 재생바 미리보기가 받는 동영상 확장자(한 장·묶음 공용) */
-    private const FRAME_VIDEO_EXTS = ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', '3gp', 'ogv'];
+    private const FRAME_VIDEO_EXTS = ['mp4', 'm4v', 'mkv', 'webm', 'mov', 'avi', 'wmv', 'asf', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', '3gp', 'ogv', 'vob', '3g2', 'divx', 'xvid', 'rm', 'rmvb', 'f4v', 'tp', 'trp'];   // ★ (2026-12-20 17:01, 706차 펜닐 제보 'asf 파일 재생은 잘되는데 썸네일이 안 만들어지네') 장면 그림(미디어 배경·장면 고르기·미리보기)도 asf 추가
+    // ★ (2026-12-20 17:33, 708차 펜닐 요청 '706차 기록의 vob·rmvb 등·공유 페이지 asf — 알아서 해줘') 장면 그림도 같은 형식 추가(재현: 장면 404, ogv 만 200). 종전 목록은 ogv 까지
 
     /** ★ (2026-10-02) 재생바 미리보기 장면 캐시 폴더(data/thumbcache/seek) — 없으면 만들고, 못 쓰면 null */
     private function frameCacheDir(): ?string {
@@ -4007,6 +4053,32 @@ class FileManager {
     private static function versionedCacheControl(string $longPolicy): string {
         $v = $_GET['v'] ?? null;
         return (is_string($v) && preg_match('/^\d+-\d+$/', $v)) ? $longPolicy : 'private, max-age=0, must-revalidate';
+    }
+
+    /** ★ (2026-12-20 17:14, 707차 펜닐 요청 '폴더에 같은 파일명의 이미지가 있으면 동영상 썸네일을 대체해야' — 적용 범위 '전부'(탐색기·미디어 카드·상세 배경), 이름 '둘 다')
+     *  썸네일을 만드는 동영상 확장자(종전 thumbnail() 안의 $videoExts 와 같음) */
+    // ★ (2026-12-20 17:33, 708차 펜닐 요청 '706차 기록의 vob·rmvb 등·공유 페이지 asf — 알아서 해줘') 미디어(MediaLibrary::VIDEO_EXT)·재생(app.js previewExtensions)이 동영상으로 보는데 빠졌던 vob·ogv·3g2·divx·xvid·rm·rmvb·f4v·tp·trp 추가
+    //   (재현: 형식마다 만든 시험 파일 썸네일이 모두 404). 종전 ['mp4', 'webm', 'mkv', 'avi', 'mov', 'wmv', 'asf', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp']
+    private const THUMB_VIDEO_EXTS = ['mp4', 'webm', 'mkv', 'avi', 'mov', 'wmv', 'asf', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp', 'vob', 'ogv', '3g2', 'divx', 'xvid', 'rm', 'rmvb', 'f4v', 'tp', 'trp'];
+
+    /** ★ (2026-12-20 17:14, 707차 펜닐 요청 '폴더에 같은 파일명의 이미지가 있으면 동영상 썸네일을 대체해야' — 적용 범위 '전부'(탐색기·미디어 카드·상세 배경), 이름 '둘 다')
+     *  동영상과 같은 이름의 그림 — '<이름.확장자>.jpg' 먼저(예 6.wmv.jpg), 없으면 '<이름>.jpg'(예 6.jpg). jpg·jpeg·png·webp·bmp·gif, 대소문자 무관.
+     *  같은 폴더 파일만, 저장소 밖을 가리키면(바로가기 등) 쓰지 않음. 없으면 '' */
+    private function videoSideImage(string $basePath, string $fullPath): string {
+        $dir = dirname($fullPath);
+        $name = basename($fullPath);
+        $stem = pathinfo($name, PATHINFO_FILENAME);
+        foreach ([$name, $stem] as $nm) {
+            if ($nm === '') continue;
+            foreach (['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'] as $e) {
+                foreach ([$e, strtoupper($e)] as $ee) {
+                    $p = $dir . DIRECTORY_SEPARATOR . $nm . '.' . $ee;
+                    if (is_file($p) && $this->isPathSafe($basePath, $p)) return $p;
+                    if (PHP_OS_FAMILY === 'Windows') break;   // Windows 는 이름 대소문자를 가리지 않음 — 한 번만
+                }
+            }
+        }
+        return '';
     }
 
     private function sendThumbnail(string $cachePath): void {
@@ -4463,20 +4535,36 @@ class FileManager {
                 }
                 $shortPath = $obj->ShortPath;
                 if ($shortPath && $shortPath !== $path) {
-                    return $shortPath;
+                    return $this->shortPathSame($path, $shortPath) ? $shortPath : null;   // 705차: 같은 파일일 때만 — 종전 return $shortPath;
                 }
             }
         } catch (\Exception $e) {}
         
         // fallback: dir /X
+        // ★ (2026-12-20 16:45, 705차 펜닐 제보·ffmpeg.log '특정 wmv 파일이 재생도 안 되고 표지·배경도 안 생김 — 팟플레이어로는 잘 됨')
+        //   ffmpeg.log: 'e:\…\고전 일본40명_6명 단체 노모\6WMV~1.JPG' 를 열고 있었음(image2·mjpeg — 동영상이 아니라 옆의 그림 파일). 위 COM 이 한글 폴더에서 실패하면 여기로 오는데,
+        //   '6.wmv' 처럼 이미 8.3 형식인 이름은 dir /X 에서 짧은 이름 칸이 비어 그 줄은 안 맞고, 이름이 '6.wmv' 로 시작하는 '6.wmv.jpg'(짧은 이름 6WMV~1.JPG) 줄이 맞아 그 그림을 돌려줌
+        //   (재현: 흉내 낸 dir /X 출력에서 종전 규칙이 '6.wmv' → '6WMV~1.JPG'). → 이름이 줄 끝까지 똑같은 줄만, 그리고 찾은 짧은 경로가 같은 파일인지(크기·수정 시각·파일 번호) 확인.
+        //   맞는 줄이 없으면 null(원래 경로 그대로 — 이미 8.3 형식 이름). 종전 규칙: preg_match('/\s([A-Z0-9~]+\.\S+)\s+' . preg_quote($basename, '/') . '/i', …)
         $parent = dirname($path);
         $basename = basename($path);
         $output = shell_exec('dir /X ' . $this->escapeShellPath($parent) . ' 2>NUL');
-        if ($output && preg_match('/\s([A-Z0-9~]+\.\S+)\s+' . preg_quote($basename, '/') . '/i', $output, $m)) {
-            return $parent . DIRECTORY_SEPARATOR . $m[1];
+        if ($output && preg_match('/^.*\s([A-Z0-9~]+\.\S+)\s+' . preg_quote($basename, '/') . '\s*$/im', $output, $m)) {
+            $short = $parent . DIRECTORY_SEPARATOR . $m[1];
+            return $this->shortPathSame($path, $short) ? $short : null;
         }
         
         return null;
+    }
+
+    /** ★ (2026-12-20 16:45, 705차 펜닐 제보·ffmpeg.log '특정 wmv 파일이 재생도 안 되고 표지·배경도 안 생김 — 팟플레이어로는 잘 됨') 짧은 경로가 원래 파일과 같은 파일인지 — 크기·수정 시각이 같고, 파일 번호를 둘 다 읽을 수 있으면 그것도 같아야 함 */
+    private function shortPathSame(string $path, string $short): bool {
+        $a = @stat($path); $b = @stat($short);
+        if (!$a || !$b) return false;
+        if ((bool)is_dir($path) !== (bool)is_dir($short)) return false;
+        if (!is_dir($path) && ((int)$a['size'] !== (int)$b['size'] || (int)$a['mtime'] !== (int)$b['mtime'])) return false;
+        if ((int)$a['ino'] && (int)$b['ino'] && (int)$a['ino'] !== (int)$b['ino']) return false;
+        return true;
     }
     
     // 동영상 실시간 트랜스코딩 스트리밍 (ts, mkv, avi, wmv 등 → mp4)
@@ -7264,6 +7352,54 @@ class FileManager {
     }
     
     // 동영상 썸네일 생성 (ffmpeg)
+    /**
+     * ★ (2026-12-20 01:57, 690차 펜닐 제보·서버 기록 '갑자기 사이트가 죽었음 — 로딩 부하?')
+     *   동영상 썸네일 만들기 차례(동시에 도는 ffmpeg 수 제한). 차례 표시는 thumbcache/.ffslot_N.lock 을 잠가 잡음(요청이 끝나면 PHP 가 파일을 닫아 저절로 풀림 — 비정상 종료에도 남지 않음).
+     *   반환: 잡은 차례(파일 핸들) · null(캐시 폴더를 쓸 수 없음 — 제한 없이 종전처럼) · false(기다려도 차례가 안 옴). 기다리는 중 다른 요청이 같은 썸네일을 만들면 바로 null 아닌 '빈 차례'(true)로 돌아감
+     */
+    private function thumbSlotTake(string $cacheDir, string $cachePath, int $waitSec, string $kind = 'ff') {   // ★ (2026-12-20 03:04, 694차 펜닐 요청 '저사양이든 고사양이든 멈추지 않게 느리지 않게 — 알아서 안전하게') $kind: 'ff' 동영상 · 'im' 그림·PDF(따로 칸)
+        if (!is_dir($cacheDir) || !is_writable($cacheDir)) return null;
+        $cpu = (int)getenv('NUMBER_OF_PROCESSORS');   // Windows
+        if ($cpu < 1 && is_readable('/proc/cpuinfo')) $cpu = (int)preg_match_all('/^processor\s*:/m', (string)@file_get_contents('/proc/cpuinfo'));
+        $n = max(2, min(4, intdiv(max(1, $cpu), 2)));
+        $try = function () use ($cacheDir, $n, $kind) {
+            for ($i = 0; $i < $n; $i++) {
+                $h = @fopen($cacheDir . DIRECTORY_SEPARATOR . '.' . $kind . 'slot_' . $i . '.lock', 'c');   // 694차: 종전 '.ffslot_'
+                if (!$h) return null;
+                if (flock($h, LOCK_EX | LOCK_NB)) return $h;
+                fclose($h);
+            }
+            return false;
+        };
+        $h = $try();
+        if ($h !== false) return $h;
+        // ★ (2026-12-20 02:35, 693차 펜닐 질문 '스펙이 안 좋은 서버여도 문제가 안 생기게 개선되었나')
+        //   재현(CPU 1개·서버 일꾼 16개 흉내, 썸네일 60건 동시): 690~692 는 차례를 기다리는 요청이 일꾼을 붙잡아(25초까지 잠자며) 다른 화면이 1초 뒤 9.9초·5초 뒤 5.9초 걸림.
+        //   → 기다릴 수 있는 요청 수도 제한(만드는 칸 × 2 — 2~8개). 기다림 자리도 없으면 바로 503(화면이 잠깐 뒤 다시 물음) — 썸네일이 붙잡는 일꾼은 최대 '만드는 칸 + 기다림 자리'
+        //   종전: 차례가 없으면 모두 25초까지 기다림(아래 do…while 만)
+        $wh = null;
+        for ($i = 0; $i < $n * 2; $i++) {
+            $x = @fopen($cacheDir . DIRECTORY_SEPARATOR . '.' . $kind . 'wait_' . $i . '.lock', 'c');   // 694차: 종전 '.ffwait_'
+            if (!$x) break;
+            if (flock($x, LOCK_EX | LOCK_NB)) { $wh = $x; break; }
+            fclose($x);
+        }
+        if (!$wh) return is_file($cachePath) ? true : false;
+        $until = microtime(true) + $waitSec;
+        $got = false;
+        do {
+            if (is_file($cachePath)) { $got = true; break; }   // 다른 요청이 만들었음 — 부른 쪽이 캐시를 보냄
+            usleep(200000);
+            $h = $try();
+            if ($h !== false) { $got = $h; break; }
+        } while (microtime(true) < $until);
+        @flock($wh, LOCK_UN); @fclose($wh);
+        return $got === null ? null : $got;
+    }
+    private function thumbSlotFree($h): void {
+        if (is_resource($h)) { @flock($h, LOCK_UN); @fclose($h); }
+    }
+
     private function generateVideoThumbnail(string $srcPath, string $cachePath, int $size): void {
         // 이전 실패 마커 확인 (반복 시도 방지)
         $failMarker = $cachePath . '.fail';

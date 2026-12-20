@@ -3716,7 +3716,7 @@ class ShareManager {
         
         // 미디어 확장자 화이트리스트 (audio + video 통합)
         $audioExts = ['mp3', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'flac', 'wav', 'weba'];   // ★ (2026-10-08) 음악은 웹 플레이어가 여는 형식만(펜닐 결정 — wma·ape·alac·aiff 는 브라우저가 재생 못 함)
-        $videoExts = ['mp4', 'webm', 'mov', 'avi', 'mkv', 'wmv', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp'];
+        $videoExts = ['mp4', 'webm', 'mov', 'avi', 'mkv', 'wmv', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp', 'asf', 'vob', 'ogv', '3g2', 'divx', 'xvid', 'rm', 'rmvb', 'f4v', 'tp', 'trp'];   // ★ (2026-12-20 17:33, 708차 펜닐 요청 '706차 기록의 vob·rmvb 등·공유 페이지 asf — 알아서 해줘') 폴더 재생 공유 목록도 share.php 와 같게 — 종전은 '3gp' 까지
         // 주의: 'ogg'는 video share.php에도 있으나 audio로 우선 처리 (대부분 ogg vorbis 음악)
         
         $tracks = [];

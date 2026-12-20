@@ -1340,7 +1340,7 @@ ob_start('fs_icon_convert_html');
             <?php else: ?>
             <?php
                 $ext = strtolower(pathinfo($share['filename'], PATHINFO_EXTENSION));
-                $videoExts = ['mp4','webm','ogg','mov','avi','mkv','wmv','flv','ts','m2ts','mts','mpg','mpeg','m4v','3gp'];
+                $videoExts = ['mp4','webm','ogg','mov','avi','mkv','wmv','flv','ts','m2ts','mts','mpg','mpeg','m4v','3gp', 'asf','vob','ogv','3g2','divx','xvid','rm','rmvb','f4v','tp','trp'];   // ★ (2026-12-20 17:33, 708차 펜닐 요청 '706차 기록의 vob·rmvb 등·공유 페이지 asf — 알아서 해줘') 공유 파일 재생 — 탐색기·미디어가 동영상으로 보는 형식(브라우저가 못 트는 것은 아래 $nativeVideo 밖이라 wmv 처럼 변환 재생). 종전은 '3gp' 까지
                 $audioExts = ['mp3', 'm4a', 'm4b', 'aac', 'ogg', 'oga', 'opus', 'flac', 'wav', 'weba'];   // ★ (2026-10-08) 음악은 웹 플레이어가 여는 형식만(펜닐 결정 — wma·ape·alac·aiff 는 브라우저가 재생 못 함)
                 $isVideo = in_array($ext, $videoExts);
                 $isAudio = in_array($ext, $audioExts);

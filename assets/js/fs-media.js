@@ -119,9 +119,62 @@
 
     // 그림: 다 받으면 자리표시 글자를 감추고, 실패하면 그림을 뺌(자리표시가 남음) — img 의 load·error 는 거품이 없어 잡기 단계에서
     document.addEventListener('load', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mx) { const p = t.closest('.mx-poster'); if (p) p.classList.add('has-img'); } }, true);
+    // ★ (2026-12-20 03:04, 694차 재현 — 사진·그림 썸네일에도 차례 제한을 넣으며, 사진 화면 타일·음악 표지 썸네일도 '바쁨(503)'이면 다시 받게)
+    //   693차 다시 받기를 함수로 꺼냄(동작 같음) — 미디어 카드(data-mx)·사진 화면 타일(표시 없음)·음악 표지(data-mu, fs-media-music.js 가 부름) 모두 씀.
+    //   give: 바쁨이 아니거나 12번 넘으면 부름(그림마다 종전 실패 처리). 반환: 다시 받기를 맡았으면 true
+    function thumbRetry(t, give) {
+        const tsrc = (t && t.getAttribute('src')) || '';
+        if (tsrc.indexOf('action=thumbnail') < 0 || !t.isConnected || t.dataset.rtgo) return false;
+        const base = tsrc.replace(/&rt=\d+$/, '');
+        const quit = () => { t.dataset.rtgo = '1'; delete t.dataset.rtw; give(); };
+        t.dataset.rtw = '1';   // 다시 받는 중 — 같은 오류를 받는 다른 처리(음악 표지 대안 바꾸기)는 기다림
+        // ★ (2026-12-20 15:27, 700차 재점검 재현 — 698차 큰 그림 바꿔 끼우기와 693차 다시 받기가 겹침)
+        //   재현(카드 크기 장면 2번 503·큰 그림 정상): 16초 뒤 상세 배경·표지가 큰 그림(1280)이 아니라 카드 크기(400) — 큰 그림이 먼저 끼워진 뒤 다시 받은 작은 그림이 덮어씀.
+        //   → 기다리는 사이 그림 주소가 바뀌었으면(다른 처리가 바꿈) 다시 받기를 그만둠. 종전: 연결만 봄(if (!t.isConnected) return;)
+        const moved = () => (t.getAttribute('src') || '').replace(/&rt=\d+$/, '') !== base;
+        const ask = (n) => setTimeout(() => {
+            if (!t.isConnected) return;
+            if (moved()) { delete t.dataset.rtw; return; }
+            fetch(base, { credentials: 'same-origin', cache: 'no-store' }).then((r) => {
+                if (!t.isConnected) return;
+                if (moved()) { delete t.dataset.rtw; return; }
+                if (r.ok) { t.dataset.rtgo = '1'; delete t.dataset.rtw; t.src = base + '&rt=' + (n + 1); return; }
+                if ([503, 429, 502, 504].includes(r.status) && n < 11) { ask(n + 1); return; }
+                quit();
+            }).catch(() => { if (t.isConnected) { if (n < 11) ask(n + 1); else quit(); } });
+        }, Math.min(20000, 3000 * (n + 1)) + Math.floor(Math.random() * 1500));
+        ask(0);
+        return true;
+    }
+    window.MXThumbRetry = thumbRetry;
     document.addEventListener('error', (e) => {
         const t = e.target;
+        if (t && t.tagName === 'IMG' && !t.dataset.mx && !t.dataset.mu && !t.dataset.artImg) { thumbRetry(t, () => {}); return; }   // 696차: 음악 그림 고르기 칸(data-art-img)은 제 처리가 다시 받기를 부름 — 종전: !t.dataset.mu) {   // ★ (2026-12-20 03:04, 694차 재현 — 사진·그림 썸네일에도 차례 제한을 넣으며, 사진 화면 타일·음악 표지 썸네일도 '바쁨(503)'이면 다시 받게) 사진 화면 타일 등(종전엔 처리 없음 — 실패하면 그대로)
         if (!t || t.tagName !== 'IMG' || !t.dataset.mx) return;
+        // ★ (2026-12-20 01:57, 690차 펜닐 제보 '갑자기 사이트가 죽었음' · 화면 '포스터가 색 자리표시로만')
+        //   썸네일(api.php?action=thumbnail)이 실패하면 바로 빼지 않고 3초·7초 뒤 두 번 더 — 서버가 바빠 차례를 못 받았을 때(503) 잠깐 뒤엔 대개 됨. 종전엔 한 번 실패로 그림을 빼 색 자리표시만 남았음
+        const tsrc = t.getAttribute('src') || '';
+        // ★ (2026-12-20 02:35, 693차 펜닐 질문 '스펙이 안 좋은 서버여도 문제 없게')
+        //   693차부터 서버는 바쁘면 기다리지 않고 바로 503 — 그래서 '바쁨'과 '정말 없음(404)'을 나눠야 함(그림 태그는 응답 번호를 모름).
+        //   → 잠깐 뒤 같은 주소를 직접 물어(fetch) 200 이면 그 그림으로, 503·429·502·504·연결 실패면 점점 늘려(3·6·9…최대 20초, 조금씩 어긋나게) 최대 12번 다시, 그 밖(404 등)이면 바로 종전처럼(장면 그림 → 빼기).
+        //   종전(690차): if (n < 2) { …setTimeout(() => { t.src = …'&rt=' + (n + 1) }, n ? 7000 : 3000) } — 두 번만, 응답 번호를 안 봄
+        // 694차: 아래 693차 코드는 thumbRetry 로 옮김(같은 동작) — 종전 그대로 주석:
+        //         if (tsrc.indexOf('action=thumbnail') >= 0 && t.isConnected && !t.dataset.rtgo) {
+        //             const base = tsrc.replace(/&rt=\d+$/, '');
+        //             const give = () => { t.dataset.rtgo = '1'; if (t.dataset.alt) { const a = t.dataset.alt; t.dataset.alt = ''; if (t.dataset.altblur) t.classList.add('blur'); t.src = a; } else t.remove(); };
+        //             const ask = (n) => setTimeout(() => {
+        //                 if (!t.isConnected) return;
+        //                 fetch(base, { credentials: 'same-origin', cache: 'no-store' }).then((r) => {
+        //                     if (!t.isConnected) return;
+        //                     if (r.ok) { t.dataset.rtgo = '1'; t.src = base + '&rt=' + (n + 1); return; }   // 이제 서버에 만들어져 있음 — 그림 태그로 다시(빠름)
+        //                     if ([503, 429, 502, 504].includes(r.status) && n < 11) { ask(n + 1); return; }
+        //                     give();
+        //                 }).catch(() => { if (t.isConnected) { if (n < 11) ask(n + 1); else give(); } });
+        //             }, Math.min(20000, 3000 * (n + 1)) + Math.floor(Math.random() * 1500));
+        //             ask(0);
+        //             return;
+        //         }
+        if (thumbRetry(t, () => { if (t.dataset.alt) { const a = t.dataset.alt; t.dataset.alt = ''; if (t.dataset.altblur) t.classList.add('blur'); t.src = a; } else t.remove(); })) return;
         if (t.dataset.alt) { const a = t.dataset.alt; t.dataset.alt = ''; if (t.dataset.altblur) t.classList.add('blur'); t.src = a; return; }   // 포스터가 없거나 깨지면 동영상 한 장면으로 한 번 더 · ★ (2026-12-15 01:24, 597차 펜닐 제보 '연결 정보는 다 가져왔는데 배경이 안 나타나는 경우가 있음') altblur: 상세 배경 그림이 깨지면 포스터를 흐리게
         t.remove();
     }, true);
@@ -156,6 +209,7 @@
         S.adminData = r;
         if (r.new_by) S.newBy = r.new_by;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
         document.body.classList.toggle('mx-bgfull', r.bg === 'full' || r.bg === 'fill'); document.body.classList.toggle('mx-bgfix', r.bg === 'fill');   // ★ (2026-12-14 22:10, 589차 펜닐 요청 '전체를 2가지로 — 현재 상태(588차 이어 붙이기)·화면 전체(584차 화면 고정)') · ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가')
+        if (SEC !== 'music' && SEC !== 'photo') { S.bgOp = r.bg_op == null ? null : Number(r.bg_op); S.bgBl = r.bg_bl == null ? null : Number(r.bg_bl); S.bgDk = r.bg_dk == null ? null : Number(r.bg_dk); bgAdj(S.bgOp, S.bgBl, S.bgDk); }   // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 밝기·선명도·흐림 % 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만)
         renderChrome();
         bgResume();   // ★ (2026-12-09 02:02, 499차 펜닐 요청 '파일이 수만 개 — 개선 필요' · 펜닐 결정: 창 닫아도 서버가 끝까지 · TMDB 4편 동시 · MetaTube 한 편씩+1초)
     }
@@ -199,24 +253,48 @@
     // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조) 제목 로고 — 있으면 로고 그림(글 제목은 alt — 화면 읽기·그림이 깨지면 글로), 제목을 직접 고쳤으면(gt) 글 제목
     function titleHtml(it, cls) { const lg = !it.gt && faImg(it.flogo); return lg ? '<img class="' + cls + '" alt="' + esc(it.title) + '" title="' + esc(it.title) + '" onerror="this.parentNode.textContent=this.alt" src="' + esc(lg) + '">' : esc(it.title); }
     function tmdbImg(p, size) { return /^\/[A-Za-z0-9_-]{1,80}\.(jpg|jpeg|png)$/.test(String(p || '')) ? 'https://image.tmdb.org/t/p/' + size + p : ''; }
+    // ★ (2026-12-19 01:36, 670차) 목록 카드 장면 표지 크기 — 화면 배율 1 이하 400(종전) · 2 미만 640 · 3 미만 960 · 3 이상 1280(상세 표지·배경과 같은 캐시). 원본보다 키우지 않음(서버)
+    function listThumbSz() { const d = window.devicePixelRatio || 1; return d <= 1 ? 400 : d < 2 ? 640 : d < 3 ? 960 : 1280; }
+    // ★ (2026-12-20 14:42, 698차 펜닐 제보 '표지는 연결돼 있거나 자체 표지를 만드는데, 상세로 들어가면 배경이 생성이 안 되어 있고 새로고침하면 생김')
+    //   재현(4K 영상 라이브러리·저사양 흉내): 목록에서 상세로 들어가면 배경이 6초 뒤에야 생김(새로고침하면 0.3초) — 배경·상세 표지는 카드보다 큰 그림(1280)이라 처음엔 새로 만들어야 하고,
+    //   목록 카드 그림들 뒤에 줄을 섬(실제 서버·많은 카드에선 더 오래 → 안 생긴 것처럼 보임).
+    //   → 카드가 이미 받아 둔 그림(같은 주소 — 브라우저에 있음)을 먼저 깔고(data-hi 에 큰 그림 주소), 큰 그림을 따로 받아 오면 그때 바꿔 끼움. 큰 그림이 실패하면 3·6·9…초 뒤 다시(최대 8번), 그래도 안 되면 먼저 깐 그림 그대로
+    function hiSwap(root) {
+        (root || document).querySelectorAll('img[data-hi]').forEach((el) => {
+            const hi = el.getAttribute('data-hi');
+            el.removeAttribute('data-hi');
+            if (!hi) return;
+            let n = 0;
+            const go = () => {
+                const pre = new Image();
+                pre.onload = () => { if (el.isConnected && pre.naturalWidth) el.src = pre.src; };
+                pre.onerror = () => { if (!el.isConnected || n >= 8) return; n++; setTimeout(go, Math.min(20000, 3000 * n) + Math.floor(Math.random() * 1500)); };
+                pre.src = n ? hi + '&rt=' + n : hi;
+            };
+            go();
+        });
+    }
     function posterHtml(sid, it, opts) {
         opts = opts || {};
         const wide = !!opts.wide;
         const title = it.title || baseName(it.path || '');
         let src = '';
         let alt = '';
+        let hiF = '';   // 698차: 큰 그림(상세) — 먼저 카드 크기로 그리고 바꿔 끼움
         if (opts.img) src = opts.img;
-        else if (it.poster && !wide) src = thumbUrl(sid, it.poster, 400);
+        else if (it.poster && !wide) src = thumbUrl(sid, it.poster, (window.devicePixelRatio || 1) > 1.5 ? 640 : 400) + '&bg=1';   // ★ (2026-12-19 02:26, 670차 재점검) &bg=1 — 웹하드 '썸네일 크기' 설정(저장하면 기본 200)이 미디어 카드 포스터까지 줄였음(재현: 설정 200 → 133×200 그림을 아이폰 2.92배·아이패드 2.08배로 늘림). 크기는 종전 400 그대로(아이폰 카드에 필요한 387px 이상) · (2026-12-19 02:29 재점검) 크기는 긴 변 기준이라 세로 포스터 400 = 267×400 — 설정과 상관없이 아이폰 1.45배로 늘림(재현) → 화면 배율 1.5 초과면 640(카드 높이 약 215px × 배율 3 = 645). 배율 1.5 이하는 종전 400
         else if (it.tposter && !wide) src = tmdbImg(it.tposter, 'w342');   // ★ (2026-12-08 01:01, 454차) 내 포스터가 없으면 받아 둔 TMDB 포스터
         else if (faImg(it.fposter) && !wide) src = faImg(it.fposter, true);   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조) — 포스터가 하나도 없을 때만(서버가 그때만 보냄)
         else if (it.mposter && !wide) src = it.mposter;   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 포스터(FileStation 이 대신 받아 보냄)
         if (it.cframe || (!it.is_series && it.path)) {   // ★ (2026-12-09 00:41, 491차 펜닐 요청 '재생중에 원하는 위치를 썸네일로') 관리자가 정한 장면이 있으면 자동 장면 대신(내 포스터·TMDB·MetaTube 포스터 다음)
-            const frame = it.cframe || thumbUrl(sid, it.path, 400);
+            const lsz = listThumbSz();   // ★ (2026-12-19 01:36, 670차 펜닐 요청 '목록의 표지는 갱신이 안되었는데') 목록 카드 장면 표지도 화면 배율에 맞춘 크기 — 종전 400 고정이라 아이폰(배율 3)에서 2.9~3.2배·아이패드(배율 2)에서 2.3~2.5배로 늘려 흐릿. 배율 1(일반 PC)은 종전 400 그대로 · (2026-12-19 02:26 재점검) 배율 1(PC)도 &bg=1 — 웹하드 '썸네일 크기' 설정 200 서버에서 PC 카드가 200×112 그림을 1.92배로 늘렸음(재현). 설정이 없으면 종전과 같은 400 그림·같은 캐시
+            const frame = it.cframe || (opts.big ? thumbUrl(sid, it.path, 1280) + '&bg=1' : thumbUrl(sid, it.path, lsz) + '&bg=1');   // ★ (2026-12-19 01:27, 669차 펜닐 요청 '배경도 화질을 개선했잖아 표지도 화질을 개선해줘') 상세 표지(opts.big)는 배경(666차)과 같은 큰 썸네일 주소(최대 1280 · 원본보다 키우지 않음 — 캐시 하나로 같이 씀). 목록 카드는 종전 400   // ★ (2026-12-19 01:27, 669차 펜닐 요청 '배경도 화질을 개선했잖아 표지도 화질을 개선해줘') 상세 표지(opts.big)는 배경(666차)과 같은 큰 썸네일 주소(최대 1280 · 원본보다 키우지 않음 — 캐시 하나로 같이 씀). 목록 카드는 종전 400
+            if (opts.big && !it.cframe && !src && lsz < 1280) { src = thumbUrl(sid, it.path, lsz) + '&bg=1'; hiF = frame; }   // 698차: 상세 표지가 장면 그림이면 카드 크기 먼저 깔고 큰 그림(frame)은 바꿔 끼우기(포스터가 있어 대안으로 쓸 때는 종전 그대로)   // ★ (2026-12-19 01:27, 669차 펜닐 요청 '배경도 화질을 개선했잖아 표지도 화질을 개선해줘') 상세 표지(opts.big)는 배경(666차)과 같은 큰 썸네일 주소(최대 1280 · 원본보다 키우지 않음 — 캐시 하나로 같이 씀). 목록 카드는 종전 400   // ★ (2026-12-19 01:27, 669차 펜닐 요청 '배경도 화질을 개선했잖아 표지도 화질을 개선해줘') 상세 표지(opts.big)는 배경(666차)과 같은 큰 썸네일 주소(최대 1280 · 원본보다 키우지 않음 — 캐시 하나로 같이 씀). 목록 카드는 종전 400
             if (!src) src = frame; else if (!opts.noFrame) alt = frame;
         }
         const pct = opts.pct ? Math.max(2, Math.min(100, opts.pct)) : 0;
         return '<span class="mx-poster' + (wide ? ' wide' : '') + '" style="background:hsl(' + hue(title) + ' 30% 24%)">'
-            + (src ? '<img data-mx="1" loading="lazy" decoding="async" alt="" src="' + esc(src) + '"' + (alt ? ' data-alt="' + esc(alt) + '"' : '') + '>' : '')
+            + (src ? '<img data-mx="1" loading="lazy" decoding="async" alt="" src="' + esc(src) + '"' + (alt ? ' data-alt="' + esc(alt) + '"' : '') + (hiF ? ' data-hi="' + esc(hiF) + '"' : '') + '>' : '')
             + '<span class="mx-ph">' + esc(title) + '</span>'
             + (opts.badge ? '<span class="mx-badge">' + esc(opts.badge) + '</span>' : '')
             + (pct ? '<span class="mx-bar"><span style="width:' + pct + '%"></span></span>' : '')
@@ -239,6 +317,10 @@
     //   영화·홈 비디오 라이브러리의 회차 파일(서버가 eg=[시즌,회차]·es=시리즈 이름을 붙임 — MediaNet::markEp)을 같은 시리즈끼리 한 장으로.
     //   같은 시리즈 = 인터넷 정보가 붙었으면 붙은 제목·포스터가 같은 것, 안 붙었으면 같은 폴더의 같은 시리즈 이름. 2편 이상일 때만 묶음(영화·회차 아닌 파일은 그대로)
     function grpKey(it) {
+        if (it && typeof it._gk === 'string') return it._gk;   // ★ (2026-12-19 10:27, 674차) grpMark 로 합친 열쇠가 있으면 그것
+        return grpKey0(it);
+    }
+    function grpKey0(it) {
         if (it && it.grp === '-') return '';   // ★ (2026-12-13 00:49, 565차 펜닐 요청 '수동으로 묶음을 추가할 수도, 묶음을 뺄 수도') 뺀 것은 묶지 않음 · 수동 묶음은 같은 머리끼리(회차 표시가 없는 영화도)
         if (it && /^k:[0-9a-f]{16}$/.test(String(it.grp || ''))) return 'm|' + it.grp.slice(2);
         if (!it || !Array.isArray(it.eg)) return '';
@@ -246,7 +328,42 @@
         const gp = String(it.gp || it.tposter || '');   // ★ (2026-12-13 00:36, 564차 시험 재현) 정보 고치기로 제목·그림만 고친 회차도 묶음 그대로 — 고치기 전 제목(gt)·TMDB 포스터(gp)로
         return it.file_title !== undefined ? 't|' + (it.gt || it.title || '') + '|' + (/^\//.test(gp) ? gp : parentOf(it.path || '')) : 'f|' + (it.es || it.title || '') + '|' + parentOf(it.path || '');
     }
+    // ★ (2026-12-19 10:27, 674차 펜닐 제보·화면 '부부교환 — Episode 2(AniList)는 묶였는데 BD-1화(TMDB)는 따로 · 아마기 브릴리언트 파크 BD-14SP화만 따로') 묶음 합치기
+    //   재현: 열쇠가 '붙은 제목 | TMDB 포스터' 또는 '붙은 제목 | 폴더'(AniList·MetaTube 는 TMDB 포스터가 없음)라, 같은 폴더·같은 제목이라도 AniList 로 붙은 화와 TMDB 로 붙은 화가 갈림.
+    //   또 인터넷 정보가 붙은 화(1화 — 직접 고름)와 못 찾은 화(14SP화)는 열쇠 꼴이 달라 갈림.
+    //   → 열쇠는 그대로 두고, ① 같은 폴더 + 같은 붙은 제목 ② 같은 폴더 + 같은 파일 이름 시리즈 이름(es) 으로 이어지는 회차를 한 열쇠(가장 먼저 나온 것)로 모음.
+    //   수동 묶음('m|')·뺀 회차('-' → 열쇠 없음)는 그대로. 목록 하나(라이브러리 목록·홈 줄·관련 작품)마다 다시 계산
+    function grpMark(items) {
+        if (!Array.isArray(items)) return items;
+        const par = new Map();
+        const find = (x) => { let r = x; while (par.get(r) !== r) r = par.get(r); while (par.get(x) !== r) { const n = par.get(x); par.set(x, r); x = n; } return r; };
+        const add = (x) => { if (!par.has(x)) par.set(x, x); };
+        const uni = (a, b) => { add(a); add(b); const ra = find(a), rb = find(b); if (ra !== rb) par.set(rb, ra); };
+        const raw = [];
+        items.forEach((it) => {
+            const it2 = Array.isArray(it) ? it[1] : it;
+            if (it2 && typeof it2 === 'object') delete it2._gk;
+            const k = grpKey0(it2);
+            raw.push(k);
+            if (!k) return;
+            add(k);
+            if (/^m\|/.test(k)) return;
+            const dir = parentOf(it2.path || '');
+            if (!dir) return;
+            if (it2.file_title !== undefined) { const t = String(it2.gt || it2.title || ''); if (t) uni(k, 'tf|' + t + '|' + dir); }
+            const es = String(it2.es || '').trim();
+            if (es.length >= 2) uni(k, 'ef|' + es + '|' + dir);
+        });
+        const first = new Map();
+        raw.forEach((k) => { if (k && !/^m\|/.test(k)) { const r = find(k); if (!first.has(r)) first.set(r, k); } });
+        items.forEach((it, i) => { const k = raw[i]; if (!k || /^m\|/.test(k)) return; const it2 = Array.isArray(it) ? it[1] : it; if (it2 && typeof it2 === 'object') it2._gk = first.get(find(k)); });
+        return items;
+    }
     const epCmp = (a, b) => ((a.eg || [0])[0] - (b.eg || [0])[0]) || ((a.eg || [0, 0])[1] - (b.eg || [0, 0])[1]) || cmpText(baseName(a.path || ''), baseName(b.path || ''));
+    // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내)
+    //   묶음 다루는 곳 안내(라이브러리 [?]·상세 회차 목록 [?] 같은 글) — 관리자만 보임
+    const grpHelpHtml = () => '<div class="mx-grphelp" role="note"><b>' + esc(T('mx_gh_title')) + '</b><ul>'
+        + ['mx_gh_grp', 'mx_gh_merge', 'mx_gh_out', 'mx_gh_auto', 'mx_gh_see'].map((k) => '<li>' + esc(T(k)) + '</li>').join('') + '</ul></div>';
     function groupItems(items) {
         const by = new Map();
         items.forEach((it) => { const k = grpKey(it); if (k) { if (!by.has(k)) by.set(k, []); by.get(k).push(it); } });
@@ -286,16 +403,58 @@
         // ★ (2026-12-13 00:20, 563차 펜닐 요청 '회차마다 표지가 다르면 상세에서 회차를 고를 때마다 상세의 대표 표지가 바뀌어야 — 누르자마자 재생 말고') 카드는 그 회차 상세로(재생은 상세의 [재생]) ·
         //   지금 보고 있는 회차는 'N화' 글자만 강조(테두리·배경 없음) · 회차끼리 옮겨 다닌 것은 뒤로 가기에 쌓지 않음(뒤로 → 라이브러리)
         // ★ (2026-12-12 23:22, 562차 펜닐 요청 '13화 말고 회차 목록 · 한 줄 말고 여러 개씩(너무 길어짐) · 썸네일·몇화·파일명만 · 맨 위 파란 테두리·배경은 의미 없음(재생은 다른 창)')
-        box.innerHTML = '<div class="mx-grphd"><h2 class="mx-h2">' + esc(T('mx_grpeps_title')) + ' <small class="mx-epcnt">' + esc(T('mx_ep_pos', { n: eps.length, m: (Array.isArray(me.eg) ? epLabel(me) : String(eps.findIndex((x) => x.key === key) + 1)) })) + '</small></h2>' + (S.isAdmin ? '<button type="button" class="mx-btn sm" data-grpout="1" title="' + esc(T('mx_grp_out_tip')) + '">' + esc(T('mx_grp_out')) + '</button>' : '') + '</div><div class="mx-epgrid">'   /* ★ (2026-12-13 00:49, 565차) 관리자: 이 회차를 묶음에서 빼기 */ + eps.map((e) => {
+        box.innerHTML = '<div class="mx-grphd"><h2 class="mx-h2">' + esc(T('mx_grpeps_title')) + ' <small class="mx-epcnt">' + esc(T('mx_ep_pos', { n: eps.length, m: (Array.isArray(me.eg) ? epLabel(me) : String(eps.findIndex((x) => x.key === key) + 1)) })) + '</small></h2>' + (S.isAdmin ? '<button type="button" class="mx-btn sm mx-ghbtn" data-grphelp2="1" aria-expanded="false" title="' + esc(T('mx_gh_title')) + '" aria-label="' + esc(T('mx_gh_title')) + '">?</button>' : '') /* ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지)') */ + (S.isAdmin ? '<span class="mx-grpact"><button type="button" class="mx-btn sm" data-grpout="1" title="' + esc(T('mx_grp_out_tip')) + '">' + esc(T('mx_grp_out')) + '</button></span>' : '') + '</div><div class="mx-epgrid">'   /* ★ (2026-12-13 00:49, 565차) 관리자: 이 회차를 묶음에서 빼기 */ + eps.map((e) => {
             const pg = (prog || {})[e.path];
             const pct = pg && pg.dur > 0 ? pg.pos / pg.dur * 100 : 0;
-            return '<a class="mx-epc' + (e.key === key ? ' cur' : '') + '" data-epk="1" href="' + esc('#/item/' + libId + '/' + encodeURIComponent(e.key)) + '" title="' + esc(baseName(e.path)) + '"' + (e.key === key ? ' aria-current="true"' : '') + '>' + posterHtml(sid, { title: e.title, path: e.path, cframe: e.cframe }, { wide: true, pct })
+            return '<a class="mx-epc' + (e.key === key ? ' cur' : '') + '" data-epk="1" data-k="' + esc(e.key) + '" href="' + esc('#/item/' + libId + '/' + encodeURIComponent(e.key)) + '" title="' + esc(baseName(e.path)) + '"' + (e.key === key ? ' aria-current="true"' : '') + '>' + posterHtml(sid, { title: e.title, path: e.path, cframe: e.cframe }, { wide: true, pct })
                 + '<b>' + (e.key === key ? '<i class="mx-epnow">' + esc(T('mx_ep_now')) + '</i>' : '') /* ★ (2026-12-13 11:13, 573차 펜닐 요청 '상세에서 지금 몇 화를 고르고 있는지 체크') */ + esc(Array.isArray(e.eg) ? epLabel(e) : (e.title || baseName(e.path))) + '</b><span>' + esc(baseName(e.path)) + '</span></a>';   // ★ (2026-12-13 00:52, 565차) 수동 묶음의 회차 번호 없는 것은 제목
         }).join('') + '</div>';
         box.hidden = false;
+        if (S.isAdmin) box.querySelector('.mx-grphd').insertAdjacentHTML('afterend', '<div class="mx-grphelpd" hidden>' + grpHelpHtml() + '</div>');   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지)')
+        // ★ (2026-12-20 00:43, 685차 펜닐 요청 '상세에서 묶음에서 빼기 할 때 한 화 한 화 선택해서 빼야 하니 힘듦 — 개선')
+        //   [묶음에서 빼기] → 고르기 모드(지금 회차는 미리 고름) · 회차 카드를 누르면 고르기/풀기 · 위 막대 'N편 고름 · [모두 선택] [빼기] [취소]' · [빼기] → 확인 창(고른 회차) → 한 번에(media_edit_link_bulk ungrp — 종전에도 여러 열쇠를 받음)
+        let pick = null;
+        const pickBar = () => {
+            const act = box.querySelector('.mx-grpact');
+            box.classList.toggle('mx-picking', !!pick);
+            box.querySelectorAll('a[data-epk]').forEach((a) => { const on = !!(pick && pick.has(a.dataset.k)); a.classList.toggle('pk', on); a.setAttribute('aria-pressed', pick ? String(on) : 'false'); if (!pick) a.removeAttribute('aria-pressed'); });
+            if (!act) return;
+            act.innerHTML = pick ? '<span class="mx-grppickn">' + esc(T('mx_sel_n', { n: pick.size.toLocaleString() })) + '</span>'
+                + '<button type="button" class="mx-btn sm" data-gp="all">' + esc(T('mx_sel_all')) + '</button>'
+                + '<button type="button" class="mx-btn sm danger" data-gp="go"' + (pick.size ? '' : ' disabled') + '>' + esc(T('mx_grp_out')) + '</button>'
+                + '<button type="button" class="mx-btn sm" data-gp="x">' + esc(T('mx_ask_cancel')) + '</button>'
+                : '<button type="button" class="mx-btn sm" data-grpout="1" title="' + esc(T('mx_grp_out_tip')) + '">' + esc(T('mx_grp_out')) + '</button>';
+        };
         box.onclick = async (ev) => {   // ★ (2026-12-13 00:20, 563차) 회차끼리는 주소 바꾸기(replace) — 뒤로 가기에 쌓지 않음
+            const hb = ev.target.closest('[data-grphelp2]');   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지)')
+            if (hb) { const hp = box.querySelector('.mx-grphelpd'); if (hp) { hp.hidden = !hp.hidden; hb.setAttribute('aria-expanded', String(!hp.hidden)); } return; }
+            const gp = ev.target.closest('[data-gp]');
+            if (gp && pick) {   // ★ (2026-12-20 00:43, 685차 펜닐 요청 '상세에서 묶음에서 빼기 할 때 한 화 한 화 선택해서 빼야 하니 힘듦 — 개선')
+                if (gp.dataset.gp === 'x') { pick = null; pickBar(); return; }
+                if (gp.dataset.gp === 'all') { pick = pick.size === eps.length ? new Set() : new Set(eps.map((e) => e.key)); pickBar(); return; }
+                const sel = eps.filter((e) => pick.has(e.key));
+                if (!sel.length) return;
+                if (!await askBox(T('mx_grp_out'), askTargets(sel) + '<p class="mx-ehint">' + esc(sel.length === 1 ? T('mx_ask_out_d', { t: String(sel[0].title || baseName(sel[0].path || '')), n: eps.length }) : T('mx_ask_out_dn', { k: sel.length, n: eps.length })) + '</p>', T('mx_grp_out'), true)) return;
+                gp.disabled = true;
+                const r = await api('media_edit_link_bulk', { lib: libId }, 'POST', { keys: sel.map((e) => e.key), mode: 'ungrp' });
+                if (!r || !r.success) { gp.disabled = false; toast((r && r.error) || T('mx_load_fail'), true); return; }
+                delete S.libData[String(libId)]; delete S.libData[libId]; libDrop[String(libId)] = Date.now();
+                toast(sel.length === 1 ? T('mx_grp_out_done') : T('mx_sel_done_ungrp', { n: sel.length.toLocaleString() }));
+                route();
+                return;
+            }
+            if (pick) {   // 고르기 모드: 카드 누르면 고르기/풀기(상세로 가지 않음)
+                const a2 = ev.target.closest('a[data-epk]');
+                if (!a2) return;
+                ev.preventDefault();
+                const k2 = a2.dataset.k;
+                if (pick.has(k2)) pick.delete(k2); else pick.add(k2);
+                pickBar();
+                return;
+            }
             const ob = ev.target.closest('[data-grpout]');
-            if (ob) {   // ★ (2026-12-13 00:49, 565차) 이 회차를 묶음에서 빼기 — 한 번 더 누르면(4초 안) 적용
+            if (ob) { pick = new Set([key]); pickBar(); return; }   // ★ (2026-12-20 00:43, 685차 펜닐 요청 '상세에서 묶음에서 빼기 할 때 한 화 한 화 선택해서 빼야 하니 힘듦 — 개선') 종전: 이 회차 하나만 확인 창 → 빼기(아래 종전 코드는 이제 쓰지 않음)
+            if (false && ob) {   // ★ (2026-12-13 00:49, 565차) 이 회차를 묶음에서 빼기 — 한 번 더 누르면(4초 안) 적용
                 //   ★ (2026-12-13 11:13, 573차 펜닐 요청 '버튼 두 번 누르면 빠지니 실수할 듯 — 팝업 안내로') 확인 창(무엇이 되는지·다시 넣는 법)에서 [빼기]
                 if (!await askBox(T('mx_grp_out'), askTargets([me]) /* ★ (2026-12-13 11:34, 574차 펜닐 요청 '작업할 때 제목·몇 화를 작업한다는 확인 내용') */ + '<p class="mx-ehint">' + esc(T('mx_ask_out_d', { t: String(me.title || baseName(me.path || '')), n: eps.length })) + '</p>', T('mx_grp_out'), true)) return;
                 ob.disabled = true;
@@ -359,7 +518,7 @@
         S.heroLast = l.id + '|' + it.key;
         S.heroSid = sid(l, it);
         const fan = it.fanart ? fileUrl(l.storage_id, it.fanart, true) : (tmdbImg(it.tbackdrop, 'w1280') || it.mbackdrop || faImg(it.fbackdrop) || '');   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조)
-        const pst = it.poster ? thumbUrl(l.storage_id, it.poster, 400) : (tmdbImg(it.tposter, 'w342') || it.mposter || faImg(it.fposter, true) || '');   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조)
+        const pst = it.poster ? thumbUrl(l.storage_id, it.poster, (window.devicePixelRatio || 1) > 1.5 ? 640 : 400) + '&bg=1' : (tmdbImg(it.tposter, 'w342') || it.mposter || faImg(it.fposter, true) || '');   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조) · ★ (2026-12-19 03:54, 672차) 큰 화면 포스터(내 포스터 파일) — 목록 카드 포스터(671차)와 같게: &bg=1(웹하드 '썸네일 크기' 설정에 줄지 않게) + 화면 배율 1.5 초과면 640. 포스터 칸 PC 150×225 · 휴대폰 88×132 — 400(267×400)은 아이패드 1.13배, 설정 200이면 아이패드 2.25배·아이폰 1.98배(계산)
         const bg = fan || (it.poster ? fileUrl(l.storage_id, it.poster, true) : pst);
         const meta = [it.year || '', (it.genres || []).slice(0, 3).join(', '), it.is_series ? T('mx_seasons', { n: it.seasons || 1 }) : (it.runtime ? T('mx_minutes', { n: it.runtime }) : ''), it.rating ? '★ ' + it.rating : ''].filter(Boolean).join(' · ');
         const detail = '#/item/' + l.id + '/' + encodeURIComponent(it.key);
@@ -397,7 +556,7 @@
                 const left = Math.max(1, Math.round((c.dur - c.pos) / 60));
                 // ★ (2026-12-09 01:25, 498차 펜닐 제보 '홈에서 이어보기/골라보기/새로추가 등등 갱신이 안되네')
                 //   이어 보기(가로 그림)도 받은 정보로 — 내 회차 그림·배경 파일 → TMDB 배경 → MetaTube 표지 → 정한 장면 → 자동 장면(안 열리면 장면으로). 종전엔 인터넷 그림·정한 장면을 안 씀
-                const img = c.thumb ? thumbUrl(c.storage_id, c.thumb, 400) : (c.fanart ? thumbUrl(c.storage_id, c.fanart, 400) : (tmdbImg(c.tbackdrop, 'w780') || c.mbackdrop || ''));
+                const img = c.thumb ? thumbUrl(c.storage_id, c.thumb, listThumbSz()) + '&bg=1' : (c.fanart ? thumbUrl(c.storage_id, c.fanart, listThumbSz()) + '&bg=1' : (tmdbImg(c.tbackdrop, 'w780') || c.mbackdrop || ''));   // ★ (2026-12-19 02:49, 672차) 이어 보기 회차 그림·배경 파일 — 화면 배율 크기 + &bg=1(웹하드 '썸네일 크기' 설정 무시). 재현: 400 그림을 아이패드 1.40배·아이폰 1.65배, 설정 200이면 PC 1.40배·아이폰 3.30배로 늘림. 배율 1(PC)은 400 그대로
                 const name = c.ep_title ? (c.title + ' · ' + (c.season ? 'S' + c.season + ' ' : '') + (c.episode ? 'E' + c.episode : c.ep_title)) : c.title;
                 h += '<a class="mx-card" href="' + esc(playHref(c.lib, c.key, c.path)) + '">'
                     + posterHtml(c.storage_id, { title: c.title, path: c.path, cframe: c.cframe }, { wide: true, pct, img: img || '', noFrame: false })
@@ -417,7 +576,7 @@
         const groups = [];
         const gmap = {};
         libs.forEach((l) => {
-            const k = l.type + '|' + (l.label || '');
+            const k = 'lib|' + l.id;   // ★ (2026-12-20 00:52, 686차 펜닐 요청 '홈에서 새로 추가가 라이브러리마다 나와야 할 것 같은데 하나로 다 묶여 있음') 라이브러리마다 한 줄('라이브러리 이름 · 새로 추가' · 모두 보기) — 종전: 종류+꼬리표가 같으면 한 줄(l.type + '|' + (l.label || ''))
             if (!gmap[k]) { gmap[k] = { libs: [], scanning: [] }; groups.push(gmap[k]); }
             if (!l.count && scanning.has(String(l.id))) gmap[k].scanning.push(l);
             else if (l.count) gmap[k].libs.push(l);
@@ -436,6 +595,7 @@
                 + '</div><div class="mx-strip' + (l0.type === 'home' ? ' wide' : '') + '">';
             // ★ (2026-12-12 21:51, 559차 펜닐 요청 '드라마·애니·시리즈물 포스터 보기 개선' · 펜닐 결정: 시리즈 하나로 묶기) 같은 시리즈 회차는 한 장(새로 들어온 회차 수) — 누르면 그 라이브러리의 묶음
             const seenG = {}, cards = [];
+            grpMark(all);   // ★ (2026-12-19 10:27, 674차) 홈 새로 들어온 줄도 같은 묶음 합치기
             all.forEach(([l, it]) => { const k = grpKey(it); if (!k) { cards.push([l, it]); return; } const gk = l.id + '|' + k; if (seenG[gk]) { seenG[gk][2]++; return; } seenG[gk] = [l, it, 1, k]; cards.push(seenG[gk]); });
             cards.slice(0, HS.h_new).forEach((c) => {   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 개수(종전 16)
                 if (c[2] >= 2) { const it = c[1]; h += grpCardHtml(c[0], c[0].storage_id, { gk: c[3], n: c[2], title: it.file_title !== undefined ? it.title : (it.es || it.title), year: it.year, path: it.path, poster: it.poster, tposter: it.tposter, mposter: it.mposter, cframe: it.cframe }, '#/item/' + c[0].id + '/' + encodeURIComponent(it.key)); }
@@ -449,6 +609,7 @@
         for (let i = pick.length - 1; i > 0; i--) { const k = Math.floor(Math.random() * (i + 1)); const t = pick[i]; pick[i] = pick[k]; pick[k] = t; }
         if (pick.length >= 4) {
             h += '<section class="mx-row"><div class="mx-row-head"><h2>' + esc(T(MU ? 'mu_today' : 'mx_pick')) + '</h2></div><div class="mx-strip">';
+            grpMark(pick);   // ★ (2026-12-19 10:27, 674차)
             const seenP = {};   // ★ (2026-12-12 21:51, 559차) 같은 시리즈 회차는 한 장만
             pick.filter(([l, it]) => { const k = grpKey(it); if (!k) return true; const gk = l.id + '|' + k; if (seenP[gk]) return false; seenP[gk] = 1; return true; }).slice(0, HS.h_pick).forEach(([l, it]) => { h += cardOf(l, it); });
             h += '</div></section>';
@@ -622,6 +783,7 @@
         //   ★ (2026-12-11 07:19, 514차 펜닐 제보 '정보 고치기에서 연결 > 인터넷 정보 안 씀 하면 목록에 썸네일 등도 새로고침 안 해도 자동으로 갱신이 되어야')
         //   그사이 정보 고치기로 목록을 버렸으면(고치기 전에 나간 요청의 옛 목록) 받아 두지 않음 — 종전엔 '받는 중'(media_net_fill)이 끝나 다시 받은 옛 목록이
         //   고친 뒤에 도착해 받아 두어져, 돌아가면 1분 동안 옛 제목·포스터(재현: 받기 응답 3초·목록 응답 4초 늦게 → 안 씀 뒤 돌아가도 옛 제목·포스터, 새로고침해야 바뀜)
+        grpMark(d.items);   // ★ (2026-12-19 10:27, 674차) 같은 폴더·같은 제목(또는 같은 시리즈 이름) 회차 묶음 합치기 — 목록·상태 표시·상세 회차 목록이 같은 기준
         if ((libDrop[String(id)] || 0) >= t0) return d;
         S.libData[id] = d;
         S.counts[id] = d.items.length;
@@ -736,11 +898,14 @@
             + '<span class="mx-seg" role="group">' + vbtn('poster', 'grid', 'mx_view_poster') + (isVid ? vbtn('people', 'people', 'mx_view_people') : '')   // ★ (2026-12-16 17:22, 630차) 순서: 그림으로 보기(포스터·배우) → 글로 보기(목록·폴더)
             + vbtn('list', 'list', 'mx_view_list') + vbtn('folder', 'folder', 'mx_view_folder') + '</span>'   // ★ (2026-12-07 17:57, 430차 펜닐 요청)
             + (canSel ? '<button type="button" class="mx-btn" data-sel="1" aria-pressed="' + !!st.sel + '"' + (st.view === 'list' ? '' : ' hidden') /* ★ (2026-12-13 11:13, 573차 펜닐 요청 '선택은 포스터 상태에서 안 나오고 목록일 때만') */ + '>' + esc(T('mx_sel')) + '</button>' : '')   // ★ (2026-12-11 07:51, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리') 관리자 — 골라서 한 번에
+            + (canSel && lib.type !== 'tv' ? '<button type="button" class="mx-btn mx-ghbtn" data-grphelp="1" aria-expanded="false" title="' + esc(T('mx_gh_title')) + '" aria-label="' + esc(T('mx_gh_title')) + '">?</button>' : '')   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내)
             + '<span class="mx-gap"></span>'
             + '<select class="mx-select" id="mx-sort" aria-label="' + esc(T('mx_sort_name')) + '">'
             + ['name', 'added', 'year', 'size'].map((k) => '<option value="' + k + '"' + (st.sort === k ? ' selected' : '') + '>' + esc(T('mx_sort_' + k)) + '</option>').join('') + '</select>'
             + '</div>'
-            + '</div>' + (canSel ? '<div class="mx-selbar" id="mx-selbar" hidden></div>' : '') + '</div><div class="mx-libbody" id="mx-libbody"></div>';   // ★ (2026-12-13 11:44, 575차 펜닐 요청 '목록에 스크롤해도 상단 고정') 덩어리 닫기
+            + '</div>' + (canSel ? '<div class="mx-selbar" id="mx-selbar" hidden></div>' : '')
+            + (canSel && lib.type !== 'tv' ? '<div id="mx-grphelp" hidden>' + grpHelpHtml() + '</div>' : '')   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지)')
+            + '</div><div class="mx-libbody" id="mx-libbody"></div>';   // ★ (2026-12-13 11:44, 575차 펜닐 요청 '목록에 스크롤해도 상단 고정') 덩어리 닫기
         const body = $('#mx-libbody');
         if (S.lhRO) S.lhRO.disconnect(); S.lhRO = null; { const lh = $('#mx-libhead'); if (lh && window.ResizeObserver) { S.lhRO = new ResizeObserver(() => main.style.setProperty('--mx-lhh', lh.offsetHeight + 'px')); S.lhRO.observe(lh); } }   // ★ (2026-12-13 11:44, 575차 펜닐 요청 '목록에 스크롤해도 상단 고정') 붙은 위쪽 높이 → A–Z·표 머리 줄 위치
         const PAGE = 120;
@@ -751,24 +916,25 @@
             if (q) a = a.filter((it) => (String(it.title || '') + ' ' + (it.file_title || '') /* ★ (2026-12-08 01:01, 454차) TMDB 제목으로 바뀌어도 파일 이름 제목으로 찾기 */ + ' ' + (it.year || '') + ' ' + (it.genres || []).join(' ') + ' ' + baseName(it.path || '')).toLowerCase().includes(q));
             return sortItems(a, st.sort);
         };
-        const rowHtml = (it) => {
+        const rowHtml = (it, L, sid) => {   // ★ (2026-12-19 13:20, 678차 펜닐 제보·화면 '라이브러리 검색할 때 포스터 형태밖에 안 되네') L·sid: 통합 찾기 결과(다른 라이브러리 작품)도 — 안 주면 지금 라이브러리
+            L = L || lib; if (sid === undefined) sid = d.storage_id;
             // ★ (2026-12-09 01:18, 496차 펜닐 제보 '포스터·폴더는 갱신된 걸로 되었는데 목록은 갱신 이전 것') 목록 보기 그림도 포스터 보기(posterHtml)와 같은 순서 —
             //   내 포스터 → TMDB 포스터 → MetaTube 포스터 → 정한 장면 → 자동 장면. 종전엔 내 포스터 아니면 늘 자동 장면(재현: JAV ABP-200 포스터 보기는 MetaTube 포스터, 목록 보기는 자동 장면)
-            const frame = it.cframe || (!it.is_series && it.path ? thumbUrl(d.storage_id, it.path, 200) : '');
-            const img = it.poster ? thumbUrl(d.storage_id, it.poster, 200) : (tmdbImg(it.tposter, 'w154') || it.mposter || faImg(it.fposter, true) || frame);   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조)
+            const frame = it.cframe || (!it.is_series && it.path ? thumbUrl(sid, it.path, 200) : '');
+            const img = it.poster ? thumbUrl(sid, it.poster, 200) : (tmdbImg(it.tposter, 'w154') || it.mposter || faImg(it.fposter, true) || frame);   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조)
             const alt = img && img !== frame ? frame : '';   // 포스터가 안 열리면 장면으로 한 번 더(포스터 보기와 같음)
             const genre = (it.genres || []).join(', ');
             const res = it.is_series ? T('mx_episodes', { n: it.episodes || 0 }) : (it.res || '');
             const sub = it.is_series ? T('mx_seasons', { n: it.seasons || 1 }) : (it.runtime ? T('mx_minutes', { n: it.runtime }) : baseName(it.path));
             return '<div class="mx-tr" role="row">'
                 + '<span class="mx-tthumb" role="cell">' + (img ? '<img data-mx="1" loading="lazy" alt="" src="' + esc(img) + '"' + (alt ? ' data-alt="' + esc(alt) + '"' : '') + '>' : '') + '</span>'
-                + '<a class="mx-tt" role="cell" href="#/item/' + lib.id + '/' + encodeURIComponent(it.key) + '"><b>' + esc(it.title) + '</b><span>' + (canSel ? stateChips(it) : '') /* ★ (2026-12-13 11:13, 573차) 관리자: 인터넷 정보·묶음 상태 */ + esc(sub) + '</span></a>'
+                + '<a class="mx-tt" role="cell" href="#/item/' + L.id + '/' + encodeURIComponent(it.key) + '"><b>' + esc(it.title) + '</b><span>' + (canSel && L === lib ? stateChips(it) : '') /* ★ (2026-12-13 11:13, 573차) 관리자: 인터넷 정보·묶음 상태 */ + esc(sub) + '</span></a>'
                 + '<span class="mx-tc mx-c-year" role="cell">' + esc(it.year || '') + '</span>'
                 + '<span class="mx-tc mx-c-genre" role="cell">' + esc(genre) + '</span>'
                 + '<span class="mx-tc mx-c-res" role="cell">' + (res ? '<span class="mx-res">' + esc(res) + '</span>' : '') + '</span>'
                 + '<span class="mx-tc mx-c-size" role="cell">' + esc(fmtSize(it.size)) + '</span>'
                 + '<span class="mx-tc mx-c-added" role="cell">' + esc(fmtDate(addedOf(it))) + '</span>'
-                + (it.is_series ? '<span role="cell"></span>' : '<a class="mx-tplay" role="cell" href="' + esc(playHref(lib.id, it.key, it.path)) + '" aria-label="' + esc(T('mx_play') + ' ' + it.title) + '">' + ico('play') + '</a>')
+                /* ★ (2026-12-19 13:44, 680차 펜닐 요청 '목록을 보면 재생 버튼은 필요 없고 제거') 줄 끝 재생 칸 뺌(줄을 누르면 상세 — 재생은 상세의 [재생]) · 종전: (it.is_series ? 빈 칸 : '<a class="mx-tplay" … playHref(…)>') */
                 + '</div>';
         };
         // ★ (2026-12-13 11:13, 573차 펜닐 요청 '목록에서 인터넷 정보를 쓰는 상태인지 안 쓰는 상태인지, 묶인 상태인지 아닌지 나오게') 목록 보기 줄의 작은 표시 —
@@ -789,17 +955,24 @@
             }
             return c.map((x) => '<i class="mx-chip ' + x[0] + '">' + esc(x[1]) + '</i>').join('');
         };
-        const headHtml = () => {
-            const b = (k, label, cls) => '<span class="' + (cls || '') + '" role="columnheader">' + (k ? '<button type="button" data-sort="' + k + '" class="' + (st.sort === k ? 'on' : '') + '">' + esc(label) + '</button>' : esc(label)) + '</span>';
+        const headHtml = (L, noSort) => {   // ★ (2026-12-19 13:20, 678차 펜닐 제보·화면 '라이브러리 검색할 때 포스터 형태밖에 안 되네') noSort: 통합 찾기 결과(서버 순서)는 정렬 단추 없이
+            L = L || lib;
+            const b = (k, label, cls) => '<span class="' + (cls || '') + '" role="columnheader">' + (k && !noSort ? '<button type="button" data-sort="' + k + '" class="' + (st.sort === k ? 'on' : '') + '">' + esc(label) + '</button>' : esc(label)) + '</span>';
             return '<div class="mx-tr head" role="row"><span role="columnheader"></span>' + b('name', T('mx_col_title')) + b('year', T('mx_col_year'), 'mx-c-year') + b('', T('mx_col_genre'), 'mx-c-genre')
-                + b('', lib.type === 'tv' ? T('mx_col_eps') : T('mx_col_res'), 'mx-c-res') + b('size', T('mx_col_size'), 'mx-c-size') + b('added', T('mx_col_added'), 'mx-c-added') + '<span role="columnheader"></span></div>';
+                + b('', L.type === 'tv' ? T('mx_col_eps') : T('mx_col_res'), 'mx-c-res') + b('size', T('mx_col_size'), 'mx-c-size') + b('added', T('mx_col_added'), 'mx-c-added') + '</div>';   // 680차: 재생 칸 머리도 뺌
         };
         const appendMore = (upTo) => {
             const target = Math.min(list.length, Math.max(upTo || 0, st.shown + PAGE));
             const box = $(st.view === 'list' ? '#mx-table' : '#mx-grid');
             if (!box) return;
             let h = '';
-            for (let i = st.shown; i < target; i++) h += st.pmode ? personHtml(list[i]) : (st.view === 'list' ? rowHtml(list[i]) : (list[i].is_grp ? grpCardHtml(lib, d.storage_id, list[i]) : cardHtml(lib, d.storage_id, list[i])));   // ★ (2026-12-16 15:35, 628차) 배우별 보기 카드   // ★ (2026-12-12 21:51, 559차) 묶은 시리즈 카드
+            const lgRow = (it) => {   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내) 묶음 머리 줄 + 띠
+                const m = st.lgm && st.lgm.get(it.key);
+                if (!m) return rowHtml(it);
+                return (m.head ? '<div class="mx-tr mx-grph' + (m.alt ? ' mx-galt' : '') + '" role="row" data-gh="' + esc(m.gk) + '"><span class="mx-ghic" role="cell" aria-hidden="true"></span><a class="mx-ghtt" role="cell" href="#/item/' + lib.id + '/' + encodeURIComponent(m.first) + '"><b>' + esc(m.title) + '</b><i>' + esc(T('mx_lg_n', { n: m.n })) + '</i><small class="mx-ghsel">' + esc(T('mx_lg_pick')) + '</small></a></div>' : '')
+                    + rowHtml(it).replace('<div class="mx-tr" role="row">', '<div class="mx-tr mx-ingrp' + (m.alt ? ' mx-galt' : '') /* 691차 */ + (m.end ? ' mx-grpend' : '') + '" role="row">');
+            };
+            for (let i = st.shown; i < target; i++) h += st.pmode ? personHtml(list[i]) : (st.view === 'list' ? lgRow(list[i]) /* 종전: rowHtml(list[i]) */ : (list[i].is_grp ? grpCardHtml(lib, d.storage_id, list[i]) : cardHtml(lib, d.storage_id, list[i])));   // ★ (2026-12-16 15:35, 628차) 배우별 보기 카드   // ★ (2026-12-12 21:51, 559차) 묶은 시리즈 카드
             box.insertAdjacentHTML('beforeend', h);
             st.shown = target;
             if (st.sel) paintSel();   // ★ (2026-12-11 07:51, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리') 더 그린 것에도 고른 표시
@@ -819,9 +992,12 @@
                 const its = (r.items || []).filter((x) => String(x._lib) === String(l.id));
                 if (!its.length) return;
                 const L = { id: l.id, type: l.type }, gs = relGroups(L, its);
-                h += '<section class="mx-fsec"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">' + esc((String(l.id) === String(lib.id) ? T('mx_find_here') + ' · ' : '') + l.name) + '</h2><span class="mx-relnote">' + esc(T(l.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: gs.length.toLocaleString() })) + '</span></div>'
-                    + (String(l.id) === String(lib.id) ? '' : '<a href="#/lib/' + esc(String(l.id)) + '">' + esc(T('mx_find_open')) + '</a>') + '</div>'
-                    + '<div class="mx-grid' + (l.type === 'home' ? ' wide' : '') + '">' + relCardsHtml(L, l.storage_id, its, Infinity, null, gs) + '</div></section>';
+                const asList = st.view === 'list';   // ★ (2026-12-19 13:20, 678차 펜닐 제보·화면 '라이브러리 검색할 때 포스터 형태밖에 안 되네') 목록 보기면 라이브러리마다 목록 표(한 줄씩 — 목록 보기와 같게 묶지 않음) · 폴더 보기는 여러 라이브러리라 포스터 그대로
+                h += '<section class="mx-fsec"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">' + esc((String(l.id) === String(lib.id) ? T('mx_find_here') + ' · ' : '') + l.name) + '</h2><span class="mx-relnote">' + esc(T(l.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: (asList ? its.length : gs.length).toLocaleString() })) + '</span></div>'
+                    /* ★ (2026-12-19 13:32, 679차 펜닐 요청 '라이브러리 열기 제거') 다른 라이브러리 묶음 오른쪽 '라이브러리 열기' 지름길 뺌 — 종전: (String(l.id) === String(lib.id) ? '' : '<a href="#/lib/…">mx_find_open</a>') */
+                    + '</div>'
+                    + (asList ? '<div class="mx-table" role="table">' + headHtml(L, true) + its.map((x) => rowHtml(x, L, l.storage_id)).join('') + '</div></section>'
+                        : '<div class="mx-grid' + (l.type === 'home' ? ' wide' : '') + '">' + relCardsHtml(L, l.storage_id, its, Infinity, null, gs) + '</div></section>');
             });
             if ((r.items || []).length < Number(r.n || 0)) h += '<div class="mx-note">' + esc(T('mx_find_more', { n: (r.items || []).length.toLocaleString() })) + '</div>';
             return h ? '<div class="mx-find">' + h + '</div>' : '<div class="mx-msg" style="flex:1">' + esc(T('mx_no_result')) + '</div>';
@@ -876,6 +1052,27 @@
             list = filtered();
             // ★ (2026-12-12 21:51, 559차 펜닐 요청 '드라마·애니·시리즈물 포스터 보기 개선' · 펜닐 결정: 시리즈 하나로 묶기) 포스터 보기만(목록·폴더 보기·고르는 중은 종전처럼 한 줄씩) — 누르면 첫 회차 상세(561차)
             if (st.view === 'poster' && !st.sel) list = groupItems(list);
+            // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내)
+            //   목록 보기: 같은 묶음 줄을 처음 나온 자리에 회차 순서로 붙여 모음(정렬이 달라도 흩어지지 않게) + 첫 줄 위에 묶음 머리 줄·줄마다 왼쪽 초록 띠(그리는 곳 appendMore)
+            st.lgm = null; st.lgg = null;
+            if (st.view === 'list' && lib.type !== 'tv') {
+                const by = new Map(), lgg = new Map();
+                list.forEach((it) => { const k = grpKey(it); if (k) { if (!by.has(k)) by.set(k, []); by.get(k).push(it); } });
+                const out = [], done = new Set(), lgm = new Map();
+                list.forEach((it) => {
+                    const k = grpKey(it), g = k ? by.get(k) : null;
+                    if (!g || g.length < 2) { out.push(it); return; }
+                    if (done.has(k)) return;
+                    done.add(k);
+                    const eps = g.slice().sort(epCmp), f = eps[0], alt = done.size % 2 === 0;   // ★ (2026-12-20 02:04, 691차 펜닐 제보·화면 '[?] 안내 내용이 왼쪽에 붙음 — 정렬 맞춰 줘 / 목록에서 이웃한 묶음이 같은 초록이라 같은 묶음처럼 보일 수 있음 — 구분감') 묶음마다 초록·주황 번갈아
+                    // ★ (2026-12-20 02:16, 692차 재점검 재현 — 5만 편 목록에서 머리 줄 고름 표시 계산이 누를 때마다 120줄에 109ms, 회차마다 열쇠 목록을 따로 만듦)
+                    //   → 묶음 정보(열쇠 목록 포함)는 묶음마다 한 번만 만들어 회차가 함께 씀 · 머리 줄 찾기는 묶음 열쇠로 바로(st.lgg). 종전: 회차마다 keys: eps.map(...) 새로
+                    const g0 = { gk: k, alt, n: eps.length, title: f.file_title !== undefined ? f.title : (f.es || f.title), keys: eps.map((y) => y.key), first: f.key };
+                    lgg.set(k, g0);
+                    eps.forEach((x, i) => { lgm.set(x.key, Object.assign(Object.create(g0), { head: i === 0, end: i === eps.length - 1 })); out.push(x); });
+                });
+                if (lgm.size) { list = out; st.lgm = lgm; st.lgg = lgg; }
+            }
             const want = keepShown ? st.shown : 0;
             st.shown = 0;
             $('#mx-count').textContent = T(unit, { n: list.length });
@@ -898,6 +1095,7 @@
             if (!mw) { main.insertAdjacentHTML('beforeend', '<div class="mx-more-wrap" id="mx-more-wrap"><button type="button" class="mx-btn" id="mx-more">' + esc(T('mx_more')) + '</button></div>'); }
             appendMore(want);
             autoMore(appendMore);   // ★ (2026-12-08 15:46, 479차 펜닐 요청) 스크롤하면 저절로
+            azSync();   // ★ (2026-12-20 01:29, 688차 펜닐 제보·화면 '첫 글자 줄(#·ㄱ~ㅎ·A~Z) — 스크롤하면 그 위치 글자에 불이 들어와야 하는데 마우스 올릴 때만 들어오고, 눌러서 그 위치로 가도 불이 안 들어옴')
         };
         // ★ (2026-12-11 07:51, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리')
         //   [선택]을 누르면 작품(카드·목록 줄)을 눌러 고름(들어가지 않음) — 위 줄: 고른 수 · 모두 선택 · 인터넷 정보 안 씀 · 자동으로 다시 찾기 · 끝내기.
@@ -907,6 +1105,7 @@
             if (seq !== S.renderSeq) return;   // ★ (2026-12-11 08:20, 516차 재점검 재현) 다른 화면으로 간 뒤(적용 단추 4초 타이머 등) — 그 화면에 선택 표시를 붙이지 않음
             main.classList.toggle('mx-selmode', !!st.sel);
             body.querySelectorAll('a.mx-card, .mx-tr:not(.head)').forEach((el) => el.classList.toggle('mx-picked', !!(st.sel && st.sel.has(selKey(el)))));
+            body.querySelectorAll('.mx-grph[data-gh]').forEach((el) => { let on = false; if (st.sel && st.lgg) { const f = st.lgg.get(el.dataset.gh); /* 692차: 종전 [...st.lgm.values()].find((m) => m.gk === el.dataset.gh) */ on = !!(f && f.keys.every((k) => st.sel.has(k))); } el.classList.toggle('mx-picked', on); });   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내) 묶음이 다 골라졌으면 머리 줄도
             const bar = $('#mx-selbar');
             if (!bar) return;
             bar.hidden = !st.sel;
@@ -968,6 +1167,13 @@
             if (st.sel) {   // ★ (2026-12-11 07:51, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리')
                 const sa = e.target.closest('[data-selact]');
                 if (sa) { selAct(sa.dataset.selact); return; }
+                const gh = e.target.closest('.mx-grph[data-gh]');   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내) 머리 줄 → 그 묶음 통째로 고르기/풀기(묶음 두 개를 골라 [묶기]하면 하나로 합침)
+                if (gh && body.contains(gh)) {
+                    e.preventDefault();
+                    const f = st.lgg && st.lgg.get(gh.dataset.gh);   // 692차: 종전 st.lgm && [...st.lgm.values()].find((m) => m.gk === gh.dataset.gh)
+                    if (f && !st.busy) { const all = f.keys.every((k) => st.sel.has(k)); f.keys.forEach((k) => { if (all) st.sel.delete(k); else st.sel.add(k); }); st.arm = ''; paintSel(); }
+                    return;
+                }
                 const pk = e.target.closest('a.mx-card, .mx-tr:not(.head)');
                 if (pk && body.contains(pk)) {
                     e.preventDefault();
@@ -976,6 +1182,7 @@
                     return;
                 }
             }
+            if (e.target.closest('[data-grphelp]')) { const hp = main.querySelector('#mx-grphelp'); if (hp) { hp.hidden = !hp.hidden; e.target.closest('[data-grphelp]').setAttribute('aria-expanded', String(!hp.hidden)); } return; }   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내)
             const sb = e.target.closest('[data-sel]');
             if (sb) { if (st.sel) { if (!st.busy) selAct('end'); return; } st.sel = new Set(); st.arm = ''; sb.setAttribute('aria-pressed', 'true'); if (st.view === 'poster') render(true); else paintSel(); return; }   /* ★ (2026-12-13 01:49, 567차 펜닐 제보 '선택을 닫을 수가 없음' — 재현: [선택]을 다시 누르면 단추만 꺼지고 고르기 막대·고르기 상태는 그대로(포스터 보기에서 다시 그린 뒤 막대를 안 닫음)) 다시 누르면 [끝내기]와 같게 */   // ★ (2026-12-12 21:51, 559차) 포스터 보기는 고르는 동안 묶음을 풀어 한 편씩
             const fd = e.target.closest('[data-fdir]');   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 들어가기·위치 줄
@@ -994,12 +1201,81 @@
                 if (el) { const lh = $('#mx-libhead'); window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - (lh ? lh.offsetHeight : 0) - 8), behavior: 'smooth' }); }   // ★ (2026-12-13 11:44, 575차 펜닐 요청 '목록에 스크롤해도 상단 고정') 붙은 위쪽에 가리지 않게
             }
         };
+        // ★ (2026-12-20 01:29, 688차 펜닐 제보·화면 '첫 글자 줄(#·ㄱ~ㅎ·A~Z) — 스크롤하면 그 위치 글자에 불이 들어와야 하는데 마우스 올릴 때만 들어오고, 눌러서 그 위치로 가도 불이 안 들어옴')
+        //   종전: 불(.on) 모양은 CSS 에 있었지만 켜는 곳이 없어 마우스를 올릴 때(:hover)만 보였음.
+        //   → 위에 붙은 머리 바로 아래 보이는 첫 카드의 첫 글자에 불(스크롤할 때 — 그림 틀마다 한 번). 누르면 그 글자에 바로 불(내려가는 동안·도착한 뒤에도 고정 — 다시 스크롤하면 스크롤 기준)
+        let azPin = '', azPinT = 0, azRaf = 0, azRest = null;
+        const azMark = () => {
+            azRaf = 0;
+            const nav = main.querySelector('.mx-az'), grid = $('#mx-grid');
+            if (!nav || !grid || !nav.isConnected) return;
+            if (azPin && azRest !== null && Math.abs(window.scrollY - azRest) > 4) { azPin = ''; azRest = null; }   // 누른 뒤 멈춘 자리에서 사용자가 다시 스크롤하면 그때부터 스크롤 기준
+            let k = azPin;
+            if (!k) {
+                const lh = $('#mx-libhead'), line = (lh ? lh.getBoundingClientRect().bottom : 0) + 10, ch = grid.children;
+                let lo = 0, hi = ch.length - 1, at = -1;
+                while (lo <= hi) { const m = (lo + hi) >> 1; if (ch[m].getBoundingClientRect().bottom > line) { at = m; hi = m - 1; } else lo = m + 1; }   // 줄 순서대로라 반으로 나눠 찾음(수천 장이어도 가볍게)
+                if (at >= 0 && list[at]) k = initialOf(list[at].title);
+            }
+            nav.querySelectorAll('button.on').forEach((b) => { if (b.dataset.az !== k) { b.classList.remove('on'); b.removeAttribute('aria-current'); } });
+            const b = k ? nav.querySelector('button[data-az="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]') : null;
+            if (b && !b.classList.contains('on')) { b.classList.add('on'); b.setAttribute('aria-current', 'true'); }
+        };
+        const azOnScroll = () => {
+            if (seq !== S.renderSeq) { window.removeEventListener('scroll', azOnScroll); return; }
+            if (!azRaf) azRaf = requestAnimationFrame(azMark);
+        };
+        const azClick = (e) => {
+            const az = e.target.closest('[data-az]');
+            if (!az || az.disabled) return;
+            azPin = az.dataset.az; azRest = null; clearTimeout(azPinT);
+            azMark();
+            let last = -1, same = 0;
+            const wait = () => { if (seq !== S.renderSeq) return; const y = window.scrollY; if (y === last) same++; else { same = 0; last = y; } if (same >= 3) { azRest = y; return; } azPinT = setTimeout(wait, 80); };   // 다 내려가 멈추면 그 자리를 기억 — 누른 글자는 그 줄 앞에 다른 글자 카드가 같이 있어도(한 줄에 여러 장) 그대로 켜 둠, 사용자가 다시 스크롤하면 풀림
+            azPinT = setTimeout(wait, 120);
+        };
+        const azSync = () => {   // 글자 줄은 다시 그릴 때마다 새로 생김 — 누름은 그 줄에(화면 전체에 쌓이지 않게), 스크롤은 하나만
+            const nav = main.querySelector('.mx-az');
+            if (!nav) return;
+            nav.onclick = azClick;   // 이동은 종전 main.onclick 의 [data-az] 처리 그대로(이건 불만)
+            window.removeEventListener('scroll', azOnScroll); window.addEventListener('scroll', azOnScroll, { passive: true });
+            azPin = ''; azRest = null; azMark();
+        };
         $('#mx-sort').onchange = (e) => { st.sort = e.target.value; savePref(); render(); };
         let qt = 0;
         $('#mx-q').oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; render(); }, isVid && !st.sel ? 300 : 150); };   // ★ (2026-12-16 15:35, 628차) 통합 찾기는 서버에 물으니 조금 더 기다렸다가
         // 상세에서 돌아오면 보던 만큼 그리고 그 자리로
         const back = S.scroll['lib' + id];
-        if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => window.scrollTo(0, back.y)); }
+        // ★ (2026-12-20 14:43, 698차 펜닐 요청 '상세에서 자기 라이브러리로 가는 단추 — 라이브러리 처음으로 가지 말고 그 작품이 있는 포스터/목록 자리로 — 어느 쯤인지 알 수 있게')
+        //   그 라이브러리에서 바로 온 게 아니면(홈·찾기·관련 작품·다른 작품 상세를 거쳐 옴) 종전엔 맨 처음 — 이제 상세 [‹ 라이브러리] 로 오면 그 작품 카드(묶음이면 그 묶음 카드)·목록 줄로 스크롤하고 잠깐 테두리로 표시.
+        //   찾기 글은 비우고(그 작품이 걸러져 안 보일 수 있어서) 보기 방식(포스터·목록)·정렬은 그대로. 폴더 보기·찾지 못하면 종전처럼 맨 처음
+        // ★ (2026-12-20 15:11, 699차 펜닐 요청 '[‹ 라이브러리] 하고 나서 뭘 보았는지 테두리가 있었으면')
+        //   라이브러리에서 바로 들어갔다 [‹ 라이브러리]·뒤로 오면(보던 자리 그대로) 마지막으로 본 작품 카드(묶음 회차면 그 묶음 카드)·목록 줄에 테두리 — 스크롤은 하지 않음. 다시 그리면(정렬·보기 바꾸기 등) 없어짐
+        const seenMark = () => {
+            const ls = S.lastSeen;
+            if (!ls || ls.lib !== String(id) || st.view === 'folder' || st.pmode) return;
+            const ix = list.findIndex((x) => x && (x.key === ls.key || (x.is_grp && Array.isArray(x.eps) && x.eps.some((e) => e && e.key === ls.key))));
+            if (ix < 0 || ix >= st.shown) return;
+            const box = $(st.view === 'list' ? '#mx-table' : '#mx-grid');
+            const el = !box ? null : (st.view === 'list' ? box.querySelector('.mx-tr a.mx-tt[href$="/' + encodeURIComponent(ls.key) + '"]') : box.querySelector(':scope > [data-key="' + (window.CSS && CSS.escape ? CSS.escape(ls.key) : ls.key) + '"]') || box.children[ix]);
+            const row = el ? (el.closest('.mx-tr') || el) : null;
+            if (row) row.classList.add('mx-focus');
+        };
+        const fk = (S.libFocus && S.libFocus.lib === String(id)) ? S.libFocus.key : '';
+        S.libFocus = null;
+        if (fk && st.view !== 'folder' && !st.pmode) {
+            st.q = ''; $('#mx-q').value = '';
+            render();
+            const ix = list.findIndex((x) => x && (x.key === fk || (x.is_grp && Array.isArray(x.eps) && x.eps.some((e) => e && e.key === fk))));
+            if (ix >= 0) {
+                if (ix >= st.shown) appendMore(ix + 1);
+                const box = $(st.view === 'list' ? '#mx-table' : '#mx-grid');
+                const el = !box ? null : (st.view === 'list' ? box.querySelector('.mx-tr a.mx-tt[href$="/' + encodeURIComponent(fk) + '"]') : box.querySelector(':scope > [data-key="' + (window.CSS && CSS.escape ? CSS.escape(fk) : fk) + '"]') || box.children[ix]);
+                const row = el ? (el.closest('.mx-tr') || el) : null;
+                if (row) requestAnimationFrame(() => { row.scrollIntoView({ block: 'center' }); row.classList.add('mx-focus'); });   // 699차: 테두리 남김 — 종전 setTimeout(() => row.classList.remove('mx-focus'), 2500)
+            }
+        }
+        else if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => window.scrollTo(0, back.y)); seenMark(); }   // 699차: seenMark() 더함
         else render();
         S.leaveLib = () => { S.scroll['lib' + id] = { y: window.scrollY, shown: st.shown, q: st.q, fdir: st.fdir }; S.selKeep = (st.sel && !st.busy) ? { lib: String(id), seq, keys: Array.from(st.sel) } : null; };   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 보기 자리도   // ★ (2026-12-11 08:20, 516차 재점검 재현) 고른 것도(바로 다시 그릴 때만 이어받음)
     }
@@ -1044,7 +1320,8 @@
         //   재현: MetaTube 가 제목·줄거리·포스터는 줬는데 가로 표지가 없는 작품(가짜 서버 SSIS-001 — 가로 표지 404)은 배경 그림이 깨져 지워지고 배경이 아예 비었음
         //   (배경 주소는 있으니 아래 '포스터 흐리게'로 내려가지 않음). TMDB 배경·내 파일 배경·정한 장면이 깨져도 같음 → 선명한 배경이 깨지면 포스터를 흐리게(종전 '배경 없음' 순서와 같게:
         //   내 파일 포스터 → 인터넷 포스터(MetaTube·AniList) → TMDB 포스터). 또 TMDB 그림도 배경도 없고 인터넷 포스터만 있는 작품(AniList 배너 없음 등)은 맨 끝(정한 장면 뒤)에 그 포스터를 흐리게
-        const bdAlt = it.poster ? thumbUrl(sid, it.poster, 400) : (it.mposter || tmdbImg(it.tposter, 'w342'));
+        const bgHi = true;   // ★ (2026-12-18 09:54, 652차 펜닐 요청 '표지로 만든 배경이 너무 확대되고 나와야 하는 위치가 다른 경우가 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 위 기준·확대 줄임) 표지로 만든 배경은 늘 �0 그림(내 표지 원본 — 상세의 포스터와 같은 주소라 다시 받지 않음 · TMDB w780). 종전(649차): 흐림 50% 아래일 때만   // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 밝기·선명도·흐림 % 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만) 흐림을 50% 아래로 정했으면 표지로 만든 배경도 작은 그림(400px·w342) 대신 큰 그림(내 표지 원본·TMDB w780) — 선명하게 보여도 뭉개지지 않게. 기본·50% 이상은 종전 그대로
+        const bdAlt = it.poster ? (bgHi ? fileUrl(sid, it.poster, true) : thumbUrl(sid, it.poster, 400)) : (it.mposter || tmdbImg(it.tposter, bgHi ? 'w780' : 'w342'));
         const bdAltA = (src) => (bdAlt && bdAlt !== src) ? ' data-alt="' + esc(bdAlt) + '" data-altblur="1"' : '';
         // ★ (2026-12-16 12:54, 621차 펜닐 요청 '연결이 안 되면 배경이 안 보임 — 그 표지로, 묶음이면 화마다 그 화 표지로')
         //   그림이 하나도 없는 작품(인터넷 정보 없음·내 그림 파일 없음)은 배경이 비었음 → 맨 끝에 그 파일의 장면 그림(목록 카드 표지와 같은 주소 — 이미 받은 그림)을 흐리게.
@@ -1052,21 +1329,22 @@
         // ★ (2026-12-16 13:37, 622차 펜닐 요청 'TV 라이브러리 시리즈 화면도 — 화마다 표지는 있을 거니 그것으로') 시리즈(TV 폴더) 화면도 그림이 하나도 없으면
         //   첫 시즌(특별편은 뒤 — 화 목록과 같은 순서) 첫 화의 표지(화 그림 파일 → 없으면 그 화 영상의 장면 그림 — 화 목록 카드와 같은 주소)를 흐리게. 영상 하나인 작품은 621차 그대로
         const bdEp = (() => {
-            if (!it.is_series) return it.path ? thumbUrl(sid, it.path, 400) : '';
+            const bgT = (pth) => thumbUrl(sid, pth, 1280) + '&bg=1';   // ★ (2026-12-19 00:49, 666차 펜닐 제보 '표지·썸네일로 만든 배경 — 되긴 되었는데 배경 화질이 표지 대비 엄청 떨어짐') 배경은 큰 썸네일(최대 1280 — 원본보다 키우지 않음). 목록·표지 카드는 종전 400
+            if (!it.is_series) return it.path ? (listThumbSz() < 1280 ? [thumbUrl(sid, it.path, listThumbSz()) + '&bg=1', null, bgT(it.path)] : bgT(it.path)) : '';   // 698차: [먼저 깔 카드 그림, (대안 없음), 큰 그림] — 종전 it.path ? bgT(it.path) : ''
             const eps = (it.eps || []).filter((e) => e && e.path);
             if (!eps.length) return '';
             const ss = []; eps.forEach((e) => { if (!ss.includes(e.season)) ss.push(e.season); });
             ss.sort((a, b) => (a === 0) - (b === 0) || a - b);
             const e = eps.find((x) => x.season === ss[0]) || eps[0];
-            return e.thumb ? [thumbUrl(sid, e.thumb, 400), thumbUrl(sid, e.path, 400)] : thumbUrl(sid, e.path, 400);   // 화 그림 파일이 깨지면 그 화 장면으로 한 번 더(data-alt)
+            return e.thumb ? [bgT(e.thumb), bgT(e.path)] : bgT(e.path);   // 666차: 종전 thumbUrl(…, 400)   // 화 그림 파일이 깨지면 그 화 장면으로 한 번 더(data-alt)
         })();
         const bd = (it.fanart || it.landscape) ? '<img class="mx-backdrop" data-mx="1" alt=""' + bdAltA(fileUrl(sid, it.fanart || it.landscape, true)) + ' src="' + esc(fileUrl(sid, it.fanart || it.landscape, true)) + '">'
             : it.mbackdrop ? '<img class="mx-backdrop" data-mx="1" alt=""' + bdAltA(it.mbackdrop) + ' src="' + esc(it.mbackdrop) + '">'   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 표지(가로)
-            : (it.poster ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(thumbUrl(sid, it.poster, 400)) + '">'
+            : (it.poster ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(bgHi ? fileUrl(sid, it.poster, true) : thumbUrl(sid, it.poster, 400)) + '">'
             : (tmdbImg(it.tbackdrop, 'w1280') ? '<img class="mx-backdrop" data-mx="1" alt=""' + bdAltA(tmdbImg(it.tbackdrop, 'w1280')) + ' src="' + esc(tmdbImg(it.tbackdrop, 'w1280')) + '">'
             : (faImg(it.fbackdrop) ? '<img class="mx-backdrop" data-mx="1" alt=""' + bdAltA(faImg(it.fbackdrop)) + ' src="' + esc(faImg(it.fbackdrop)) + '">'   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조) 배경 — 메인 배경이 하나도 없을 때만
-            : (tmdbImg(it.tposter, 'w342') ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(tmdbImg(it.tposter, 'w342')) + '">'
-            : (it.cframe ? '<img class="mx-backdrop" data-mx="1" alt=""' + bdAltA(it.cframe) + ' src="' + esc(it.cframe) + '">' : (it.mposter ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(it.mposter) + '">' : (faImg(it.fposter) ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(faImg(it.fposter)) + '">' : (bdEp ? '<img class="mx-backdrop blur" data-mx="1" alt=""' + (Array.isArray(bdEp) ? ' data-alt="' + esc(bdEp[1]) + '"' : '') + ' src="' + esc(Array.isArray(bdEp) ? bdEp[0] : bdEp) + '">' : ''))))))));   // ★ (2026-12-09 00:41, 491차 펜닐 요청 '재생중에 원하는 위치를 썸네일로') 정한 장면
+            : (tmdbImg(it.tposter, 'w342') ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(tmdbImg(it.tposter, 'w342')) + '"' + (bgHi ? ' data-hi="' + esc(tmdbImg(it.tposter, 'w780')) + '"' : '') + '>'   // 698차: 카드와 같은 w342 먼저, w780 바꿔 끼우기 — 종전 src=tmdbImg(it.tposter, bgHi ? 'w780' : 'w342')
+            : (it.cframe ? '<img class="mx-backdrop" data-mx="1" alt=""' + bdAltA(it.cframe) + ' src="' + esc(it.cframe) + '">' : (it.mposter ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(it.mposter) + '">' : (faImg(it.fposter) ? '<img class="mx-backdrop blur" data-mx="1" alt="" src="' + esc(faImg(it.fposter)) + '">' : (bdEp ? '<img class="mx-backdrop blur" data-mx="1" alt=""' + (Array.isArray(bdEp) && bdEp[1] ? ' data-alt="' + esc(bdEp[1]) + '"' : '') + (Array.isArray(bdEp) && bdEp[2] ? ' data-hi="' + esc(bdEp[2]) + '"' : '') /* 698차: 대안이 있을 때만 data-alt, 큰 그림은 data-hi */ + ' src="' + esc(Array.isArray(bdEp) ? bdEp[0] : bdEp) + '">' : ''))))))));   // ★ (2026-12-09 00:41, 491차 펜닐 요청 '재생중에 원하는 위치를 썸네일로') 정한 장면
         const posterImg = it.poster ? fileUrl(sid, it.poster, true) : (it.mposter || tmdbImg(it.tposter, 'w500') || faImg(it.fposter));   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 포스터
         const meta = [];
         if (it.year) meta.push(esc(it.year));
@@ -1095,7 +1373,7 @@
         }
         const dir = it.is_series ? it.path : parentOf(it.path);
         let h = '<section class="mx-dhead">' + bd + back + '<div class="mx-dwrap">'
-            + '<div class="mx-dposter">' + posterHtml(sid, it, { img: posterImg, noFrame: false }) + '</div>'
+            + '<div class="mx-dposter">' + posterHtml(sid, it, { img: posterImg, noFrame: false, big: true }) + '</div>'   // 669차: 상세 표지는 큰 썸네일
             + '<div class="mx-dinfo"><h1>' + titleHtml(it, 'mx-dlogo') + '</h1>'   // ★ (2026-12-16 17:50, 631차 펜닐 요청 '연동 추가 — 메인·보조 정하고(유료 제외)') Fanart.tv(보조) 제목 로고
             + '<div class="mx-dsub">' + esc([it.original_title && it.original_title !== it.title ? it.original_title : '', it.is_series ? '' : baseName(it.path)].filter(Boolean).join(' · ')) + '</div>'
             + '<div class="mx-dmeta">' + meta.join('<span aria-hidden="true">·</span>') + '</div>'
@@ -1125,7 +1403,7 @@
         if ((it.directors || []).length) kv.push(['mx_director', esc(it.directors.join(', '))]);
         // ★ (2026-12-08 11:45, 463차 펜닐 요청) nfo 출연에 사진(.actors 폴더·nfo 주소)이 하나라도 있으면 TMDB 처럼 사진 줄로, 없으면 지금처럼 글로
         const people = Array.isArray(it.people) && it.people.some((p) => p.file || p.url)
-            ? it.people.map((p) => ({ name: p.name, role: p.role, src: p.file ? thumbUrl(sid, p.file, 200) : (p.url || '') })) : [];
+            ? it.people.map((p) => ({ name: p.name, role: p.role, src: p.file ? thumbUrl(sid, p.file, (window.devicePixelRatio || 1) > 1 ? 400 : 200) + '&bg=1' : (p.url || '') })) : [];   // ★ (2026-12-19 09:45, 673차) 출연 사진(.actors 파일) — 화면 배율 1 초과면 400 + &bg=1(웹하드 '썸네일 크기' 설정 무시). 재현: 세로 사진 200 = 133×200 을 사진 칸 80×120 에 아이패드 1.20배·아이폰 1.80배로 늘림. 배율 1(PC)은 200 그대로
         const cast = Array.isArray(it.cast) ? it.cast : [];   // ★ (2026-12-08 01:01, 454차) TMDB 출연(사진·배역)은 아래 줄로, nfo 출연은 지금처럼 글로
         const mcast = !cast.length && !people.length && Array.isArray(it.mcast) ? it.mcast : [];   // ★ (2026-12-08 23:12, 484차 펜닐 요청) MetaTube 출연 — 이름 + 사진 줄(사진은 서버가 배우 검색으로 받아 줌)
         if (!cast.length && !people.length && !mcast.length && (it.actors || []).length) kv.push(['mx_cast', it.actors.map((n) => relA('a', String(n))).join(', ')]);
@@ -1155,7 +1433,7 @@
         // ★ (2026-12-08 22:05, 480차 펜닐 요청) 좌우 스크롤 막대 대신 홈 줄처럼 쪽 넘김 + 아래 점(mx-strip → pagerInit)
         if ((it.stills || []).length) {
             h += '<h2 class="mx-h2">' + esc(T('mx_stills')) + '</h2><div class="mx-strip wide mx-stills">'
-                + it.stills.map((p) => '<a href="' + esc(fileUrl(sid, p, true)) + '" target="_blank" rel="noopener"><img loading="lazy" decoding="async" alt="" src="' + esc(thumbUrl(sid, p, 400)) + '"></a>').join('') + '</div>';
+                + it.stills.map((p) => '<a href="' + esc(fileUrl(sid, p, true)) + '" target="_blank" rel="noopener"><img loading="lazy" decoding="async" alt="" src="' + esc(thumbUrl(sid, p, listThumbSz()) + '&bg=1') + '"></a>').join('') + '</div>';   // ★ (2026-12-19 03:54, 672차) 스틸컷 — 화면 배율 크기 + &bg=1(재현: 400 그림을 아이패드 1.40배로 늘림 · 설정 200이면 더 작음). 배율 1(PC)은 400 그대로
         } else if ((it.mstills || []).length) {   // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 스틸컷(내 폴더에 스틸컷이 없을 때)
             h += '<h2 class="mx-h2">' + esc(T('mx_stills')) + '</h2><div class="mx-strip wide mx-stills">'
                 + it.mstills.map((u) => '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img loading="lazy" decoding="async" alt="" src="' + esc(u) + '"></a>').join('') + '</div>';
@@ -1202,8 +1480,10 @@
         // ★ (2026-12-11 13:07, 522차 펜닐 요청 '파일 정보에 내려받기 제거') [내려받기]도 뺌 — 단추 줄 없음
         h += '</div></aside></div>';
         main.innerHTML = h;
+        hiSwap(main);   // ★ (2026-12-20 14:42, 698차 펜닐 제보 '표지는 연결돼 있거나 자체 표지를 만드는데, 상세로 들어가면 배경이 생성이 안 되어 있고 새로고침하면 생김')
         toTop(seq);   // ★ (2026-12-13 16:07, 581차 펜닐 제보 '휴대폰 세로에서 상세의 다른 배우 출연 작품·제작사·시리즈를 눌러도 맨 위로 안 감(대부분)')
         it._lib = lib.id;
+        S.lastSeen = { lib: String(lib.id), key: it.key };   // ★ (2026-12-20 15:11, 699차 펜닐 요청 '[‹ 라이브러리] 하고 나서 뭘 보았는지 테두리가 있었으면') 라이브러리로 돌아가면 이 작품에 테두리
         S.curItem = it;   // ★ (2026-12-10 13:02, 508차 펜닐 요청 '정보 고치기')
         if (it.is_series) bindSeasons(sid, it, prog);
         const grpP = $('#mx-grpeps') ? grpEps(seq, lib.id, it.key, sid, prog) : null;   // ★ (2026-12-12 22:42, 561차)
@@ -1232,20 +1512,46 @@
         const box = $('#mx-related');
         if (seq !== S.renderSeq || !box || !r || !r.success || !(r.rows || []).length) return;
         const L = { id: lib.id, type: lib.type };
+        // ★ (2026-12-19 15:42, 683차 펜닐 요청 '상세의 시리즈·제작사·레이블 줄이 몇 개 보이는지 — 개수 표시, 좌우가 많으면 느리니 더 보기 눌러서 늘어나게')
+        //   종전: 서버가 줄마다 최대 120편을 주고 화면은 회차를 묶은 뒤 앞 20장만(개수 표시 없음 · 더 보려면 '모두 보기').
+        //   지금: 제목 옆에 전체 N편(모아 보기와 같은 셈 — 회차 묶음 반영) · 처음 20장, 줄 끝 '더 보기' 칸을 누를 때마다 20장씩(받아 둔 것으로 — 요청 없음) ·
+        //   받아 둔 것을 다 보였는데 더 있으면(120편 넘는 줄) 끝 칸이 '모두 보기'
+        const RPER = 20, cur0 = { lib: lib.id, key: it.key }, RS = [];
+        const relMoreTile = (ri) => { const q = RS[ri]; if (q.shown < q.gs.length) return '<button type="button" class="mx-relmore" data-rmore="' + ri + '"><b>+</b><span>' + esc(T('mx_more')) + '</span><small>' + q.shown.toLocaleString() + ' / ' + q.tot.toLocaleString() + '</small></button>';
+            return q.tot > q.gs.length ? '<a class="mx-relmore" href="' + esc(relHref(lib.id, q.kind, q.name)) + '"><b>›</b><span>' + esc(T('mx_see_all')) + '</span><small>' + q.tot.toLocaleString() + '</small></a>' : ''; };
         // ★ (2026-12-16 14:52, 625차 펜닐 요청 '출연 작품·시리즈 줄에 보이는 작품이 적은데 — 이 서버 라이브러리 기준으로 찾은 것이라고 표시해야 왜 적은지 앎') 줄들 맨 위에 한 줄(줄마다 넣으면 번잡)
         // ★ (2026-12-16 15:08, 626차 펜닐 요청 '안내가 각 줄 제목 옆에 따로 있는 게 좋을 듯') 625차의 맨 위 한 줄 → 줄마다 제목 옆(좁은 화면은 제목 아래로 내려감)
-        box.innerHTML = r.rows.map((row) => '<section class="mx-relrow"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">'
-            + esc(row.kind === 'a' ? T('mx_rel_cast', { n: row.name }) : relLabel(row.kind) + ' · ' + row.name) + '</h2><span class="mx-relnote">' + esc(T('mx_rel_local')) + '</span></div>'
+        box.innerHTML = r.rows.map((row, ri) => {
+            const its = row.items || [], gs = relGroups(L, its);
+            RS[ri] = { gs, shown: Math.min(RPER, gs.length), tot: Math.max(gs.length, Number(row.n || 0) - (its.length - gs.length)), kind: row.kind, name: row.name };
+            return '<section class="mx-relrow"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">'
+            + esc(row.kind === 'a' ? T('mx_rel_cast', { n: row.name }) : relLabel(row.kind) + ' · ' + row.name) + '</h2><span class="mx-relcnt">' + esc(T(lib.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: RS[ri].tot.toLocaleString() })) + '</span><span class="mx-relnote">' + esc(T('mx_rel_local')) + '</span></div>'
             + '<a href="' + esc(relHref(lib.id, row.kind, row.name)) + '">' + esc(T('mx_see_all')) + '</a></div>'
-            + '<div class="mx-strip mx-relstrip' + (lib.type === 'home' ? ' wide' : '') + '">' + relCardsHtml(L, r.storage_id, row.items || [], 20, { lib: lib.id, key: it.key }) + '</div></section>').join('');   // ★ (2026-12-15 14:46, 609차 펜닐 제보·화면 '작품 상세 배우 출연 작품에 같은 작품인데 회차대로 나옴') 회차는 한 장(20장까지)
+            + '<div class="mx-strip mx-relstrip' + (lib.type === 'home' ? ' wide' : '') + '">' + relCardsHtml(L, r.storage_id, null, Infinity, cur0, gs.slice(0, RPER)) + relMoreTile(ri) + '</div></section>';
+        }).join('');   // 683차: 종전 relCardsHtml(L, r.storage_id, row.items || [], 20, { lib: lib.id, key: it.key })   // ★ (2026-12-15 14:46, 609차 펜닐 제보·화면 '작품 상세 배우 출연 작품에 같은 작품인데 회차대로 나옴') 회차는 한 장(20장까지)
         // ★ (2026-12-11 13:07, 522차 펜닐 요청 '시리즈도 주연 배우 나오는 것처럼') 시리즈 줄에는 이 작품도 들어 있음 — 지금 보는 작품 표시
         const curHref = '#/item/' + lib.id + '/' + encodeURIComponent(it.key);   // ★ (2026-12-11 13:59, 524차) 다른 라이브러리에 같은 열쇠가 있을 수 있어 라이브러리까지 맞춰 봄
         box.querySelectorAll('.mx-relstrip a.mx-card').forEach((a) => { if (a.getAttribute('href') === curHref) { a.classList.add('mx-relcur'); a.setAttribute('aria-current', 'page'); } });
+        box.onclick = (e) => {   // ★ (2026-12-19 15:42, 683차 펜닐 요청 '상세의 시리즈·제작사·레이블 줄이 몇 개 보이는지 — 개수 표시, 좌우가 많으면 느리니 더 보기 눌러서 늘어나게') '더 보기' — 20장 더(받아 둔 것) · 다 보이면 끝 칸이 '모두 보기'(더 남았을 때) 또는 사라짐
+            const b = e.target && e.target.closest ? e.target.closest('[data-rmore]') : null;
+            if (!b || !box.contains(b)) return;
+            e.preventDefault();
+            const q = RS[Number(b.dataset.rmore)];
+            if (!q) return;
+            const strip = b.parentNode, next = q.gs.slice(q.shown, q.shown + RPER);
+            b.insertAdjacentHTML('beforebegin', relCardsHtml(L, r.storage_id, null, Infinity, cur0, next));
+            q.shown += next.length;
+            strip.querySelectorAll('a.mx-card').forEach((a) => { if (a.getAttribute('href') === curHref && !a.classList.contains('mx-relcur')) { a.classList.add('mx-relcur'); a.setAttribute('aria-current', 'page'); } });
+            const nt = relMoreTile(Number(b.dataset.rmore));
+            if (nt) b.outerHTML = nt; else b.remove();
+            if (strip._mxPager) strip._mxPager();   // 아래 점(쪽 수) 다시
+        };
     }
     // ★ (2026-12-11 13:59, 524차 펜닐 요청 '클릭해서 다른 라이브러리로 못 넘어가나' · 펜닐 결정: 모든 라이브러리) 카드마다 그 작품의 라이브러리(_lib·_sid·_type)로 — 누르면 그 라이브러리 상세로
     // ★ (2026-12-15 14:46, 609차 펜닐 제보·화면 '작품 상세 배우 출연 작품에 같은 작품인데 회차대로 나옴')
     //   같은 작품 회차(grpKey — 목록·홈과 같은 기준, 라이브러리마다)는 한 장(N편 표시) · 누르면 첫 회차 상세(아래 회차 목록) · 지금 보는 회차가 든 묶음은 지금 작품 표시
     function relGroups(L, items) {
+        grpMark(items);   // ★ (2026-12-19 10:27, 674차)
         const seen = new Map(), out = [];
         items.forEach((x) => { const k = grpKey(x); if (!k) { out.push([x]); return; } const gk = (x._lib || L.id) + '|' + k; if (seen.has(gk)) { seen.get(gk).push(x); return; } const g = [x]; seen.set(gk, g); out.push(g); });
         return out;
@@ -1299,7 +1605,7 @@
                 const p = prog[e.path];
                 const pct = p && p.dur > 0 ? p.pos / p.dur * 100 : 0;
                 const tag = (e.episode ? 'E' + e.episode + ' · ' : '');
-                const img = e.thumb ? thumbUrl(sid, e.thumb, 400) : '';
+                const img = e.thumb ? thumbUrl(sid, e.thumb, 400) + '&bg=1' : '';   // ★ (2026-12-19 02:49, 672차) 회차 목록 그림 파일 — 크기 400 그대로(카드 160×90·120×68 에 충분), &bg=1 로 웹하드 '썸네일 크기' 설정에 줄지 않게(재현: 설정 200 → 200×113 을 아이패드 1.60배·아이폰 1.80배)
                 return '<a class="mx-ep" href="' + esc(playHref(it._lib, it.key, e.path)) + '">' + posterHtml(sid, { title: e.title, path: e.path }, { wide: true, pct, img })
                     + '<span class="mx-et"><b>' + esc(tag + e.title) + '</b><span>' + esc(fmtSize(e.size) + ' · ' + baseName(e.path)) + '</span>' + (e.plot ? '<p>' + esc(e.plot) + '</p>' : '') + '</span>'
                     + '<span class="mx-tplay" aria-hidden="true">' + ico('play') + '</span></a>';
@@ -1529,7 +1835,7 @@
             //   ★ (2026-12-08 13:32, 467차 펜닐 요청 — 웹하드로 넘어가는 단추 없앰) [웹하드 플레이어로 열기] 뺌
             + (list.length > 1 ? '<section class="mx-pafter"><h2 class="mx-h2">' + esc(it.is_series ? T('mx_col_eps') : T('mx_same_item')) + '</h2><div class="mx-plist">'
                 + list.map((x) => '<a class="mx-ep' + (x.path === file ? ' on' : '') + '" href="' + esc(playHref(lib.id, it.key, x.path)) + '"' + (x.path === file ? ' aria-current="true"' : '') + '>'
-                    + posterHtml(sid, { title: x.title, path: x.path }, { wide: true, img: x.thumb ? thumbUrl(sid, x.thumb, 400) : '' })
+                    + posterHtml(sid, { title: x.title, path: x.path }, { wide: true, img: x.thumb ? thumbUrl(sid, x.thumb, 400) + '&bg=1' : '' })   /* ★ (2026-12-19 02:49, 672차) 재생 화면 목록 회차 그림도 같은 이유로 &bg=1(크기 400 그대로) */
                     + '<span class="mx-et"><b>' + esc(x.title) + '</b><span>' + esc(x.size ? fmtSize(x.size) : baseName(x.path)) + '</span></span></a>').join('') + '</div></section>' : '');
 
         const box = $('#mx-player');
@@ -2453,6 +2759,10 @@
         const posOf = (i) => Math.min(G.max, i * G.per * G.step);
         const draw = () => {
             dots.hidden = G.pages <= 1;
+            // ★ (2026-12-19 15:45, 683차 시험 재현 — 관련 줄 '더 보기'로 카드가 늘면 휴대폰 점이 66개(약 920px)가 되어 화면(390px)을 넘고 페이지 전체가 730px 폭으로 축소됨)
+            //   15쪽 넘으면 점 대신 '지금 쪽 / 전체 쪽' 글자(눌러 넘기기는 손가락·끌기 그대로). 15쪽 이하는 종전 점 그대로
+            if (G.pages > 15) { dots.classList.add('mx-dtxt'); dots.textContent = (cur + 1) + ' / ' + G.pages; return; }
+            if (dots.classList.contains('mx-dtxt')) { dots.classList.remove('mx-dtxt'); dots.textContent = ''; }
             if (dots.children.length !== G.pages) dots.innerHTML = Array.from({ length: G.pages }, (_, i) => '<button type="button" data-pg="' + i + '" aria-label="' + (i + 1) + ' / ' + G.pages + '"></button>').join('');
             Array.prototype.forEach.call(dots.children, (b, i) => { b.classList.toggle('on', i === cur); b.setAttribute('aria-current', i === cur ? 'true' : 'false'); });
         };
@@ -2498,6 +2808,7 @@
             if (!d.on) return;
             strip.classList.remove('drag');
             strip._mxDragAt = Date.now();
+            { const p0 = pageAt(); if (p0 !== cur) { cur = p0; draw(); } }   // ★ (2026-12-20 00:34, 684차 펜닐 제보·화면 '좌우 스크롤 끝까지 했는데 점 표시가 제대로 안 움직임') 재현: 마우스로 끌어 끝까지 가면 스크롤 622/622 인데 켜진 점 1/3 — 끄는 동안 점 계산을 건너뛰고(587차), 놓은 뒤 미끄러짐이 없거나 이미 끝이면 스크롤 이벤트가 더 없어 그대로 남았음 → 놓을 때 한 번 다시
             // ★ (2026-12-14 21:16, 587차) 쪽에 맞추지 않고 놓은 빠르기로 잠깐 미끄러지다 멈춤(멈춘 채 놓으면 그 자리)
             let v = (performance.now() - d.lt > 80) ? 0 : -d.vx * 16;   // 화면 한 틀(16ms)에 움직일 px
             const step = () => { v *= 0.92; if (Math.abs(v) < 0.5) { glide = 0; return; } const b = strip.scrollLeft; strip.scrollLeft = b + v; if (strip.scrollLeft === b) { glide = 0; return; } glide = requestAnimationFrame(step); };
@@ -2571,7 +2882,7 @@
             // ★ (2026-12-07 23:45, 445차 펜닐 제보) 음악 앨범·아티스트 화면은 그 라이브러리로(보던 탭·폴더·스크롤 그대로) — 종전엔 브라우저 뒤로가기라 다른 앨범을 여러 번 눌러 들어오면 앨범을 하나씩 되짚었음. 영화·TV 상세는 종전대로
             if (S.route && (S.route.name === 'album' || S.route.name === 'artist') && S.route.lib) location.hash = '#/lib/' + S.route.lib;
             else if (S.cameFromApp && S.prevRoute && S.prevRoute.name === 'lib' && String(S.prevRoute.id) === String(S.route && S.route.lib)) history.back();   // ★ (2026-12-13 16:25, 583차 펜닐 제보 '상세 위 뒤로 단추는 그 라이브러리로 가야 하는데, 출연 작품·제작자·시리즈를 누른 다음엔 브라우저 뒤로처럼 됨')
-            else location.hash = '#/lib/' + (S.route && S.route.lib);   //   재현: 상세 → 배우·제작사·시리즈·관련 작품 → 상세에서 [‹ 라이브러리] 를 누르면 history.back() 이라 바로 전 화면(모아 보기·앞 작품)으로 감 → 바로 전이 그 라이브러리일 때만 뒤로(기록이 쌓이지 않게), 아니면 그 라이브러리로(보던 자리·폴더·찾기 그대로)
+            else { if (S.route && S.route.name === 'item' && S.route.key) S.libFocus = { lib: String(S.route.lib), key: S.route.key }; location.hash = '#/lib/' + (S.route && S.route.lib); }   // ★ (2026-12-20 14:43, 698차 펜닐 요청 '상세에서 자기 라이브러리로 가는 단추 — 라이브러리 처음으로 가지 말고 그 작품이 있는 포스터/목록 자리로 — 어느 쯤인지 알 수 있게') 그 작품 자리로(아래 viewLib) — 종전: location.hash = '#/lib/' + … 만(맨 처음)   //   재현: 상세 → 배우·제작사·시리즈·관련 작품 → 상세에서 [‹ 라이브러리] 를 누르면 history.back() 이라 바로 전 화면(모아 보기·앞 작품)으로 감 → 바로 전이 그 라이브러리일 때만 뒤로(기록이 쌓이지 않게), 아니면 그 라이브러리로(보던 자리·폴더·찾기 그대로)
         }
         else if (act === 'retry') route();
         else if (act === 'manage') openManage();
@@ -2580,19 +2891,122 @@
     $('#mx-btn-manage').addEventListener('click', () => openManage());
     // ★ (2026-12-14 21:35, 588차 펜닐 제보·화면 '상세 배경을 위쪽만·화면 전체로 할 때 그림이 잘림 — 다른 프로그램(Emby·Jellyfin)과 많이 다름') 상세 배경 그림(미디어 .mx-backdrop · 음악 배경 그림 파일 .mu-bg[data-fan])이 열리면 그 주소를 화면 전체 배경(이어 붙이기)에 — 흐리게 깐 포스터·음악 앨범 그림은 빼고
     const BGI = '.mx-dhead > .mx-backdrop', BGS = '.mx-dhead > .mx-backdrop:not(.blur)';   // ★ (2026-12-14 22:46, 591차 펜닐 요청 '음악은 원래대로 — 안 맞네') 음악은 빼고(588차 전으로) · ★ (2026-12-14 22:32, 590차 펜닐 제보 '전체(화면 꽉 채움)은 그림이 위부터여야 하는데 위가 잘림 · 음악은 미디어랑 다르게 되나 봄') 음악은 앨범 그림을 깔아도 미디어와 같게(종전: 배경 그림 파일만)
-    const bgOff = () => { main.classList.remove('mx-hasbg'); main.style.removeProperty('--mx-bgu'); };
+    const bgOff = () => { main.classList.remove('mx-hasbg', 'mx-bgsoftm', 'mx-bgrep'); main.style.removeProperty('--mx-bgu'); };   // 663차: 휴대폰 흐림·고정 이어 붙이기 표시도 지움
+    // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 밝기·선명도·흐림 % 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만)
+    //   밝기 op(%)·흐림 bl(%)을 CSS 변수로 — null 이면 변수를 지워 CSS 기본(종전 모양). 흐림 100% = 24px(종전 표지 배경). 진짜 배경·표지로 만든 배경·이어 붙이기에 같은 값
+    function bgAdj(op, bl, dk) {
+        const st = document.documentElement.style;
+        if (op == null) { st.removeProperty('--mx-bgo'); st.removeProperty('--mx-bgob'); } else { st.setProperty('--mx-bgo', String(op / 100)); st.setProperty('--mx-bgob', String(op / 100)); }
+        //   ★ (2026-12-18 13:56, 656차 펜닐 제보·화면 '상세 배경이 PC 기준 — 휴대폰 가로·세로 해상도별로 안 맞음 · 위쪽만·이어 붙이기·꽉 채움에 따라 글자가 안 보임 · 배경 그림이 없거나 이상하면 이미지 8(myComix)처럼' · 펜닐 결정: 글자 쪽만 어둡게 받침 · 이상한 배경 = 방향 다름·해상도 작음·세로 그림)
+        //   글자 받침: 밝기를 기본(35%)보다 올렸을 때만 글자 뒤 어두운 막·글자 그림자 — 35% 이하·기본값이면 0(종전 모양 그대로). 85% 이상이면 가장 진하게
+        const bs = op == null ? 0 : Math.max(0, Math.min(1, (op - 35) / 50));
+        if (bs > 0) st.setProperty('--mx-bgs', bs.toFixed(2)); else st.removeProperty('--mx-bgs');
+        document.documentElement.classList.toggle('mx-bgbr', bs > 0 && bgMob());   // 662차: 글자 받침도 휴대폰·태블릿만(PC 는 655)
+        if (bl == null) { st.removeProperty('--mx-bgf'); st.removeProperty('--mx-bgfb'); } else { const f = bl > 0 ? 'blur(' + (bl * 0.24).toFixed(1) + 'px)' : 'none'; st.setProperty('--mx-bgf', f); st.setProperty('--mx-bgfb', f); }
+        //   ★ (2026-12-18 23:50, 664차 펜닐 요청 '이어 붙이기·꽉 채움은 상세 배경 조정에서 가장 밝고 쨍함 ~ 어두운 막(위 15%→가운데 55%→아래 80%)까지 간단하면서 조정 가능하게 · 위쪽만은 제외')
+        //   어두운 막(이어 붙이기·꽉 채움만 — 위쪽만 제외): 값이 있으면 두 방식 모두 꽉 채움의 막(위 15%→가운데 55%→아래 80%)을 그 % 세기로(0% 없음). 없으면 종전(이어 붙이기 없음 · 꽉 채움 100%)
+        if (dk == null) st.removeProperty('--mx-bgdk'); else st.setProperty('--mx-bgdk', String(dk / 100));
+        document.documentElement.classList.toggle('mx-bgdk', dk != null);
+    }
+    function bgLiveEnd() { if (S.bgLive) { S.bgLive = false; bgAdj(S.bgOp, S.bgBl, S.bgDk); } }   // 미리보기 끝 — 저장된 값으로 되돌림
     // ★ (2026-12-14 23:04, 592차 펜닐 요청 '알아서 안전하게 개선' — 591차 보고의 남은 것: 화면 꽉 채움 그림의 왼쪽이 왼쪽 메뉴에 가림) 왼쪽 메뉴 너비(PC 232 · 휴대폰 가로·태블릿 72 · 휴대폰 세로 0) — 꽉 채움 그림을 메뉴 오른쪽에만 깔려고(CSS --mx-ml)
     const sideW = () => { const l = Math.max(0, Math.round(main.getBoundingClientRect().left)); if (document.documentElement.style.getPropertyValue('--mx-ml') !== l + 'px') document.documentElement.style.setProperty('--mx-ml', l + 'px'); };
     sideW(); window.addEventListener('resize', sideW); if (window.ResizeObserver) new ResizeObserver(sideW).observe(main);
-    document.addEventListener('load', (e) => {
-        const im = e.target;
-        if (!im || im.tagName !== 'IMG' || !im.matches(BGI) || !main.contains(im)) return;
+    // ★ (2026-12-18 13:56, 656차 펜닐 제보·화면 '상세 배경이 PC 기준 — 휴대폰 가로·세로 해상도별로 안 맞음 · 위쪽만·이어 붙이기·꽉 채움에 따라 글자가 안 보임 · 배경 그림이 없거나 이상하면 이미지 8(myComix)처럼' · 펜닐 결정: 글자 쪽만 어둡게 받침 · 이상한 배경 = 방향 다름·해상도 작음·세로 그림)
+    //   이미지 8 방식(그림 전체를 가운데·위 기준으로 — 화면보다 크면 줄이고 작으면 늘리지 않음 · 남는 곳은 같은 그림을 흐리게 꽉 채움): .mx-dhead 에 mx-bgfit + 흐린 채움 그림(.mx-bdfill)
+    //   ① 표지로 만든 배경(.blur — 배경 그림이 없음·연결 안 됨·배경이 깨짐)은 늘
+    //   ② 진짜 배경 그림이 이상하면: 세로 그림을 가로 화면에 · 가로 그림을 세로 화면 전체(이어 붙이기·꽉 채움)에(위쪽만은 넓이에 맞춰 그림 전체가 보여 그대로) · 화면에 깔 때 2배 넘게 늘려야 할 만큼 작은 그림
+    //   화면 크기: 전체는 상세 화면(왼쪽 메뉴 오른쪽 넓이 × 창 높이), 위쪽만은 위쪽 칸. 창 크기·휴대폰 방향이 바뀌면 다시 판단. 음악은 그대로(.mx-dhead 만)
+    //   ★ (2026-12-18 14:44, 658차 점검 재현 — 휴대폰에서 주소창이 접히고 펼쳐질 때마다 창 높이가 바뀌어(664↔750) 657차 '이어 붙이기 반복'·656차 '꽉 채움 작은 그림' 판단이 경계에서 그때마다 뒤집힘(배경 모양이 스크롤할 때마다 바뀜)
+    //   판단 높이는 주소창이 접힌 높이(100lvh — 모르는 브라우저는 0)와 지금까지 본 가장 큰 창 높이 중 큰 쪽 · 넓이가 바뀌면(방향 전환) 다시 셈 → 주소창이 오르내려도 판단이 그대로
+    const bgVHs = { w: -1, h: 0 };
+    function bgVH() {
+        if (bgVHs.w !== window.innerWidth) {
+            bgVHs.w = window.innerWidth; bgVHs.h = 0;
+            try { const pr = document.createElement('div'); pr.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:100lvh;visibility:hidden;pointer-events:none'; document.body.appendChild(pr); bgVHs.h = pr.offsetHeight || 0; pr.remove(); } catch (e) { bgVHs.h = 0; }
+        }
+        bgVHs.h = Math.max(bgVHs.h, window.innerHeight);
+        return bgVHs.h;
+    }
+    //   ★ (2026-12-18 20:26, 662차 펜닐 지적 '배경 작업이 PC·모바일(세로)·모바일(가로) 분리가 되어야 하는데 PC 에 영향을 받아 버렸네 — PC 는 원복')
+    //   656차~ 배경 작업(이미지 8 방식·글자 받침)은 휴대폰·태블릿(손가락 입력 — pointer: coarse)에서만. PC(마우스)는 655 그대로(창을 좁혀도 PC)
+    function bgMob() { try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } }
+    document.documentElement.classList.toggle('mx-mob', bgMob());   // 663차: 휴대폰·태블릿 전용 CSS 표시(html.mx-mob) — PC 는 없음
+    function bgFitWant(im) {
+        if (im.classList.contains('blur') && im.naturalWidth && im.naturalHeight) return true;   // ★ (2026-12-19 00:28, 665차 펜닐 제보·화면 'PC 에서 연결이 없어 자체 표지로 만든 배경이 너무 확대 — PC·모바일 가로세로·해상도별 확인' · 펜닐 결정: 안 B(그림 전체를 화면에 맞춰 가운데 + 양옆 흐림 — myComix 처럼) · PC·휴대폰·태블릿 모두)
+        //   표지·썸네일로 만든 배경(.blur — 인터넷 배경 그림 없음)은 PC·휴대폰·태블릿 모두 이미지 8 방식: 그림 전체를 화면(위쪽만은 위쪽 칸)에 맞춰 가운데·위 기준(contain — 잘리지 않고 화면만큼만 확대) + 남는 곳 같은 그림 흐리게
+        //   재현(664 · 400×400 썸네일 · 흐림 20%): PC 꽉 채움 3.0배(1946 넓이 화면이면 4.9배)·이어 붙이기 3.6배·위쪽만 3.0배 · 아이패드 2.0~2.8배 · 아이폰 가로 2.2배 — 그림 일부만 크게
+        if (!bgMob()) return false;   // 662차: PC 는 이미지 8 방식 없음(655) — 665차: 표지·썸네일 배경은 위에서 먼저
+        const nw = im.naturalWidth, nh = im.naturalHeight;
+        if (!nw || !nh) return false;
+        if (im.classList.contains('blur')) return false;   // (665차: 위에서 이미 true — 이 줄은 그림 크기를 모를 때만 닿음) ★ (2026-12-18 23:02, 663차 펜닐 제보·화면 7장(PC·아이패드 프로·아이패드 미니·아이폰 16 프로 맥스) 'PC 는 정상 · 모바일 세로가 제일 문제 · 태블릿·모바일 가로는 해상도에 맞게 · 밝기 100% 면 PC 는 원본 화질인데 다른 환경은 어두움 · 확대·특정 부위만 보이지 않게 꽉 채우거나 이어 붙이기 · 동영상 썸네일·AniList 배경 없음도 문제없이' · 펜닐 결정: 어두운 막 빼고 글자 그림자만 · 꽉 채움이 크게 잘리면 넓이 맞춤 그림을 고정해 아래로 이어 붙임 · 썸네일·표지는 TMDB 배경과 같은 꼴 + 흐림) 표지·썸네일로 만든 배경(.blur)은 이미지 8 방식 대신 TMDB 배경과 같은 꼴 + 흐림(bgApply 휴대폰 갈래) — 종전(656차): return true
+        const b = document.body.classList, full = b.contains('mx-bgfull'), fix = full && b.contains('mx-bgfix');
+        const hd = im.parentElement.getBoundingClientRect();
+        const aw = full ? main.getBoundingClientRect().width : hd.width, ah = full ? bgVH() : hd.height;   // 658차: 창 높이 대신 bgVH(주소창이 접힌 높이)
+        if (!aw || !ah) return false;
+        const ar = nw / nh, aar = aw / ah;
+        if (ar < 0.9 && aar > 1.1) return true;
+        // ★ (2026-12-18 16:28, 661차 펜닐 지적 '이어 붙이기는 말 그대로 위에만 나오는 상태를 이어서 붙이는 것 — 늘리는 게 아니라') 세로 화면 이어 붙이기도 PC 처럼 넓이에 맞춘 그림을 그대로 이어 붙임(655 와 같음 — 이미지 8 방식·화면 높이로 키움 둘 다 안 함, 660차 bgTall 뺌) — 종전 두 줄: if (full && !fix && ar > 1.1 && aar < 0.9) return true;   // ★ (2026-12-18 16:04, 659차 펜닐 제보 '배경 가로 형태는 문제없는데 세로 화면은 전체로 해도 윗부분밖에 안 됨' · 펜닐 결정: 꽉 채움만 화면 꽉 · 이어 붙이기는 그림 전체 + 아래 흐림을 더 밝게) 가로 그림을 세로 화면에: 이어 붙이기만(꽉 채움은 655 처럼 화면 높이에 맞춰 확대 — 화면 꽉)
+        //   if (full && !fix && aar < 0.9 && aw * nh / nw < ah) return true;   // ★ (2026-12-18 14:33, 657차 펜닐 요청 '알아서 개선' — 656차 남은 것: 휴대폰 세로에서 세로 그림을 이어 붙이기로 깔면 그림 높이(585px)마다 반복) 세로 화면 이어 붙이기에서 그림이 화면보다 짧으면(반복이 보임) — PC 가로 화면 이어 붙이기는 종전 그대로(588차)
+        return false;   // 663차: 2배 넘게 늘려야 할 만큼 작은 그림도 이미지 8 방식 대신 같은 꼴 + 흐림(bgSoft) — 남는 이미지 8 방식은 세로 그림을 가로 화면에(위 한 줄)뿐 · 종전(656차): return (fix ? Math.max(aw / nw, ah / nh) : aw / nw) > 2;
+    }
+    function bgFit(im) {
+        const hd = im.parentElement, on = bgFitWant(im);
+        let f = hd.querySelector(':scope > .mx-bdfill');
+        if (on) {
+            const u = im.currentSrc || im.src;
+            if (!f) { f = document.createElement('img'); f.className = 'mx-bdfill'; f.alt = ''; f.setAttribute('aria-hidden', 'true'); hd.insertBefore(f, im); }
+            if (f.getAttribute('src') !== u) f.src = u;
+        } else if (f) f.remove();
+        hd.classList.toggle('mx-bgfit', on);
+        return on;
+    }
+    // ★ (2026-12-18 23:02, 663차 펜닐 제보·화면 7장(PC·아이패드 프로·아이패드 미니·아이폰 16 프로 맥스) 'PC 는 정상 · 모바일 세로가 제일 문제 · 태블릿·모바일 가로는 해상도에 맞게 · 밝기 100% 면 PC 는 원본 화질인데 다른 환경은 어두움 · 확대·특정 부위만 보이지 않게 꽉 채우거나 이어 붙이기 · 동영상 썸네일·AniList 배경 없음도 문제없이' · 펜닐 결정: 어두운 막 빼고 글자 그림자만 · 꽉 채움이 크게 잘리면 넓이 맞춤 그림을 고정해 아래로 이어 붙임 · 썸네일·표지는 TMDB 배경과 같은 꼴 + 흐림)
+    //   휴대폰·태블릿(bgMob)만 — PC 는 아래 종전 줄 그대로(655·662차)
+    //   ① 모든 배경(진짜 배경·표지·썸네일)을 넓이에 맞춘 그림 한 가지 꼴로: 위쪽만 = 위에 한 장 · 이어 붙이기 = 아래로 이어 붙여 스크롤과 같이 움직임
+    //      꽉 채움 = 화면에 맞춰도 조금만 잘리면(그림이 80% 넘게 보임 — 휴대폰 가로 등) PC 처럼 화면 꽉(cover), 크게 잘리면(휴대폰 세로·태블릿) 넓이 맞춤 그림을 화면에 고정해 아래로 이어 붙임(.mx-bgrep)
+    //   ② 표지·썸네일(.blur)과 2배 넘게 늘려야 할 만큼 작은 그림은 같은 꼴 + 흐림(.mx-bgsoft · 흐림은 [조정 ›] 값 — 없으면 PC 표지 배경과 같은 24px)
+    //   ③ 이미지 8 방식은 세로 그림을 가로 화면에 깔 때만(bgFitWant)
+    function bgCssUrl(u) { return 'url("' + u.replace(/["\\\n\r]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' ') + '")'; }
+    function bgSoft(im) {
+        if (im.classList.contains('blur')) return true;
+        const full = document.body.classList.contains('mx-bgfull'), w = full ? main.getBoundingClientRect().width : im.parentElement.getBoundingClientRect().width;
+        return !!(w && im.naturalWidth && w / im.naturalWidth > 2);
+    }
+    function bgRep(im) {
+        const b = document.body.classList;
+        if (!b.contains('mx-bgfix') || !im.naturalWidth || !im.naturalHeight) return false;
+        const aw = main.getBoundingClientRect().width, ah = bgVH();
+        if (!aw || !ah) return false;
+        const ar = im.naturalWidth / im.naturalHeight, aar = aw / ah;
+        return Math.min(aar / ar, ar / aar) < 0.8;
+    }
+    function bgApply(im) {
         const u = im.currentSrc || im.src;
+        if (im.naturalWidth && u && bgFit(im)) { bgOff(); if (im.parentElement) im.parentElement.classList.remove('mx-bgsoft'); return; }   // 656차: 이미지 8 방식이면 이어 붙이기 안 함 (663차: 흐림 표시도 뺌)
+        if (bgMob()) {   // 663차: 휴대폰·태블릿
+            if (!im.naturalWidth || !u) { bgOff(); return; }
+            const soft = bgSoft(im);
+            if (im.parentElement) im.parentElement.classList.toggle('mx-bgsoft', soft);
+            main.classList.toggle('mx-bgsoftm', soft);
+            main.classList.toggle('mx-bgrep', bgRep(im));
+            main.style.setProperty('--mx-bgu', bgCssUrl(u));
+            main.classList.add('mx-hasbg');
+            return;
+        }
         if (!im.matches(BGS) || !im.naturalWidth || !u) { bgOff(); return; }   // 흐린 포스터·앨범 그림으로 바뀌면 종전대로
         main.style.setProperty('--mx-bgu', 'url("' + u.replace(/["\\\n\r]/g, (c) => '\\' + c.charCodeAt(0).toString(16) + ' ') + '")');
         main.classList.add('mx-hasbg');
+    }
+    document.addEventListener('load', (e) => {
+        const im = e.target;
+        if (!im || im.tagName !== 'IMG' || !im.matches(BGI) || !main.contains(im)) return;
+        bgApply(im);   // 656차: 종전 처리를 bgApply 로 옮김(창 크기가 바뀔 때도 다시 쓰려고)
     }, true);
-    document.addEventListener('error', (e) => { const im = e.target; if (im && im.tagName === 'IMG' && im.matches(BGI) && main.contains(im)) bgOff(); }, true);
+    document.addEventListener('error', (e) => { const im = e.target; if (im && im.tagName === 'IMG' && im.matches(BGI) && main.contains(im)) { bgOff(); const hd = im.parentElement; if (hd) { hd.classList.remove('mx-bgfit'); const f = hd.querySelector(':scope > .mx-bdfill'); if (f) f.remove(); } } }, true);   // 656차: 깨지면 흐린 채움도 뺌(다음 그림이 오면 다시 판단)
+    let bgRz = 0;
+    const bgReApply = () => { const im = main.querySelector(BGI); if (im && im.complete && im.naturalWidth) bgApply(im); };   // 656차: 창 크기·휴대폰 방향·배경 방식이 바뀌면 다시 판단
+    window.addEventListener('resize', () => { clearTimeout(bgRz); bgRz = setTimeout(bgReApply, 150); });
     let firstRoute = true;
     window.addEventListener('hashchange', () => { if (!firstRoute) S.cameFromApp = true; route(); });
     // ★ (2026-12-13 14:32, 580차 펜닐 제보 '홈을 다시 누르면 반응이 없네') 재현: 지금 화면과 같은 주소(홈에서 홈·같은 라이브러리)를 누르면 주소가 안 바뀌어 아무 일도 없었음 →
@@ -2621,7 +3035,7 @@
         modal.hidden = false;
         setTimeout(() => { const f = modal.querySelector('input, select, button'); if (f) f.focus(); }, 30);
     }
-    function closeModal() { modal.hidden = true; if (lastFocus && lastFocus.focus) lastFocus.focus(); if (S.askRes) { const f = S.askRes; S.askRes = null; f(null); } /* ★ (2026-12-13 11:13, 573차) 묻는 창을 X·Esc 로 닫으면 '안 함' */ }
+    function closeModal() { bgLiveEnd(); modal.hidden = true; if (lastFocus && lastFocus.focus) lastFocus.focus(); if (S.askRes) { const f = S.askRes; S.askRes = null; f(null); } /* ★ (2026-12-13 11:13, 573차) 묻는 창을 X·Esc 로 닫으면 '안 함' */ }
     /**
      * ★ (2026-12-13 11:13, 573차 펜닐 요청 '팝업으로 작업 — 실수 없게·이해 쉽게') 묻는 창 — [확인]·[취소] 를 누르면 닫힘(묻는 창 원칙).
      *   창 안에 라디오(name=mx-ask)가 있으면 고른 값을, 없으면 true 를 돌려줌(취소·X·Esc 는 null) · 라디오를 고르기 전에는 [확인]을 누를 수 없음
@@ -2774,6 +3188,8 @@
             h += '<div class="mx-field"><span class="mx-flabel">' + esc(T('mx_ed_l_now')) + stH + '</span>' + nowH
                 + '<div class="mx-eact"><button type="button" class="mx-btn" data-e="l-auto"' + (ED.busy ? ' disabled' : '') + '>' + esc(T(e.net === 'off' ? 'mx_ed_l_onbtn' : 'mx_ed_l_auto')) + '</button>'
                 + (e.net === 'off' ? '' : '<button type="button" class="mx-btn" data-e="l-off"' + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_offbtn')) + '</button>') + '</div></div>';
+            // ★ (2026-12-19 11:35, 676차 펜닐 요청 '세부 제목이 다른 작품을 연결하면 그 제목이 굵은 제목으로 — 개선') '제목은 파일 이름으로' — 누르면 바로 저장(묶음 회차 모두를 켰으면 묶음 전체), 인터넷 정보 안 씀이면 숨김(원래 파일 이름)·NFO 작품도 숨김(제목은 NFO)
+            if (e.net !== 'off' && !it.has_nfo) h += '<label class="mx-elall mx-elft"><input type="checkbox" data-el="ft"' + (e.ft ? ' checked' : '') + (ED.busy ? ' disabled' : '') + '><span><b>' + esc(T('mx_ed_l_ft')) + '</b><small>' + esc(T('mx_ed_l_ft_h')) + '</small></span></label>';
             if (it.has_nfo) {
                 h += '<span class="mx-hint">' + esc(T('mx_ed_l_nfohint')) + '</span>';   // ★ (2026-12-10 23:22, 513차 재점검 재현) 종전엔 TMDB 를 고를 수 있었고 고르면 목록만 TMDB 제목(상세는 NFO)
             } else if (ED.lp) {
@@ -2913,7 +3329,7 @@
         ED.busy = Math.max(0, ED.busy - 1);
         if (!r || !r.success) { toast((r && r.error) || T('mx_load_fail'), true); if (edShown()) drawEdit(); return; }
         ED.lres = null;
-        await edAfterSave(r.n > 1 ? T('mx_ed_l_donen', { n: r.n }) : T(mode === 'tmdb' || mode === 'an' || mode === 'mt' ? 'mx_ed_l_done' : (mode === 'off' ? 'mx_ed_l_offdone' : 'mx_ed_l_autodone')));
+        await edAfterSave(r.n > 1 ? T('mx_ed_l_donen', { n: r.n }) : T(mode === 'fton' || mode === 'ftoff' ? 'mx_ed_saved' : mode === 'tmdb' || mode === 'an' || mode === 'mt' ? 'mx_ed_l_done' : (mode === 'off' ? 'mx_ed_l_offdone' : 'mx_ed_l_autodone')));
         if (ED.it && ED.it.key === it0.key && edShown()) { ED.st = keep; drawEdit(); }
     }
     $('#mx-modal-body').addEventListener('keydown', (e) => {
@@ -2990,7 +3406,8 @@
         const t = e.target;
         if (t.dataset.el === 'q') { ED.lq = t.value; return; }   // ★ (2026-12-10 23:11, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야')
         if (t.dataset.el === 'y') { ED.ly = t.value; return; }
-        if (t.dataset.el === 'all') { ED.all = t.checked ? 1 : 0; drawEdit(); return; }   /* ★ (2026-12-13 00:36, 564차) 설명 글 바꿈 */   // ★ (2026-12-13 00:20, 563차)
+        if (t.dataset.el === 'all') { ED.all = t.checked ? 1 : 0; drawEdit(); return; }
+        if (t.dataset.el === 'ft') { edLink(t.checked ? 'fton' : 'ftoff'); return; }   // ★ (2026-12-19 11:35, 676차)   /* ★ (2026-12-13 00:36, 564차) 설명 글 바꿈 */   // ★ (2026-12-13 00:20, 563차)
         if (t.dataset.ef) { ED.st.f[t.dataset.ef] = t.value; if (t.dataset.ssi) { ED.sugI = -1; setSug(true); } }   // ★ (2026-12-11 14:41, 527차) 시리즈 — 적는 대로 찾음
         else if (t.dataset.cn !== undefined) { const p = ED.st.cast[Number(t.dataset.cn)]; if (p) p.n = t.value; }
         else if (t.dataset.cr !== undefined) { const p = ED.st.cast[Number(t.dataset.cr)]; if (p) p.r = t.value; }
@@ -3047,6 +3464,14 @@
     });
 
     const M = { edit: null, browsePath: '', sid: 0 };
+    modal.addEventListener('input', (e) => {   // ★ (2026-12-18 00:27, 649차) 상세 배경 조정 미리보기 — 움직이는 대로 뒤 화면에
+        const el = e.target;
+        if (!el || (el.id !== 'mx-ba-op' && el.id !== 'mx-ba-bl' && el.id !== 'mx-ba-dk') || !M.bga) return;   // 664차: 어두운 막도
+        const k = el.id === 'mx-ba-op' ? 'op' : (el.id === 'mx-ba-bl' ? 'bl' : 'dk'), n = Number(el.value);
+        M.bga[k] = n;
+        const t = $('#' + el.id + '-v'); if (t) t.textContent = bgaTxt(k, n);
+        bgAdj(M.bga.op, M.bga.bl, M.bga.dk);
+    });
     async function openManage() {
         if (!S.isAdmin) return;
         openModal(T('mx_m_title'), '<div class="mx-loading"><div class="mx-spin"></div></div>');
@@ -3067,7 +3492,7 @@
             + nstatHtml(r.net)   // ★ (2026-12-15 14:53, 609차 펜닐 요청 '연결 지원되는 것 모두와 지금 연결되는 것을 다 표기' · 펜닐 결정: 공통 설정 위 한 줄) 종전 설명 한 줄 자리에 연결처 상태를 같이(창 높이 그대로)
             + '<div class="mx-field"><div class="mx-2col' + (SEC === 'photo' ? ' one' : '') + '"><div><label for="mx-c-rf">' + esc(T('mx_m_rf')) + '</label><select class="mx-select" id="mx-c-rf">'   // ★ (2026-12-14 13:57, 585차 재현 — 584차 '상세 배경' 칸이 공통 설정 창을 길게 해 1366×768·1280×800 에서 스크롤이 생김(583차 717px → 584차 795px, 창 안 669px)) → '자동 다시 읽기'와 '상세 배경'을 한 줄 두 칸으로
             + [10, 30, 60, 360, 1440, 0].map((n) => '<option value="' + n + '"' + (Number(sec.refresh === undefined ? 30 : sec.refresh) === n ? ' selected' : '') + '>' + esc(rfLabel(n)) + '</option>').join('') + '</select></div>'
-            + (SEC !== 'photo' ? '<div><label for="mx-c-bg">' + esc(T('mx_m_bg')) + '</label><select class="mx-select" id="mx-c-bg" title="' + esc(T(SEC === 'music' ? 'mx_m_bg_mhint' : 'mx_m_bg_hint')) + '">'
+            + (SEC !== 'photo' ? '<div>' + (SEC === 'music' ? '<label for="mx-c-bg">' + esc(T('mx_m_bg')) + '</label>' : '<div class="mx-lrow"><label for="mx-c-bg">' + esc(T('mx_m_bg')) + '</label><button type="button" class="mx-linkbtn" data-m="bgadj">' + esc(T('mx_bga_open')) + '</button></div>') + '<select class="mx-select" id="mx-c-bg" title="' + esc(T(SEC === 'music' ? 'mx_m_bg_mhint' : 'mx_m_bg_hint')) + '">'
                 + (SEC === 'music' ? ['top', 'full'] : ['top', 'full', 'fill']).map((g) => '<option value="' + g + '"' + ((SEC === 'music' && sec.bg === 'fill' ? 'full' : (sec.bg || 'top')) === g ? ' selected' : '') + '>' + esc(T(SEC === 'music' && g === 'full' ? 'mx_m_bg_mfull' : 'mx_m_bg_' + g)) + '</option>').join('') + '</select></div>' : '') + '</div>'   // ★ (2026-12-14 22:46, 591차 펜닐 요청 '음악은 원래대로 — 안 맞네') 음악은 위쪽만·화면 전체 두 가지(589차 '꽉 채움'으로 저장돼 있으면 화면 전체로 보임 — 같은 모양)
             + '<span class="mx-hint">' + esc(T('mx_m_rf_hint')) + '</span></div>';
         if (SEC === 'music') {
@@ -3080,6 +3505,24 @@
             + '<button type="button" class="mx-btn" data-m="cancel">' + esc(T('mx_m_cancel')) + '</button>'
             + '<button type="button" class="mx-btn primary" data-m="csave">' + esc(T('mx_m_save')) + '</button></div>';
     }
+    // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 밝기·선명도·흐림 % 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만)
+    //   상세 배경 조정 화면 — 밝기(그림 진하기 10~100%)·흐림(0% 선명 ~ 100% 종전 표지 배경만큼, 모든 배경). 움직이면 뒤 상세 화면에 바로 보이고(미리보기) [저장]해야 남음.
+    //   값이 없으면 '기본' = 종전 모양(진짜 배경 35%·선명, 표지로 만든 배경 40%·흐림 24px). [기본값으로] 는 둘 다 기본으로(저장해야 남음). [저장]해도 닫지 않음
+    function bgaHtml() {
+        const v = M.bga || { op: null, bl: null, dk: null };
+        const row = (id, k, lab, val, min, hint) => '<div class="mx-field"><div class="mx-lrow"><label for="' + id + '">' + esc(T(lab)) + '</label><span class="mx-bgav" id="' + id + '-v">' + esc(bgaTxt(k, val)) + '</span></div>'
+            + '<input type="range" class="mx-range" id="' + id + '" min="' + min + '" max="100" step="5" value="' + (val == null ? (k === 'op' ? 35 : (k === 'dk' ? (document.body.classList.contains('mx-bgfix') ? 100 : 0) : 0)) : val) + '" aria-describedby="' + id + '-d">'
+            + '<span class="mx-hint" id="' + id + '-d">' + esc(T(hint)) + '</span></div>';
+        return '<div class="mx-ftop"><button type="button" class="mx-btn" data-m="common">' + ico('back') + esc(T('mx_m_common')) + '</button><h3>' + esc(T('mx_bga_title')) + '</h3></div>'
+            + '<p class="mx-hint">' + esc(T('mx_bga_d')) + '</p>'
+            + row('mx-ba-op', 'op', 'mx_bga_op', v.op, 10, 'mx_bga_op_h')
+            + row('mx-ba-bl', 'bl', 'mx_bga_bl', v.bl, 0, 'mx_bga_bl_h')
+            + row('mx-ba-dk', 'dk', 'mx_bga_dk', v.dk, 0, 'mx_bga_dk_h')   // ★ (2026-12-18 23:50, 664차 펜닐 요청 '이어 붙이기·꽉 채움은 상세 배경 조정에서 가장 밝고 쨍함 ~ 어두운 막(위 15%→가운데 55%→아래 80%)까지 간단하면서 조정 가능하게 · 위쪽만은 제외')
+            + '<div class="mx-modal-foot"><button type="button" class="mx-btn" data-m="bgdef" style="margin-right:auto">' + esc(T('mx_bga_reset')) + '</button>'
+            + '<button type="button" class="mx-btn" data-m="cancel">' + esc(T('mx_m_cancel')) + '</button>'
+            + '<button type="button" class="mx-btn primary" data-m="bgsave">' + esc(T('mx_m_save')) + '</button></div>';
+    }
+    const bgaTxt = (k, val) => val == null ? T(k === 'op' ? 'mx_bga_def_op' : (k === 'dk' ? 'mx_bga_def_dk' : 'mx_bga_def_bl')) : val + '%';   // 664차: 어두운 막
     // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
     //   홈 화면 설정 — 줄마다 개수(미디어: 이어 보기·새로 추가·골라 보기 / 음악: 최근 들은 앨범·새로 추가·오늘의 앨범)와 '새로 추가' 날짜 기준. 이 화면의 모든 사용자에게 같이 씀. [저장]해도 닫지 않음
     function homeHtml(r) {
@@ -3129,15 +3572,33 @@
         let h = '<div class="mx-ftop"><button type="button" class="mx-btn" data-m="common">' + ico('back') + esc(T('mx_m_common')) + '</button><h3>' + esc(T('mx_h_title_' + k)) + '</h3></div>';
         if (!env) return h + '<p class="mx-hint">' + esc(T('mx_h_loading')) + '</p>';
         const used = Object.keys(env.ports || {});
-        h += '<p class="mx-hint mx-henv">' + esc(T('mx_h_server')) + ': ' + esc({ win: 'Windows', mac: 'macOS', linux: 'Linux' }[env.os] || env.os)
+        h += '<p class="mx-hint mx-henv">' + esc(T('mx_h_server')) + ': ' + esc({ win: 'Windows', mac: 'macOS', linux: 'Linux' }[env.os] || env.os) + (env.win_build > 0 ? ' ' + esc(T('mx_h_build', { n: env.win_build })) : '') + (env.pkg ? ' (' + esc(env.pkg) + ')' : '')   // 654차: 윈도 빌드·리눅스 꾸러미 관리자도
             + (env.in_docker ? ' (Docker)' : '') + ' · ' + esc(T(env.oo ? 'mx_h_oo_on' : 'mx_h_oo_off')) + (used.length ? ' · ' + esc(T('mx_h_ports', { p: used.join(', ') })) : '')
-            + (env.os === 'win' && env.ca_ok ? ' · ' + esc(T('mx_h_ca_ok')) : '')
+            + (env.tls === 'ok' || (env.os === 'win' && env.ca_ok) ? ' · ' + esc(T('mx_h_ca_ok')) : '')   // 653차: 실제 보안 연결 시험이 되면(리눅스도)
             + (k === 'sk' && env.sk_running ? ' · <b>' + esc(T('mx_h_sk_running', { v: env.sk_running })) + '</b>' : '') + '</p>';   // ★ (2026-12-12 13:48, 552차) Shoko 가 이미 돌면 이 줄에 — 설치 명령은 그대로(창 높이 그대로)
         const steps = [];
-        if (k !== 'mt' && !env.ca_ok) {   // 윈도 PHP 에 인증서 파일이 없으면 TMDB·음악(HTTPS)이 'curl 60' 으로 실패 — 먼저
-            steps.push('<b>' + esc(T('mx_h_ca_t')) + '</b>');
-            steps.push(esc(T('mx_h_ca_1')) + ' — <a href="https://curl.se/ca/cacert.pem" target="_blank" rel="noopener">cacert.pem</a>' + preHtml(env.pem));
-            steps.push(esc(T('mx_h_ca_2')) + (env.php_ini ? ' <span class="mx-hpath">(' + esc(env.php_ini) + ')</span>' : '') + preHtml('curl.cainfo = "' + env.pem + '"\nopenssl.cafile = "' + env.pem + '"'));
+        if (k !== 'mt' && !env.ca_ok && (env.os !== 'win' || env.in_docker)) {   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 설정 방법·생성, 서버 환경에 따라 자동으로 알려 주기' · 펜닐 결정: 관리 창에 경고 줄 · 복사용 명령 한 줄)
+            //   윈도가 아닌 서버(도커 포함)에서 보안 연결 시험이 인증서로 실패 — 시스템 인증서 묶음(ca-certificates) 설치. 도커면 FileStation 이 도는 컨테이너 안에서
+            //   ★ (2026-12-18 10:57, 654차 펜닐 요청 '서버의 환경에 맞게 보여 주는 거지? → 알아서 개선') 맥은 Homebrew 명령 · 리눅스는 이 서버 배포판(/etc/os-release)의 꾸러미 관리자 명령 하나만(모르면 종전 apt·dnf 함께) · 도커 안은 sudo 없이(컨테이너는 보통 root)
+            //   php.ini 에 curl.cainfo 를 지정해 두었으면(리눅스는 지정하지 않아도 시스템 인증서를 씀) 그 줄이 맞지 않을 수 있어 까닭·지우는 단계도
+            const su = env.in_docker ? '' : 'sudo ';
+            const PK = { apt: su + 'apt-get install -y ca-certificates && ' + su + 'update-ca-certificates', dnf: '(' + su + 'dnf install -y ca-certificates || ' + su + 'yum install -y ca-certificates) && ' + su + 'update-ca-trust',
+                yum: su + 'yum install -y ca-certificates && ' + su + 'update-ca-trust', apk: su + 'apk add --no-cache ca-certificates && ' + su + 'update-ca-certificates',
+                zypper: su + 'zypper install -y ca-certificates && ' + su + 'update-ca-certificates', pacman: su + 'pacman -S --noconfirm ca-certificates && ' + su + 'update-ca-trust' };
+            const cmd = env.os === 'mac' ? 'brew reinstall ca-certificates openssl@3' : (PK[env.pkg] || su + 'apt-get install -y ca-certificates || ' + su + 'dnf install -y ca-certificates\n' + su + 'update-ca-certificates || ' + su + 'update-ca-trust');
+            steps.push('<b>' + esc(T('mx_h_ca_tl')) + '</b>' + (env.ca_set && env.ca_why ? ' <span class="mx-sslw">' + esc(T('mx_h_ca_why_' + env.ca_why)) + '</span>' : ''));
+            steps.push(esc(T(env.os === 'mac' ? 'mx_h_ca_lm' : (env.in_docker ? 'mx_h_ca_l1d' : 'mx_h_ca_l1'))) + preHtml(cmd));
+            if (env.ca_set) steps.push(esc(T('mx_h_ca_lini')) + (env.php_ini ? ' <span class="mx-hpath">(' + esc(env.php_ini) + ')</span>' : ''));
+            steps.push(esc(T('mx_h_ca_3')));
+        } else if (k !== 'mt' && !env.ca_ok) {   // 윈도 PHP 에 인증서 파일이 없으면 TMDB·음악(HTTPS)이 'curl 60' 으로 실패 — 먼저
+            //   653차: 까닭(지정 안 됨·지정한 파일 없음·파일로 확인 실패)을 제목 뒤에 · 받기는 윈도 기본 curl.exe(윈도 인증서로 확인하며 받음) 명령 한 줄 · 이미 지정돼 있으면 php.ini 단계는 뺌
+            const dm = String(env.pem || '').match(/^(.*)[\\/][^\\/]*$/), dir = dm ? dm[1] : '';   // ★ (2026-12-18 11:11, 655차 점검 재현 — php.ini 가 'C:/php/…/cacert.pem' 처럼 / 로 적혀 있으면 cacert.pem 이름의 폴더를 만들어 받기가 실패) \\·/ 둘 다 · 폴더가 없으면(파일 이름만) 폴더 만들기를 뺌
+            steps.push('<b>' + esc(T('mx_h_ca_t')) + '</b>' + (env.tls === 'ssl' && env.ca_why ? ' <span class="mx-sslw">' + esc(T('mx_h_ca_why_' + env.ca_why)) + '</span>' : ''));
+            const oldWin = env.win_build > 0 && env.win_build < 17063, q1 = (x) => String(x).replace(/'/g, "''");   // ★ (2026-12-18 10:57, 654차 펜닐 요청 '서버의 환경에 맞게 보여 주는 거지? → 알아서 개선') curl.exe 가 없는 옛 윈도(빌드 17063 전 — 윈도 10 1709·서버 2016 이하)는 PowerShell 로(TLS 1.2 켜고) 받음
+            steps.push(esc(T('mx_h_ca_1')) + ' — <a href="https://curl.se/ca/cacert.pem" target="_blank" rel="noopener">cacert.pem</a>' + preHtml(oldWin
+                ? 'powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; ' + (dir ? 'New-Item -ItemType Directory -Force -Path \'' + q1(dir) + '\' | Out-Null; ' : '') + 'Invoke-WebRequest -UseBasicParsing -Uri \'https://curl.se/ca/cacert.pem\' -OutFile \'' + q1(env.pem) + '\'"'
+                : (dir ? 'mkdir "' + dir + '" 2>nul & ' : '') + 'curl.exe -fsSL -o "' + env.pem + '" https://curl.se/ca/cacert.pem'));
+            if (!env.ca_set) steps.push(esc(T('mx_h_ca_2')) + (env.php_ini ? ' <span class="mx-hpath">(' + esc(env.php_ini) + ')</span>' : '') + preHtml('curl.cainfo = "' + env.pem + '"\nopenssl.cafile = "' + env.pem + '"'));
             steps.push(esc(T('mx_h_ca_3')));
         }
         if (k === 'tmdb') {
@@ -3202,7 +3663,7 @@
             // ★ (2026-12-08 22:38, 481차 펜닐 요청) TMDB [연결 시험] — 저장된 키로. 키 칸 옆에 둠(아래 줄로 두면 노트북 1366×768 에서 공통 설정 창에 스크롤이 생김)
             + '<div class="mx-keyrow"><input class="mx-input" id="mx-f-tmdb" ' + secretAttr() + ' autocomplete="off" spellcheck="false" maxlength="1024" placeholder="' + esc(net.tmdb_set ? T('mx_net_tmdb_set', { t: net.tmdb_tail || '' }) : T('mx_net_tmdb_ph')) + '">'
             + (net.tmdb_set ? '<button type="button" class="mx-btn" data-m="tmdbtest">' + esc(T('mx_net_mt_test')) + '</button>' : '') + '</div>'
-            + '<div class="mx-hint">' + esc(net.tmdb_set ? T('mx_net_tmdb_set', { t: net.tmdb_tail || '' }) : T('mx_net_tmdb_none')) + ' · ' + esc(T('mx_net_tmdb_d')) + '</div></div>'
+            + (net.ssl ? '<div class="mx-hint mx-sslw">' + esc(T('mx_ssl_warn')) + '</div></div>' : '<div class="mx-hint">' + esc(net.tmdb_set ? T('mx_net_tmdb_set', { t: net.tmdb_tail || '' }) : T('mx_net_tmdb_none')) + ' · ' + esc(T('mx_net_tmdb_d')) + '</div></div>')   // 653차: 인증서 확인 실패면 경고(바로 위 [설정 방법])
             + '<p class="mx-hint mx-credit">' + esc('This product uses the TMDB API but is not endorsed or certified by TMDB.') + '</p>'
             // ★ (2026-12-08 12:41, 464차 펜닐 요청) MetaTube 서버(JAV 품번) — 주소는 그대로 보임(관리자 화면), 토큰은 '있음'만. [연결 시험]은 저장된 값으로
             + '<div class="mx-field"><div class="mx-lrow"><label for="mx-f-mt">' + ico('globe') + ' ' + esc(T('mx_net_mt')) + '</label>' + helpBtn('mt') + '</div>'
@@ -3236,7 +3697,7 @@
             + '<option value="1"' + (net.mu_on ? ' selected' : '') + '>' + esc(T('mu_net_on')) + '</option></select>'
             + (net.mu_on ? '<button type="button" class="mx-btn" data-m="mutest">' + esc(T('mx_net_mt_test')) + '</button>' : '') + '</div>'
             + '<label class="mx-r18 mx-bgauto"><input type="checkbox" id="mx-c-dz"' + (net.mu_dz === false ? '' : ' checked') + '><span>' + esc(T('mu_net_dz')) + '</span></label>'   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진(Deezer — 키 필요 없음) 켬·끔(기본 켬)
-            + '<span class="mx-hint">' + esc(T('mu_net_d')) + '</span></div>';
+            + '<span class="mx-hint' + (net.ssl ? ' mx-sslw' : '') + '">' + esc(T(net.ssl ? 'mx_ssl_warn' : 'mu_net_d')) + '</span></div>';   // 653차: 인증서 확인 실패면 경고(바로 위 [설정 방법])
     }
     // ★ (2026-12-09 02:02, 499차 펜닐 요청 '파일이 수만 개 — 개선 필요' · 펜닐 결정: 창 닫아도 서버가 끝까지 · TMDB 4편 동시 · MetaTube 한 편씩+1초)
     //   라이브러리 관리(목록 화면) 아래 '인터넷 정보 전체 받기' — 남은 수·받는 중·[시작]/[멈춤]. 창이 열려 있는 동안 4초마다 상태를 새로 봄
@@ -3247,6 +3708,16 @@
     const BGSEC = () => (SEC === 'music' ? 'music' : 'video');
     const MUBG = { mx_bg_run: 'mu_bg_run', mx_bg_idle: 'mu_bg_idle', mx_bg_start_t: 'mu_bg_start_t', mx_bg_d: 'mu_bg_d', mx_bg_auto: 'mu_bg_auto', mx_bg_re_row: 'mu_bg_re_row', mx_bg_re_t: 'mu_bg_re_t' };
     const bT = (k, v) => T(SEC === 'music' && MUBG[k] ? MUBG[k] : k, v);
+    // ★ (2026-12-18 08:33, 650차 펜닐 요청 '인터넷 정보 받기 — 자동으로 다 되었으면' · 펜닐 결정: 서버가 알아서 · 30분마다) 서버 자동 확인 — 마지막 시각(오늘이면 시:분, 아니면 월/일 시:분)·문제가 있으면 그 표시
+    const bgAutoTail = (s) => {
+        if (!s || s.auto === false) return '';
+        if (s.auto_err) return ' · ' + T('mx_bg_auto_fail');
+        if (!s.auto_at) return '';
+        const d = new Date(s.auto_at * 1000), p2 = (n) => String(n).padStart(2, '0');
+        // ★ (2026-12-19 01:15, 668차 펜닐 요청 '마지막 체크 시간이 시간만 표시할 게 아니고 년도·날짜·시간으로') 늘 '2026-12-19 01:06' — 종전: 오늘이면 시:분만, 아니면 '월/일 시:분'
+        const t = d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+        return ' · ' + T('mx_bg_auto_last', { t });
+    };
     function bgHtml() {
         const s = BG.st;
         let line, btn = '';
@@ -3256,8 +3727,9 @@
         else if (!s.left) { line = T('mx_bg_done'); btn = '<button type="button" class="mx-btn" data-m="bgstart" disabled title="' + esc(T('mx_bg_none')) + '">' + esc(T('mx_bg_start')) + '</button>'; }   // ★ (2026-12-15 15:43, 611차 펜닐 요청 '기존에는 수동으로 할 수 있는 기능도 있었는데 수동 기능도') 받을 것이 없을 때도 [시작]을 보임(누를 수 없게) — 종전엔 숨겨져 수동이 없어진 것처럼 보였음. 남은 것이 있으면 자동을 켜 두어도 [시작]으로 바로 받음
         else { line = bT('mx_bg_idle', { n: Number(s.left).toLocaleString() }); btn = '<button type="button" class="mx-btn primary" data-m="bgstart" title="' + esc(bT('mx_bg_start_t')) + '">' + esc(T('mx_bg_start')) + '</button>'; }
         return '<div class="mx-keyrow"><span class="mx-bgtxt"><b>' + esc(T('mx_bg_title')) + '</b><span' + (btn.indexOf('bgstop') > 0 ? ' class="run"' : '') + '>' + esc(line) + '</span></span><span class="mx-bgbtns">' + btn + '</span></div>'   // ★ (2026-12-15 15:55, 612차 펜닐 요청 '맞는 것 설명 추가와 단추 기능 개선 — Plex·젤리핀 등 확인') 단추 둘(받을 것만 받기·전체 다시 받기)을 한 묶음으로
-            + '<div class="mx-hint">' + esc(bT('mx_bg_d')) + '</div>'
-            + '<label class="mx-r18 mx-bgauto"><input type="checkbox" id="mx-bgauto" data-m="bgauto"' + (s && s.auto === false ? '' : ' checked') + '><span>' + esc(bT('mx_bg_auto')) + '</span></label>'
+            + (s && s.ssl ? '<div class="mx-hint mx-sslw">' + esc(T('mx_ssl_warn')) + ' ' + helpBtn(SEC === 'music' ? 'mu' : 'tmdb') + '</div>' : '<div class="mx-hint">' + esc(bT('mx_bg_d')) + '</div>')
+            + (s && s.mb_hold ? '<div class="mx-hint mx-sslw">' + esc(T('mu_mb_hold', { t: (() => { const d = new Date(s.mb_hold * 1000), p2 = (n) => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()); })() })) + '</div>' : '')   // ★ (2026-12-20 11:30, 695차 MusicBrainz 쉬어 가기) 쉬는 중이면 언제 다시 하는지   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 설정 방법·생성, 서버 환경에 따라 자동으로 알려 주기' · 펜닐 결정: 관리 창에 경고 줄 · 복사용 명령 한 줄) 인증서 확인 실패가 남아 있으면 설명 줄 자리에 경고·[설정 방법](창 높이 그대로)
+            + '<label class="mx-r18 mx-bgauto"><input type="checkbox" id="mx-bgauto" data-m="bgauto"' + (s && s.auto === false ? '' : ' checked') + '><span>' + esc(bT('mx_bg_auto') + bgAutoTail(s)) + '</span></label>'
             + '<div class="mx-lrow mx-rvrow"><span title="' + esc(bT('mx_bg_re_t')) + '">' + esc(bT('mx_bg_re_row')) + '</span>' + reBtn(s) + '</div>';   // ★ (2026-12-15 15:59, 612차) 전체 다시 찾기 — '연결 점검 ›'과 같은 모양의 한 줄(단추 둘을 한 줄에 두면 1366 관리 창에 스크롤)   // ★ (2026-12-15 14:51, 609차 펜닐 요청 '인터넷 전체 받기를 수동으로 눌러 주고 있는데 자동으로 안 되나' · 펜닐 결정: 하루 한 번 자동)
     }
     // ★ (2026-12-15 15:55, 612차 펜닐 요청 '맞는 것 설명 추가와 단추 기능 개선 — Plex·젤리핀 등 확인')
@@ -3336,6 +3808,7 @@
                 + '<button type="button" class="mx-btn" data-m="cancel">' + esc(T('mx_m_close')) + '</button>'
                 + '<button type="button" class="mx-btn primary" data-m="new">' + ico('plus') + esc(T('mx_m_new')) + '</button></div>';
             if (M.view === 'common') h = commonHtml(r);
+            if (M.view === 'bgadj') h = bgaHtml(); else bgLiveEnd();   // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 밝기·선명도·흐림 % 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만) 조정 화면을 떠나면(저장 안 한 미리보기) 저장된 값으로
             if (M.view === 'home') h = homeHtml(r);   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
             if (M.view === 'nethelp') h = helpHtml();   // ★ (2026-12-08 23:21, 485차 펜닐 요청)
             if (M.view === 'review') h = reviewHtml();   // ★ (2026-12-12 15:32, 557차 펜닐 요청 '언제까지 수정해야 하는지 모르겠네' → '알아서 문제없이 안전하게 자세히 개선')
@@ -3474,6 +3947,20 @@
         if (m === 'new') { M.edit = null; M.view = 'form'; drawManage(); return; }
         if (m === 'list') { M.edit = null; M.view = 'list'; drawManage(); return; }   // ★ (2026-12-08 00:19, 450차 펜닐 요청)
         if (m === 'common') { M.edit = null; M.view = 'common'; drawManage(); return; }
+        if (m === 'bgadj') { M.edit = null; M.view = 'bgadj'; M.bga = { op: S.bgOp == null ? null : S.bgOp, bl: S.bgBl == null ? null : S.bgBl, dk: S.bgDk == null ? null : S.bgDk }; S.bgLive = true; drawManage(); return; }   // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 밝기·선명도·흐림 % 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만)
+        if (m === 'bgdef') { M.bga = { op: null, bl: null, dk: null }; bgAdj(null, null, null); drawManage(); return; }   // 기본값으로(미리보기 — 저장해야 남음)
+        if (m === 'bgsave') {
+            const v = M.bga || { op: null, bl: null, dk: null };
+            b.disabled = true;
+            const r1 = await api('media_sec_save', {}, 'POST', { section: 'video', bg_op: v.op, bg_bl: v.bl, bg_dk: v.dk });   // 664차: 어두운 막
+            b.disabled = false;
+            if (!r1 || !r1.success) { toast((r1 && r1.error) || T('mx_load_fail'), true); return; }
+            if (S.adminData) S.adminData.sec = r1.sec;
+            S.bgOp = r1.sec && r1.sec.bg_op != null ? Number(r1.sec.bg_op) : null; S.bgBl = r1.sec && r1.sec.bg_bl != null ? Number(r1.sec.bg_bl) : null; S.bgDk = r1.sec && r1.sec.bg_dk != null ? Number(r1.sec.bg_dk) : null;
+            bgAdj(S.bgOp, S.bgBl, S.bgDk);
+            toast(T('mx_m_saved'));
+            return;   // 창은 그대로(저장해도 닫지 않음)
+        }
         if (m === 'home') { M.edit = null; M.view = 'home'; drawManage(); return; }   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
         if (m === 'r18tip') { const tp = $('#mx-r18tip'), tb = $('[data-m="r18tip"].mx-tipbtn'); if (tp) { tp.hidden = !tp.hidden; if (tb) tb.setAttribute('aria-expanded', tp.hidden ? 'false' : 'true'); } return; }   // ★ (2026-12-15 09:03, 601차 펜닐 요청 'MetaTube 의 R18.dev 로 보완(기본 체크)에 설명 추가 — FANZA·FALENO 처럼 일본 IP 만 받는 곳의 표지·배경·각종 정보를 받을 수 있다는 것') R18.dev 설명 말풍선 열고 닫기(말풍선을 눌러도 닫힘)
         if (m === 'hsave') {   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '홈 줄 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 홈 화면 설정 저장 — 저장 뒤 지금 화면(홈·목록)을 그 값으로 다시 그림, 창은 그대로
@@ -3540,7 +4027,7 @@
             if (!r1 || !r1.success) { toast((r1 && r1.error) || T('mx_load_fail'), true); return; }
             const grpChanged = S.adminData && S.adminData.sec && body.group && S.adminData.sec.group !== body.group;
             if (S.adminData) S.adminData.sec = r1.sec;
-            if (r1.sec && r1.sec.bg) { document.body.classList.toggle('mx-bgfull', r1.sec.bg === 'full' || r1.sec.bg === 'fill'); document.body.classList.toggle('mx-bgfix', r1.sec.bg === 'fill'); if (S.adminData) S.adminData.bg = r1.sec.bg; }   // ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가') 저장하면 바로
+            if (r1.sec && r1.sec.bg) { document.body.classList.toggle('mx-bgfull', r1.sec.bg === 'full' || r1.sec.bg === 'fill'); document.body.classList.toggle('mx-bgfix', r1.sec.bg === 'fill'); if (S.adminData) S.adminData.bg = r1.sec.bg; bgReApply(); }   // 656차: 바뀐 방식으로 이미지 8 방식 다시 판단   // ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가') 저장하면 바로
             if (Object.keys(netBody).length && (!r2 || !r2.success)) { toast((r2 && r2.error) || T('mx_load_fail'), true); return; }   // 주기는 저장됨, 키·MetaTube 만 안 됨(적은 값은 그대로 둠 — 고쳐 다시 저장)
             if (r2 && S.adminData) { S.adminData.net = SEC === 'music' ? { mu_on: !!(r2.net && r2.net.mu_on), mu_dz: !!(r2.net && r2.net.mu_dz) } : r2.net;   /* ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진 켬도 */ S.libData = {}; }   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 화면은 켬 값만   // 다음에 열 때 목록을 새로(받아 둔 포스터)
             toast(T('mx_m_saved'));

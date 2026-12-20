@@ -9233,7 +9233,10 @@ try {
                 http_response_code(500);
                 exit;
             });
-            $thumbSize = $thumbSettings['thumbnail_size'] ?? ((int)($_GET['size'] ?? 200));
+            // ★ (2026-12-19 00:49, 666차 펜닐 제보 '표지·썸네일로 만든 배경 — 되긴 되었는데 배경 화질이 표지 대비 엄청 떨어짐')
+            //   bg=1(미디어 상세 배경만): 사이트 '썸네일 크기' 설정을 따르지 않고 요청 크기(최대 1280 — 원본보다 키우지 않음 · 캐시는 크기별 따로). 목록·표지 썸네일은 종전 그대로(최대 400)
+            $thumbBg = (($_GET['bg'] ?? '') === '1');
+            $thumbSize = $thumbBg ? (int)($_GET['size'] ?? 1280) : ($thumbSettings['thumbnail_size'] ?? ((int)($_GET['size'] ?? 200)));
             // Base64 인코딩된 경로 디코딩
             $thumbPath = $_GET['path'] ?? '';
             if (isset($_GET['enc']) && $_GET['enc'] === 'b64') {
@@ -9254,7 +9257,8 @@ try {
             $fileManager->thumbnail(
                 (int)($_GET['storage_id'] ?? 0),
                 $thumbPath,
-                $thumbSize
+                $thumbSize,
+                $thumbBg ? 1280 : 400   // 666차: 배경만 최대 1280
             );
             _sessionDebugLog('STEP:thumb_generate_done');
             break;
@@ -14872,7 +14876,7 @@ try {
                 else { @file_put_contents($ffCapFail, '0'); @unlink($ffCapFile); }
             }
             if ($ffmpegFound) {
-                array_push($thumbFormats, 'mp4','webm','mkv','avi','mov','wmv','flv','ts','m2ts','mts','mpg','mpeg','m4v','3gp');
+                array_push($thumbFormats, 'mp4','webm','mkv','avi','mov','wmv','asf','flv','ts','m2ts','mts','mpg','mpeg','m4v','3gp', 'vob','ogv','3g2','divx','xvid','rm','rmvb','f4v','tp','trp');   // ★ (2026-12-20 17:33, 708차 펜닐 요청 '706차 기록의 vob·rmvb 등·공유 페이지 asf — 알아서 해줘') 썸네일 목록과 같게 — 종전은 '3gp' 까지   // ★ (2026-12-20 17:01, 706차 펜닐 제보 'asf 파일 재생은 잘되는데 썸네일이 안 만들어지네') 탐색기가 썸네일을 요청하는 목록에도 asf
             }
             // MP3 썸네일 지원 (ID3v2 APIC 프레임에서 추출, GD/Imagick로 리사이즈)
             // PHP 내장 기능만 사용하므로 별도 의존성 없음 (GD 없어도 원본 이미지 반환 가능)
@@ -15191,7 +15195,7 @@ try {
             }
             
             // 동영상이면 ffmpeg 테스트 실행
-            $videoExts = ['mp4','webm','mkv','avi','mov','wmv','flv','ts','m2ts','mts','mpg','mpeg','m4v','3gp'];
+            $videoExts = ['mp4','webm','mkv','avi','mov','wmv','asf','flv','ts','m2ts','mts','mpg','mpeg','m4v','3gp','vob','ogv','3g2','divx','xvid','rm','rmvb','f4v','tp','trp'];   // ★ (2026-12-20 17:33, 708차 펜닐 요청 '706차 기록의 vob·rmvb 등·공유 페이지 asf — 알아서 해줘') 진단(thumb_debug)도 썸네일 목록과 같게 — 종전은 asf·vob 등 없음
             if (in_array($ext, $videoExts) && $ffmpegPath && is_file($fullPath)) {
                 $tempTest = $cacheDir . '/debug_test.jpg';
                 $escPath = (PHP_OS_FAMILY === 'Windows') ? '"' . str_replace('"', '""', $fullPath) . '"' : escapeshellarg($fullPath);
@@ -17615,6 +17619,7 @@ try {
                 foreach (array_filter($ml->visibleLibs(), $mlIn) as $l) $mlLibs[] = ['id' => (int)$l['id'], 'name' => (string)$l['name'], 'type' => (string)$l['type'], 'label' => (string)($l['label'] ?? ''), 'storage_id' => (int)$l['storage_id']];
                 $result = ['success' => true, 'libs' => $mlLibs, 'is_admin' => $auth->isAdmin()];
                 if ($mlSec === 'video' || $mlSec === 'music') $result['bg'] = (string)($ml->sectionSettings($mlSec)['bg'] ?? 'top');
+                if ($mlSec === 'video') { $mlSs = $ml->sectionSettings('video'); $result['bg_op'] = $mlSs['bg_op'] ?? null; $result['bg_bl'] = $mlSs['bg_bl'] ?? null; $result['bg_dk'] = $mlSs['bg_dk'] ?? null; }   // 664차: 어두운 막   // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 — 연결 배경이 없으면 표지로 만든 배경이 흐릿한 블러 · 밝기·선명도·흐림을 % 로 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만) 모든 사용자 화면에 적용(관리자만 바꿈)
                 if ($mlSec === 'video' || $mlSec === 'music') $result['new_by'] = (string)($ml->sectionSettings($mlSec)['new_by'] ?? 'added');   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 목록의 '추가한 날짜' 정렬·표시 기준   // ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가') 모든 사용자 화면에 — 상세 배경 모양
                 if ($auth->isAdmin()) {
                     $mlAll = [];
@@ -17633,6 +17638,7 @@ try {
                     $result['sec'] = $ml->sectionSettings(in_array($mlSec, ['music', 'photo'], true) ? $mlSec : 'video');   // ★ (2026-12-08 07:56, 458차 펜닐 요청) 화면 공통 설정(자동 다시 읽기·앨범 묶기)
                     if ($mlSec !== 'photo' && $mlSec !== 'music') $result['net'] = MediaNet::publicSettings();
                     if ($mlSec === 'music') $result['net'] = ['mu_on' => !empty(MediaNet::publicSettings()['mu_on']), 'mu_dz' => !empty(MediaNet::publicSettings()['mu_dz'])];   // ★ (2026-12-15 17:31, 614차 펜닐 요청 '음악 인터넷 정보 개선 — 가수 사진') 가수 사진 켬도   // ★ (2026-12-08 14:03, 470차 펜닐 요청) 음악 화면은 음악 인터넷 정보 켬만   // ★ (2026-12-08 01:01, 454차 펜닐 요청) 인터넷 정보(TMDB 키 있음·끝 4자리만) — 지금은 미디어 화면만(음악은 455차)
+                    if (isset($result['net'])) $result['net']['ssl'] = MediaNet::sslWarn();   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 공통 설정 TMDB·음악 설명 줄을 경고로
                 }
                 break;
             }
@@ -17703,6 +17709,35 @@ try {
                 if ($mfQ === '' || mb_strlen($mfQ, 'UTF-8') > 100) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
                 $mfQl = mb_strtolower($mfQ, 'UTF-8');
                 $mfCur = (int)($_GET['lib'] ?? 0);
+                // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게')
+                //   mu=1 — 이 사용자가 볼 수 있는 음악 라이브러리 모두에서 앨범(앨범 이름·가수·연도·장르·폴더 — 종전 라이브러리 안 찾기와 같은 기준 + 찾은 곡이 든 앨범)과
+                //   곡(곡 제목·곡 가수·파일 이름)을 찾음. 지금 라이브러리 먼저. 앨범 600·곡 200까지(전체 수는 따로). 가수는 화면이 찾은 앨범에서 모음
+                if (!empty($_GET['mu'])) {
+                    $mfLibs = array_values(array_filter($ml->visibleLibs(), function ($l) use ($mlIn) { return $mlIn($l) && (string)($l['type'] ?? '') === 'music'; }));
+                    usort($mfLibs, function ($a, $b) use ($mfCur) { return ((int)$b['id'] === $mfCur) <=> ((int)$a['id'] === $mfCur); });
+                    $mfItems = []; $mfSongs = []; $mfOut = []; $mfN = 0; $mfSN = 0;
+                    foreach ($mfLibs as $l) {
+                        $mfLid = (int)$l['id']; $mfSid = (int)$l['storage_id'];
+                        $mfLSN = 0;
+                        $mfTk = [];
+                        $mfTr = $ml->findTracks($l, $mfQ, max(0, 200 - count($mfSongs)), $mfLSN, $mfTk);
+                        $mfSN += $mfLSN;
+                        $mfLN = 0;
+                        foreach (MusicNet::applyCached($l, $ml->userItems($l)['items']) as $x) {
+                            $k = (string)($x['key'] ?? '');
+                            if ($k === '') continue;
+                            $mfHay = (string)($x['title'] ?? '') . ' ' . (string)($x['artist'] ?? '') . ' ' . (string)($x['year'] ?? '') . ' ' . (string)($x['genre'] ?? '') . ' ' . (string)($x['path'] ?? '');
+                            if (!isset($mfTk[$k]) && mb_strpos(mb_strtolower($mfHay, 'UTF-8'), $mfQl, 0, 'UTF-8') === false) continue;
+                            $mfLN++;
+                            if (count($mfItems) < 600) { $x['_lib'] = $mfLid; $x['_sid'] = $mfSid; $mfItems[] = $x; }
+                        }
+                        foreach ($mfTr as $t) $mfSongs[] = ['_lib' => $mfLid, 'key' => $t['key'], 't' => $t['t']];
+                        $mfN += $mfLN;
+                        $mfOut[] = ['id' => $mfLid, 'name' => (string)$l['name'], 'type' => 'music', 'storage_id' => $mfSid, 'n' => $mfLN];
+                    }
+                    $result = ['success' => true, 'q' => $mfQ, 'libs' => $mfOut, 'items' => $mfItems, 'n' => $mfN, 'songs' => $mfSongs, 'songs_n' => $mfSN];
+                    break;
+                }
                 $mfLibs = array_values(array_filter($ml->visibleLibs(), function ($l) use ($mlIn) { return $mlIn($l) && in_array((string)($l['type'] ?? ''), ['movie', 'tv', 'home'], true); }));
                 usort($mfLibs, function ($a, $b) use ($mfCur) { return ((int)$b['id'] === $mfCur) <=> ((int)$a['id'] === $mfCur); });   // 지금 라이브러리 먼저(나머지는 원래 차례 — 안정 정렬)
                 $mfSets = []; $mfItems = []; $mfN = []; $mfOut = [];
@@ -18067,6 +18102,7 @@ try {
                 exit;
             }
             $bgOp = (string)($input['op'] ?? 'status');
+            if ($bgOp === 'start' || $bgOp === 'refetch' || $bgOp === 'stop') MediaAuto::noteStop($bgSec, $bgOp === 'stop');   // ★ (2026-12-18 08:33, 650차 펜닐 요청 '인터넷 정보 받기 — 자동으로 다 되었으면' · 펜닐 결정: 서버가 알아서 · 30분마다) [멈춤]이면 하루 동안 자동 시작 안 함 · [시작]이면 풀림
             if ($bgOp === 'start') $bgSt = MediaNet::bgStart($bgSec);
             elseif ($bgOp === 'refetch') {   // ★ (2026-12-15 15:54, 612차 펜닐 요청 '기존 것 연결 초기화 후 전체 다시 받기·신규 받기·잘못된 연결 다시 받기 같은 것 — 맞는 것 설명 추가와 단추 기능 개선, Plex·젤리핀 등 확인') 전체 다시 찾기 — 받는 중이면 하지 않음(받는 갈래는 시작할 때 목록을 정함)
                 if (MediaNet::bgAlive($bgSec) > 0) { $result = ['success' => false, 'error' => __('media_bg_busy', '받는 중에는 할 수 없습니다 — [멈춤] 뒤에 다시')]; break; }
@@ -18091,6 +18127,9 @@ try {
                        'left' => $bgLeft, 'done' => $bgDone, 'got' => $bgGot, 'libs' => $bgLibs, 'already' => !empty($bgSt['already'])];
             // ★ (2026-12-15 14:51, 609차 펜닐 요청 '인터넷 전체 받기를 수동으로 눌러 주고 있는데 자동으로 안 되나' · 펜닐 결정: 하루 한 번 자동) auto: 켜짐 · due: 켜짐이고 돌고 있지 않고 남은 것이 있고 마지막 시작에서 24시간이 지남(관리자가 미디어 화면을 열 때 화면이 시작)
             $result['auto'] = MediaNet::bgAutoOn($bgSec);
+            $result['ssl'] = MediaNet::sslWarn();   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기' · 펜닐 결정: 관리 창에 경고 줄) 인증서 확인 실패가 남아 있음
+            $bgAi = MediaAuto::lastInfo(); $result['auto_at'] = $bgAi['at']; $result['auto_err'] = $bgAi['err'];   // ★ (2026-12-18 08:33, 650차 펜닐 요청 '인터넷 정보 받기 — 자동으로 다 되었으면' · 펜닐 결정: 서버가 알아서 · 30분마다) 서버 자동 확인 마지막 시각·문제(화면 표시)
+            if ($bgSec === 'music') $result['mb_hold'] = MusicNet::mbHeld();   // ★ (2026-12-20 11:27, 695차 펜닐 요청 '알아서 안전하게' · 서버 기록 media_2026-12-20.log·bgfill_mu_s0.json) 쉬는 중이면 끝나는 시각(화면 안내 줄)
             if ($bgSec === 'music') $result['on'] = MusicNet::on();   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 꺼져 있으면 화면이 '공통 설정에서 켜면'을 보임
             if (isset($bgAged)) $result['aged'] = $bgAged;   // ★ (2026-12-15 15:54, 612차 펜닐 요청 '기존 것 연결 초기화 후 전체 다시 받기·신규 받기·잘못된 연결 다시 받기 같은 것 — 맞는 것 설명 추가와 단추 기능 개선, Plex·젤리핀 등 확인')
             $result['due'] = $result['auto'] && $bgOp === 'status' && $result['alive'] === 0 && $bgLeft > 0 && time() - (int)$bgSt['started'] >= 86400;
@@ -18220,6 +18259,17 @@ try {
                     foreach (array_slice($input['keys'], 0, 2000) as $meK2) { $meK2 = is_string($meK2) ? $meK2 : ''; if ($meK2 !== $meKey && preg_match('/^[0-9a-f]{16}$/', $meK2)) $meMore[$meK2] = 1; }
                     $meMore = $meMore ? $meMl->visibleKeys($meLib, array_keys($meMore)) : [];
                 }
+                if ($meMode === 'fton' || $meMode === 'ftoff') {   // ★ (2026-12-19 11:35, 676차 펜닐 요청 '세부 제목이 다른 작품을 연결하면 그 제목이 굵은 제목으로 — 개선') '제목은 파일 이름으로' 켜기·끄기 — 연결(직접 고름·안 씀)은 그대로, 묶음 회차 모두(keys)에도
+                    $meFtN = 0;
+                    foreach (array_merge([$meKey], $meMore) as $meK3) {
+                        $meR3 = MediaLibrary::editRecord($meLibId, $meK3) ?? [];
+                        if ($meMode === 'fton') $meR3['ft'] = 1; else unset($meR3['ft']);
+                        $meR3['t'] = time();
+                        if (MediaLibrary::putEdit($meLibId, $meK3, array_diff_key($meR3, ['t' => 1]) ? $meR3 : null, false)) $meFtN++;
+                    }
+                    $result = $meFtN ? ['success' => true, 'n' => $meFtN] : ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')];
+                    break;
+                }
                 $meOld = MediaLibrary::editRecord($meLibId, $meKey) ?? [];
                 $meNew = $meOld;
                 unset($meNew['net'], $meNew['pin'], $meNew['pin_an'], $meNew['pin_mt']);   // ★ (2026-12-12 23:18, 562차) 한 작품에 고른 것은 하나만
@@ -18251,7 +18301,7 @@ try {
                     MediaNet::forgetRec($meLibId, $meKey);
                 } else { $result = ['success' => false, 'error' => 'bad mode']; break; }
                 $meNew['t'] = time();
-                $meHasEdit = !empty($meNew['f']) || !empty($meNew['poster']) || !empty($meNew['backdrop']) || isset($meNew['stills']) || isset($meNew['cast']) || isset($meNew['net']) || isset($meNew['pin']) || isset($meNew['pin_an']) || isset($meNew['pin_mt']) || isset($meNew['grp']) /* ★ (2026-12-13 00:49, 565차) 수동 묶음 */ || !empty($meNew['noset']) /* ★ (2026-12-13 10:16, 570차 재현 — [연결] 자동이 '시리즈 없음'을 지웠음) */;
+                $meHasEdit = !empty($meNew['f']) || !empty($meNew['poster']) || !empty($meNew['backdrop']) || isset($meNew['stills']) || isset($meNew['cast']) || isset($meNew['net']) || isset($meNew['pin']) || isset($meNew['pin_an']) || isset($meNew['pin_mt']) || isset($meNew['grp']) || !empty($meNew['ft']) /* 676차 */ /* ★ (2026-12-13 00:49, 565차) 수동 묶음 */ || !empty($meNew['noset']) /* ★ (2026-12-13 10:16, 570차 재현 — [연결] 자동이 '시리즈 없음'을 지웠음) */;
                 if (!MediaLibrary::putEdit($meLibId, $meKey, $meHasEdit ? $meNew : null, false)) { $result = ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')]; break; }   // ★ (2026-12-10 23:22, 513차 재점검 재현) false: 창에서 올리고 아직 [저장] 안 한 그림을 지우지 않음(연결만 바꿈)
                 $meKind = $meMode === 'tmdb' ? 'tmdb' : ($meMode === 'an' || $meMode === 'mt' ? $meMode : '');
                 $meAnyPin = isset($meOld['pin']) || isset($meOld['pin_an']) || isset($meOld['pin_mt']);
@@ -18261,7 +18311,7 @@ try {
                     unset($meN2['net'], $meN2['pin'], $meN2['pin_an'], $meN2['pin_mt']);
                     foreach (['net', 'pin', 'pin_an', 'pin_mt'] as $meF) if (isset($meNew[$meF])) $meN2[$meF] = $meNew[$meF];
                     $meN2['t'] = time();
-                    $meH2 = !empty($meN2['f']) || !empty($meN2['poster']) || !empty($meN2['backdrop']) || isset($meN2['stills']) || isset($meN2['cast']) || isset($meN2['net']) || isset($meN2['pin']) || isset($meN2['pin_an']) || isset($meN2['pin_mt']) || isset($meN2['grp']) /* ★ (2026-12-13 00:49, 565차) */ || !empty($meN2['noset']) /* ★ (2026-12-13 10:16, 570차) */;
+                    $meH2 = !empty($meN2['f']) || !empty($meN2['poster']) || !empty($meN2['backdrop']) || isset($meN2['stills']) || isset($meN2['cast']) || isset($meN2['net']) || isset($meN2['pin']) || isset($meN2['pin_an']) || isset($meN2['pin_mt']) || isset($meN2['grp']) || !empty($meN2['ft']) /* 676차 */ /* ★ (2026-12-13 00:49, 565차) */ || !empty($meN2['noset']) /* ★ (2026-12-13 10:16, 570차) */;
                     if (!MediaLibrary::putEdit($meLibId, $meK2, $meH2 ? $meN2 : null, false)) continue;
                     if ($meKind !== '') MediaNet::copyPin($meKind, $meLibId, $meK2, $meR);
                     elseif ($meMode === 'auto') MediaNet::forgetRec($meLibId, $meK2);
@@ -18358,8 +18408,8 @@ try {
             if (!empty($input['noset']) && !isset($meRec['f']['set'])) $meRec['noset'] = 1;   // ★ (2026-12-11 14:41, 527차 펜닐 요청 '정보 고치기 자세히 시리즈 고르기 방식 개선 — 스틸컷처럼 · 자동·직접 입력·목록 모두 만족') '시리즈 없음' — 원래 정보(TMDB 컬렉션·NFO·MetaTube)의 시리즈를 쓰지 않음
             if ($meErr !== '') { $result = ['success' => false, 'error' => $meErr]; break; }
             $meOldRec = MediaLibrary::editRecord($meLibId, $meKey) ?? [];   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야') [연결] 탭의 설정(인터넷 정보 안 씀·직접 고른 작품)은 [저장]과 따로 — 그대로 옮김
-            foreach (['net', 'pin', 'pin_an', 'pin_mt', 'grp'] as $meK) if (isset($meOldRec[$meK])) $meRec[$meK] = $meOldRec[$meK];   /* ★ (2026-12-13 00:49, 565차) grp: 수동 묶음 */   // ★ (2026-12-12 23:25, 562차 시험 재현) 직접 고른 AniList·MetaTube 도 옮김 — 없으면 [저장] 한 번에 고정이 풀림
-            $meEmpty = !$meRec['f'] && empty($meRec['poster']) && empty($meRec['backdrop']) && !isset($meRec['stills']) && !isset($meRec['cast']) && !isset($meRec['net']) && !isset($meRec['pin']) && !isset($meRec['pin_an']) && !isset($meRec['pin_mt']) && !isset($meRec['grp']) /* ★ (2026-12-13 00:49, 565차) */ /* ★ (2026-12-12 23:18, 562차 — 없으면 [저장]이 직접 고른 AniList·MetaTube 를 지움) */ && !isset($meRec['noset']);   // ★ (2026-12-11 14:41, 527차) noset 도
+            foreach (['net', 'pin', 'pin_an', 'pin_mt', 'grp', 'ft' /* 676차 */] as $meK) if (isset($meOldRec[$meK])) $meRec[$meK] = $meOldRec[$meK];   /* ★ (2026-12-13 00:49, 565차) grp: 수동 묶음 */   // ★ (2026-12-12 23:25, 562차 시험 재현) 직접 고른 AniList·MetaTube 도 옮김 — 없으면 [저장] 한 번에 고정이 풀림
+            $meEmpty = !$meRec['f'] && empty($meRec['ft']) /* 676차 */ && empty($meRec['poster']) && empty($meRec['backdrop']) && !isset($meRec['stills']) && !isset($meRec['cast']) && !isset($meRec['net']) && !isset($meRec['pin']) && !isset($meRec['pin_an']) && !isset($meRec['pin_mt']) && !isset($meRec['grp']) /* ★ (2026-12-13 00:49, 565차) */ /* ★ (2026-12-12 23:18, 562차 — 없으면 [저장]이 직접 고른 AniList·MetaTube 를 지움) */ && !isset($meRec['noset']);   // ★ (2026-12-11 14:41, 527차) noset 도
             if (!$meRec['f']) unset($meRec['f']);
             if (!MediaLibrary::putEdit($meLibId, $meKey, $meEmpty ? null : $meRec)) { $result = ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')]; break; }
             $result = ['success' => true, 'cleared' => $meEmpty];

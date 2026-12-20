@@ -416,8 +416,43 @@ class MusicNet {
         }
         fclose($lh);
     }
+    // ★ (2026-12-20 11:27, 695차 펜닐 요청 '알아서 안전하게' · 서버 기록 media_2026-12-20.log·bgfill_mu_s0.json)
+    //   기록: MusicBrainz 가 거의 모든 요청에 503(요청이 많음 — 잠깐 뒤에)을 줌 → 접속 실패는 10분 뒤 다시 묻는 규칙(ERR_TTL)이라 자동 확인이 10분마다 음악 받기를
+    //   새로 시작(56번째 회차 · 16개 물어 0개 받음)하며 같은 거절을 되풀이. → MusicBrainz 가 503·429 를 연달아 3번 주면 '쉬어 가기' — 그동안 MusicBrainz 에는 묻지 않고
+    //   (접속 실패로 바로 돌려줌), 쉬는 시간은 30분 → 1시간 → 2시간 → 6시간(그 뒤로 6시간). 한 번이라도 200 을 받으면 셈·단계를 처음으로.
+    //   상태: media_meta/mb_hold.json {n: 연달은 거절 수, step: 다음 쉬는 단계, until: 쉬는 끝 시각}. Deezer·LRCLIB 는 상관없음
+    const MB_HOLD = [1800, 3600, 7200, 21600];
+    private static function mbHoldFile(): string { return self::metaDir() . '/mb_hold.json'; }
+    private static function mbHoldRead(): array { $f = self::mbHoldFile(); $j = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null; return is_array($j) ? $j : []; }
+    /** 쉬는 중이면 끝나는 시각(유닉스 초), 아니면 0 */
+    public static function mbHeld(): int { $h = self::mbHoldRead(); $u = (int)($h['until'] ?? 0); return $u > time() ? $u : 0; }
+    private static function mbHoldNote(bool $ok): void {
+        $dir = self::metaDir();
+        if (!is_dir($dir)) @mkdir($dir, 0755, true);
+        $lh = @fopen($dir . '/mb_hold.lock', 'c');
+        if (!$lh || !flock($lh, LOCK_EX)) { if ($lh) fclose($lh); return; }
+        $h = self::mbHoldRead();
+        if ($ok) {
+            if (!empty($h['n']) || !empty($h['step']) || !empty($h['until'])) @file_put_contents(self::mbHoldFile(), json_encode(['n' => 0, 'step' => 0, 'until' => 0]), LOCK_EX);   // 처음으로(바뀔 때만 씀)
+        } else {
+            $n = (int)($h['n'] ?? 0) + 1;
+            $step = (int)($h['step'] ?? 0);
+            $until = (int)($h['until'] ?? 0);
+            if ($n >= 3 && $until <= time()) {
+                $sec = self::MB_HOLD[min($step, count(self::MB_HOLD) - 1)];
+                $until = time() + $sec;
+                $step = min($step + 1, count(self::MB_HOLD) - 1);
+                $n = 0;
+                self::log('MusicBrainz 가 요청을 거절함(연달아 3번) — ' . intdiv($sec, 60) . '분 쉬고 ' . date('H:i', $until) . ' 에 다시');
+            }
+            @file_put_contents(self::mbHoldFile(), json_encode(['n' => $n, 'step' => $step, 'until' => $until]), LOCK_EX);
+        }
+        flock($lh, LOCK_UN);
+        fclose($lh);
+    }
     /** GET JSON — 실패면 null, $err 에 접속 실패·서버 오류·요청 한도 여부 */
     private static function getJson(string $url, bool &$err, bool $mb = false): ?array {
+        if ($mb && self::mbHeld()) { $err = true; return null; }   // ★ (2026-12-20 11:27, 695차 펜닐 요청 '알아서 안전하게' · 서버 기록 media_2026-12-20.log·bgfill_mu_s0.json) 쉬는 중 — 묻지 않음(접속 실패로 — 기록은 쉬는 끝 뒤에 다시 물을 수 있게 됨)
         if ($mb) self::mbWait();
         $ch = curl_init($url);
         curl_setopt_array($ch, [
@@ -428,7 +463,10 @@ class MusicNet {
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $cerr = curl_errno($ch);
+        if (class_exists('MediaNet')) MediaNet::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
         curl_close($ch);
+        if ($mb && ($code === 503 || $code === 429)) self::mbHoldNote(false);   // ★ (2026-12-20 11:27, 695차 펜닐 요청 '알아서 안전하게' · 서버 기록 media_2026-12-20.log·bgfill_mu_s0.json) 거절 셈
+        elseif ($mb && $code === 200) self::mbHoldNote(true);
         if ($cerr || $body === false || $code === 0 || $code >= 500 || $code === 429 || $code === 503 || $code === 403) {
             $err = true;
             self::log('접속 실패 ' . preg_replace('~^https?://([^/]+).*$~', '$1', $url) . ' HTTP ' . $code . ' curl ' . $cerr);
@@ -671,6 +709,7 @@ class MusicNet {
             $body = curl_exec($ch);
             $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $cerr = curl_errno($ch);
+            if (class_exists('MediaNet')) MediaNet::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
             curl_close($ch);
             if ($cerr) {
                 self::log('연결 시험 실패 ' . preg_replace('~^https?://([^/]+).*$~', '$1', $url) . ' HTTP ' . $code . ' curl ' . $cerr);
@@ -683,6 +722,7 @@ class MusicNet {
                 self::log('연결 시험 응답 이상 ' . preg_replace('~^https?://([^/]+).*$~', '$1', $url) . ' HTTP ' . $code);
                 return [false, __('mu_net_t_http', '응답 이상') . ' (HTTP ' . $code . ')'];
             }
+            if (class_exists('MediaNet')) MediaNet::sslClear();   // ★ (2026-12-18 10:40, 653차) 보안 연결이 됨 — 인증서 경고 지움
             return [true, ''];
         };
         $json = function (int $code, string $body, string $need): bool { if ($code !== 200) return false; $j = json_decode($body, true); return is_array($j) && ($need === '' || isset($j[$need])); };

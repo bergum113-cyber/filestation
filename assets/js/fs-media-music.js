@@ -76,7 +76,10 @@
             + '<span class="mu-ph">' + mi('note') + '</span></span>';
     }
     document.addEventListener('load', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mu) { const p = t.closest('.mu-cover'); if (p) p.classList.add('has-img'); } }, true);
-    document.addEventListener('error', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mu) { if (t.dataset.fb) { const f = t.dataset.fb; delete t.dataset.fb; if (t.dataset.fb2) { t.dataset.fb = t.dataset.fb2; delete t.dataset.fb2; } t.src = f; } else t.remove(); } }, true);   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 다음 대안(fb2 — 인터넷 그림)까지   // ★ (2026-12-07 23:12, 437차 펜닐 제보) 곡 그림이 없으면 폴더 그림으로
+    // ★ (2026-12-20 03:04, 694차 재현 — 사진·그림 썸네일에도 차례 제한을 넣으며, 사진 화면 타일·음악 표지 썸네일도 '바쁨(503)'이면 다시 받게) 썸네일이 바쁨(503)이면 먼저 다시 받기(fs-media.js MXThumbRetry) — 안 되면 아래 종전 처리(다음 대안 → 빼기)를 그대로 부름
+    const muImgFail = (t) => { if (t.dataset.fb) { const f = t.dataset.fb; delete t.dataset.fb; if (t.dataset.fb2) { t.dataset.fb = t.dataset.fb2; delete t.dataset.fb2; } t.src = f; } else t.remove(); };
+    document.addEventListener('error', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mu && window.MXThumbRetry && window.MXThumbRetry(t, () => muImgFail(t))) return; }, true);
+    document.addEventListener('error', (e) => { const t = e.target; if (t && t.tagName === 'IMG' && t.dataset.mu && !t.dataset.rtw) { if (t.dataset.fb) { const f = t.dataset.fb; delete t.dataset.fb; if (t.dataset.fb2) { t.dataset.fb = t.dataset.fb2; delete t.dataset.fb2; } t.src = f; } else t.remove(); } }, true);   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 다음 대안(fb2 — 인터넷 그림)까지   // ★ (2026-12-07 23:12, 437차 펜닐 제보) 곡 그림이 없으면 폴더 그림으로
 
     function albumCard(lib, sid, al) {
         return '<div class="mx-card mu-card"><a class="mu-cardlink" href="#/album/' + lib.id + '/' + encodeURIComponent(al.key) + '">' + coverHtml(sid, al)
@@ -182,7 +185,72 @@
             lb.textContent = C.T(k);
             box.hidden = !list.length;
         };
+        // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게')
+        //   찾기 칸에 글이 있으면(탭과 상관없이) 볼 수 있는 음악 라이브러리 모두에서 찾아 [아티스트] → [노래] → 이 라이브러리 앨범 → 다른 라이브러리 앨범 차례로(서버 media_find mu=1).
+        //   노래를 누르면 찾은 노래 목록에서 그 곡부터 재생. 위 [찾은 앨범 재생]은 이 라이브러리에서 찾은 앨범. 같은 글로 1분 안에 돌아오면 받아 둔 결과로 바로
+        let fseq = 0;
+        const findHtml = (r, q) => {
+            const ql = q.toLowerCase(), its = r.items || [], byLib = {}, alOf = {};
+            const multi = (r.libs || []).filter((l) => l.n > 0 || (r.songs || []).some((x) => String(x._lib) === String(l.id))).length > 1;
+            (r.libs || []).forEach((l) => { byLib[l.id] = l; });
+            its.forEach((al) => { alOf[al._lib + '|' + al.key] = al; });
+            const arts = [], amap = new Map();
+            its.forEach((al) => {
+                if (al.various || !al.artist || !String(al.artist).toLowerCase().includes(ql)) return;
+                const k = al._lib + '|' + artistKey(al.artist);
+                if (!amap.has(k)) { const a = { name: al.artist, albums: [], tracks: 0, size: 0, _lib: al._lib, _sid: al._sid }; amap.set(k, a); arts.push(a); }
+                const a = amap.get(k); a.albums.push(al); a.tracks += al.tracks_n || 0;
+            });
+            st.fsongs = [];
+            const rows = [];
+            (r.songs || []).forEach((x) => {
+                const al = alOf[x._lib + '|' + x.key], l = byLib[x._lib];
+                if (!al || !l) return;
+                const i = st.fsongs.length;
+                st.fsongs.push(trackObj({ id: l.id }, l.storage_id, al, x.t));
+                const sub = [x.t.artist || al.artist, x.t.al || al.title].concat(multi ? [l.name] : []).filter(Boolean).join(' · ');
+                rows.push('<div class="mu-tr mu-fsong" role="row" tabindex="0" data-fs="' + i + '"' + (i >= 10 ? ' hidden' : '') + '><span class="mu-no" role="cell"><span>' + (i + 1) + '</span>' + mi('play', 'mu-noplay') + '</span>'
+                    + '<span class="mu-tt" role="cell"><b>' + C.esc(x.t.title || C.baseName(x.t.path)) + '</b><span>' + C.esc(sub) + '</span></span></div>');
+            });
+            let h = '';
+            if (arts.length) h += '<section class="mx-fsec"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">' + C.esc(C.T('mu_find_artists', { n: arts.length })) + '</h2></div></div><div class="mx-grid mu-grid">'
+                + arts.map((a) => artistCard({ id: a._lib }, a._sid, a)).join('') + '</div></section>';
+            if (rows.length) h += '<section class="mx-fsec"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">' + C.esc(C.T('mu_find_songs', { n: Number(r.songs_n || 0).toLocaleString() })) + '</h2></div></div><div class="mu-tracks mu-fsongs" role="table">' + rows.join('') + '</div>'
+                + (rows.length > 10 ? '<button type="button" class="mx-btn mu-fsall" data-fsall>' + C.esc(C.T('mu_find_songs_all', { n: rows.length })) + '</button>' : '')
+                + (rows.length < Number(r.songs_n || 0) ? '<div class="mx-note">' + C.esc(C.T('mu_find_songs_cut', { n: rows.length })) + '</div>' : '') + '</section>';
+            (r.libs || []).forEach((l) => {
+                const la = its.filter((al) => String(al._lib) === String(l.id));
+                if (!la.length) return;
+                h += '<section class="mx-fsec"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">' + C.esc((String(l.id) === String(id) ? C.T('mx_find_here') + ' · ' : '') + l.name) + '</h2><span class="mx-relnote">' + C.esc(C.T('mu_albums_n', { n: l.n })) + '</span></div></div>'
+                    + '<div class="mx-grid mu-grid">' + la.map((al) => albumCard({ id: l.id }, l.storage_id, al)).join('') + '</div></section>';
+            });
+            if (its.length < Number(r.n || 0)) h += '<div class="mx-note">' + C.esc(C.T('mu_find_more', { n: its.length.toLocaleString() })) + '</div>';
+            return h ? '<div class="mx-find">' + h + '</div>' : '<div class="mx-msg" style="flex:1">' + C.esc(C.T('mx_no_result')) + '</div>';
+        };
+        const findRender = () => {
+            const q = st.q.trim(), my = ++fseq;
+            $('#mx-sort').hidden = true;
+            const mo = $('#mx-more'); if (mo) mo.hidden = true;
+            const show = (r) => {
+                list = [];
+                if (!r || !r.success) { body.innerHTML = '<div class="mx-msg" style="flex:1">' + C.esc((r && r.error) || C.T('mx_load_fail')) + '</div>'; labelPlay(); return; }
+                list = (r.items || []).filter((al) => String(al._lib) === String(id));
+                $('#mx-count').textContent = C.T('mu_find_count', { a: Number(r.n || 0).toLocaleString(), s: Number(r.songs_n || 0).toLocaleString() });
+                body.innerHTML = findHtml(r, q);
+                labelPlay();
+            };
+            const fc = C.S.muFind;
+            if (fc && fc.lib === String(id) && fc.q === q && Date.now() - fc.at < 60000) { show(fc.r); return; }
+            body.innerHTML = '<div class="mx-loading"><div class="mx-spin"></div></div>';
+            C.api('media_find', { lib: id, q, mu: 1 }).then((r) => {
+                if (my !== fseq || st.q.trim() !== q || !main.contains(body)) return;
+                if (r && r.success) C.S.muFind = { lib: String(id), q, r, at: Date.now() };
+                show(r);
+            }).catch(() => { if (my === fseq && st.q.trim() === q) show(null); });
+        };
         const render = (keep) => {
+            if (st.q.trim()) { findRender(); return; }
+            ++fseq;
             list = filtered();
             const want = keep ? st.shown : 0;
             st.shown = 0;
@@ -204,6 +272,7 @@
         };
         // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가') 보이는 앨범 → 곡(서버 media_tracks, 곡 3000개까지). 섞기는 앨범 순서도 먼저 섞어 보내 3000곡을 넘는 라이브러리도 고르게
         const libAlbums = () => {
+            if (st.q.trim()) return list;   // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게') 찾는 중엔 이 라이브러리에서 찾은 앨범
             if (st.tab === 'artists') { const out = []; list.forEach((ar) => ar.albums.forEach((al) => out.push(al))); return out; }
             if (st.tab === 'folders') { const f = st.fdir || ''; return list.filter((al) => { const p = al.path || ''; return !f || p === f || p.indexOf(f + '/') === 0; }).sort((x, y) => C.cmpText(x.path || '', y.path || '')); }
             return list;
@@ -230,6 +299,10 @@
         main.onclick = (e) => {
             const lp = e.target.closest('[data-mu-libplay]');   // ★ (2026-12-15 09:57, 604차 펜닐 요청 '음악 화면에서 폴더·라이브러리 전체 곡 재생 기능 추가')
             if (lp) { if (!lp.disabled) libPlay(lp.dataset.muLibplay === 'shuffle'); return; }
+            const fs = e.target.closest('[data-fs]');   // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게') 찾은 노래 — 그 곡부터 찾은 노래 목록 재생 · [모두 보기]
+            if (fs && st.fsongs && st.fsongs.length) { P.playList(st.fsongs, Number(fs.dataset.fs) || 0, {}); return; }
+            const fa = e.target.closest('[data-fsall]');
+            if (fa) { body.querySelectorAll('.mu-fsong[hidden]').forEach((x) => { x.hidden = false; }); fa.remove(); return; }
             const fd = e.target.closest('[data-fdir]');   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 들어가기·위치 줄
             if (fd) { st.fdir = fd.dataset.fdir; render(); const tl = $('.mx-tools'); if (tl && tl.getBoundingClientRect().top < 0) tl.scrollIntoView({ block: 'start' }); return; }
             const tb = e.target.closest('[data-tab]');
@@ -249,9 +322,11 @@
                 if (r.keys && r.keys.length) render();
             } catch (e) { /* 곡 검색이 안 되면 앨범 검색만 */ }
         };
-        $('#mx-q').oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; render(); trackSearch(); }, 250); };
+        // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게') 곡 찾기도 전체 찾기(media_find mu=1)가 함께 하므로 trackSearch(이 라이브러리 media_search)는 부르지 않음 — 종전: render(); trackSearch();
+        $('#mx-q').oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; render(); }, 250); };
+        main.onkeydown = (e) => { const row = e.target.closest && e.target.closest('[data-fs]'); if (row && e.key === 'Enter') { e.preventDefault(); row.click(); } };   // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게') 노래 줄 Enter
         const back = C.S.scroll['lib' + id];
-        if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => window.scrollTo(0, back.y)); trackSearch(); }
+        if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => window.scrollTo(0, back.y)); /* ★ (687차) 종전: trackSearch(); — 찾기 화면이 곡까지 찾음 */ }
         else render();
         C.S.leaveLib = () => { C.S.scroll['lib' + id] = { y: window.scrollY, shown: st.shown, q: st.q, fdir: st.fdir }; };   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 보기 자리도
     }
@@ -715,6 +790,57 @@
         a.addEventListener('pause', () => mmLog('pause'));
         a.addEventListener('ended', () => mmLog('ended'));
         a.addEventListener('loadstart', () => mmLog('trk'));
+        // ★ (2026-12-17 08:16, 644차 펜닐 제보·사진 '잠금화면이 10초 뒤로·앞으로 대신 이전·다음 곡(◀◀▶▶)으로 바뀌고 끌기가 간헐적으로 안 됨') 탐색기 재생기(app.js 644차)와 같은 우회 —
+        //   WebKit 버그(326021): 곡 길이를 알아 '끌기 가능'으로 바뀌어도 단추 목록이 그대로면 잠금화면 단추를 다시 계산하지 않아 끌기·10초가 빠진 채 남음.
+        //   곡이 재생되기 시작하고 0.8초·3초 뒤(곡 길이를 안 뒤) 잠금화면에 안 보이는 '정지(stop)' 단추를 넣거나 빼 단추 목록을 실제로 바꿈. '정지'가 들어오면 일시정지. 기록 mm_kick
+        {
+            const K = { key: null, at: 0, n: 0, on: false };
+            const stopFn = mmWrap('stop', () => { if (!P.audio.paused) P.audio.pause(); });
+            const kick = (n) => {
+                try {
+                    if (!('mediaSession' in navigator)) return;
+                    bindMediaSession();   // ★ (2026-12-17 16:17, 647차 펜닐 제보 '계속 잠김화면 플레이어 단추가 이상 — 잠금화면·제어 센터 둘 다, 곡 바꾸려면 잠금 풀고 웹하드 들어가야 함' · 12-17 16:10 로그) 넣고 빼기 전에 7단추를 먼저 다시 등록
+                    const on = !K.on;
+                    navigator.mediaSession.setActionHandler('stop', on ? stopFn : null);
+                    K.on = on;
+                    mmLog('kick', { k: n, stop: on });
+                } catch (e) { try { mmLog('kick', { k: n, err: (e && e.name) || 'error' }); } catch (e2) {} }
+            };
+            a.addEventListener('playing', () => {
+                const key = P.pos + '|' + (a.currentSrc || a.src || '');
+                if (K.key !== key) { K.key = key; K.at = Date.now(); K.n = 0; }
+            });
+            a.addEventListener('loadstart', () => { K.key = null; });   // ★ (2026-12-17 15:21, 645차 644 재검토 재현) 같은 곡을 다시 불러오면(같은 곡 다시 재생·곡 1개 전체 반복) 키가 같아 우회가 빠졌음 — 새로 불러올 때만 오는 loadstart 에 키를 비움. 멈춤→재생에는 안 옴
+            a.addEventListener('timeupdate', () => {
+                if (!K.at || K.n >= 2 || a.paused) return;
+                if (!(isFinite(a.duration) && a.duration > 0)) return;
+                const el = Date.now() - K.at;
+                if ((K.n === 0 && el >= 800) || (K.n === 1 && el >= 3000)) { K.n++; kick(K.n); }
+            });
+            // ★ (2026-12-17 15:49, 646차 펜닐 관찰 '처음 재생하면 스크롤바 비활성·다음 곡 단추 — 일시정지나 다음 곡 하면 새로 그려짐') 처음 재생은 넣고 빼기가 화면 켜진 동안 끝나 잠근 뒤엔 단추 목록이 안 바뀜
+            //   → 재생 중 화면이 꺼지면 0.5초 뒤 한 번 더(꺼질 때마다 1번, 곡 길이를 알 때만). 꺼진 동안에도 오는 timeupdate 로 잼. 기록 mm_kick k:'h'
+            const H = { seen: false, at: 0 };
+            a.addEventListener('timeupdate', () => {
+                if (document.visibilityState !== 'hidden') { H.seen = false; H.at = 0; return; }
+                if (!H.seen) { H.seen = true; H.at = Date.now(); }
+                if (!H.at || a.paused || Date.now() - H.at < 500) return;
+                if (!(isFinite(a.duration) && a.duration > 0)) return;
+                H.at = 0;
+                kick('h');
+            });
+            // ★ (2026-12-17 16:17, 647차 펜닐 제보 '계속 잠김화면 플레이어 단추가 이상 — 잠금화면·제어 센터 둘 다, 곡 바꾸려면 잠금 풀고 웹하드 들어가야 함' · 12-17 16:10 로그)
+            //   iOS(WebKit)는 '지금 재생 중'이 되기 전에 등록한 잠금화면 단추를 버리고 재생 세션이 새로 시작될 때도 다시 버림(다른 프로젝트들 확인 — app.js 647차 주석 참고).
+            //   이 화면은 재생기를 만들 때(재생 전) 한 번만 등록했음 → 재생이 시작될 때마다 7단추를 다시 등록. 기록 mm_rereg
+            a.addEventListener('playing', () => { try { if ('mediaSession' in navigator) { bindMediaSession(); mmLog('rereg', { why: 'playing' }); } } catch (e) {} });
+            // ★ (2026-12-17 17:18, 648차 펜닐 제보 '작동이 아직도 마음대로 — 웹하드에서 재생 걸고 다른 탭(다른 사이트)으로 간 뒤 잠금' · 12-17 17:12~17:15 로그)
+            //   같은 단추를 다시 등록만 해서는 안 바뀌고 단추 목록이 실제로 바뀌어야 다시 그려짐(app.js 648차 주석의 로그 대조) → 재생이 시작될 때마다 0.8초·3초 넣고 빼기를 다시, 8초에 한 번 더. 기록 mm_kick k 1·2·3
+            a.addEventListener('playing', () => { K.at = Date.now(); K.n = 0; });
+            a.addEventListener('timeupdate', () => {
+                if (!K.at || K.n !== 2 || a.paused) return;
+                if (!(isFinite(a.duration) && a.duration > 0)) return;
+                if (Date.now() - K.at >= 8000) { K.n = 3; kick(3); }
+            });
+        }
         document.addEventListener('visibilitychange', () => { mmLog('vis'); if (document.hidden) mmFlush(true); });
         window.addEventListener('pagehide', () => mmFlush(true));
         // ★ (2026-12-15 11:16, 607차 펜닐 요청 '음악 — 이어서 재생, 다른 플레이어(Subsonic·Plex·젤리핀 등) 보고 개선' · 알아서) 이어 듣기 — 재생 위치를 5초마다·멈출 때·페이지를 떠날 때 이 기기에 적고, 다시 열면 지난 대기열을 그 곡·위치에서 멈춘 채 막대에 올림
@@ -1445,7 +1571,10 @@
         // 곡 안 그림이 없는 곡(서버 204·오류)은 칸을 뺌 — 고를 수 있는 것만
         body.querySelectorAll('img[data-art-img]').forEach((im) => {
             const drop = () => { const b = im.closest('.mu-arttile'); if (b && !b.classList.contains('on')) b.remove(); else im.remove(); };
-            im.addEventListener('error', drop);
+            // ★ (2026-12-20 12:35, 696차 재점검 재현 — 694차 그림 썸네일 차례 제한으로 생긴 503)
+            //   서버가 바빠 그림 썸네일이 503 이면 칸을 바로 빼지 않고 다시 받기(fs-media.js MXThumbRetry) — 안 되면 종전처럼 뺌.
+            //   재현(첫 2번 503 흉내): 그림 파일 3칸이 모두 빠짐(흉내 없으면 3칸). 종전: im.addEventListener('error', drop);
+            im.addEventListener('error', () => { if (window.MXThumbRetry && window.MXThumbRetry(im, drop)) return; drop(); });
             im.addEventListener('load', () => { if (!im.naturalWidth) drop(); });
         });
         body.onclick = async (e) => {

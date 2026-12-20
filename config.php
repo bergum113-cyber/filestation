@@ -4,7 +4,7 @@
  * 시놀로지 파일스테이션 대체용 셀프호스팅 파일 관리 시스템
  *
  * @author   펜닐 (Pennil)
- * @version  5.9.9
+ * @version  5.9.10
  * @license  All rights reserved
  */
 
@@ -13,7 +13,7 @@
 // ini_set('error_log', __DIR__ . '/data/php_error.log');
 
 // 버전 (수정 시 상단 @version 주석도 함께 업데이트할 것!)
-define('APP_VERSION', '5.9.9');
+define('APP_VERSION', '5.9.10');
 
 // 압축 해제/목록 디버그 로그 스위치 (진단 시에만 true)
 // true로 바꾸면 <DATA_PATH>/extract_debug.log 에 압축 처리 과정이 기록됨.
@@ -787,3 +787,7 @@ function decryptStorageConfig($data): array {
 
 // ===== 버전 마이그레이션 =====
 // api.php에서 실행됨 (Storage/JsonDB 초기화 이후)
+
+// ★ (2026-12-18 08:33, 650차 펜닐 요청 '인터넷 정보 받기 — 자동으로 다 되었으면' · 펜닐 결정: 서버가 알아서 · 30분마다)
+//   화면을 열지 않아도 서버가 30분마다 미디어 자동 다시 읽기·인터넷 정보 받기(api/MediaAuto.php) — 때가 아니면 파일 수정 시각 하나만 봄. 실패해도 이 요청에는 영향 없음
+if (PHP_SAPI !== 'cli' && !defined('MEDIA_AUTO_RUN')) { try { MediaAuto::poke(); } catch (\Throwable $e) {} }

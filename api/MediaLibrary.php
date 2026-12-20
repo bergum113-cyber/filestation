@@ -83,10 +83,14 @@ class MediaLibrary {
         $out['refresh'] = $pick('refresh', 30, self::REFRESH_CHOICES);
         if ($sec === 'music') $out['group'] = $pick('group', 'auto', ['auto', 'tag']);
         if ($sec !== 'photo') $out['bg'] = in_array($raw['bg'] ?? '', ['top', 'full', 'fill'], true) ? (string)$raw['bg'] : 'top';
+        if ($sec === 'video') foreach (self::BG_ADJ as $bk => [$bmin, $bmax]) $out[$bk] = (is_int($raw[$bk] ?? null) && $raw[$bk] >= $bmin && $raw[$bk] <= $bmax && $raw[$bk] % 5 === 0) ? $raw[$bk] : null;   // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 — 연결 배경이 없으면 표지로 만든 배경이 흐릿한 블러 · 밝기·선명도·흐림을 % 로 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만) bg_op 밝기 % · bg_bl 흐림 % — null = 기본(종전 모양 그대로)
         if ($sec !== 'photo') foreach (self::homeChoices($sec) as $hk => [$hdef, $hok]) $out[$hk] = in_array($raw[$hk] ?? null, $hok, true) ? $raw[$hk] : $hdef;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 홈 줄 개수·새로 추가 날짜 기준   // ★ (2026-12-14 07:09, 584차 펜닐 요청 '미디어·음악 상세 배경이 위쪽만 있는데, 지금 상태와 전체로 바꿀 수 있는 설정 추가') 상세 배경 — top: 위쪽만(종전) · full: 화면 전체
         return $this->secMemo[$sec] = $out;
     }
     private $secMemo = [];
+    /** ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 — 연결 배경이 없으면 표지로 만든 배경이 흐릿한 블러 · 밝기·선명도·흐림을 % 로 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만)
+     *   미디어 상세 배경 조정 — [최소, 최대] (5 단위). bg_op: 밝기(그림 불투명도 %) · bg_bl: 흐림(100% = 종전 표지 배경 흐림 24px). 값이 없으면(null) 기본 = 종전 그대로(진짜 배경 35%·선명, 표지로 만든 배경 40%·24px) */
+    const BG_ADJ = ['bg_op' => [10, 100], 'bg_bl' => [0, 100], 'bg_dk' => [0, 100]];   // ★ (2026-12-18 23:50, 664차 펜닐 요청 '이어 붙이기·꽉 채움은 상세 배경 조정에서 가장 밝고 쨍함 ~ 어두운 막(위 15%→가운데 55%→아래 80%)까지 간단하면서 조정 가능하게 · 위쪽만은 제외') bg_dk: 어두운 막(이어 붙이기·꽉 채움 — 0% 없음 · 100% 종전 꽉 채움 막). 없으면(null) 종전(이어 붙이기 없음 · 꽉 채움 100%)
     /** ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')
      *   홈 화면 설정 — [기본값, 고를 수 있는 값]. h_cont: 이어 보기(미디어) · h_recent: 최근 들은 앨범(음악) · h_new: 새로 추가 · h_pick: 골라 보기·오늘의 앨범(줄마다 개수)
      *   new_by: 새로 추가 날짜 기준 — added: 들어온 날(수정한 날짜·만든 날짜 중 늦은 쪽) · mtime: 수정한 날짜(598차까지). 라이브러리 목록의 '추가한 날짜' 정렬·표시도 같이 */
@@ -123,6 +127,13 @@ class MediaLibrary {
             $b = (string)$in['bg'];
             if (!in_array($b, ['top', 'full', 'fill'], true)) return ['success' => false, 'error' => __('media_err_bg', '상세 배경 값이 올바르지 않습니다.')];
             $new['bg'] = $b;
+        }
+        if ($sec === 'video') foreach (self::BG_ADJ as $bk => [$bmin, $bmax]) {   // ★ (2026-12-18 00:27, 649차 펜닐 요청 '미디어 상세 배경 — 연결 배경이 없으면 표지로 만든 배경이 흐릿한 블러 · 밝기·선명도·흐림을 % 로 조정' · 펜닐 결정: 공통 설정 안 [상세 배경 ›] · 흐림은 모든 배경 · 밝기 하나 · 미디어만)
+            if (!array_key_exists($bk, $in)) continue;
+            $bv = $in[$bk];
+            if ($bv === null || $bv === '') { $new[$bk] = null; continue; }   // 기본값으로
+            if (!is_numeric($bv) || (int)$bv != $bv || (int)$bv < $bmin || (int)$bv > $bmax || (int)$bv % 5 !== 0) return ['success' => false, 'error' => __('media_err_bgadj', '상세 배경 밝기·흐림 값이 올바르지 않습니다.')];
+            $new[$bk] = (int)$bv;
         }
         if ($sec !== 'photo') foreach (self::homeChoices($sec) as $hk => [$hdef, $hok]) {   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') 홈 화면 설정 — 고를 수 있는 값만
             if (!array_key_exists($hk, $in)) continue;
@@ -526,7 +537,7 @@ class MediaLibrary {
         if (!is_array($d) || ($d['sig'] ?? '') !== $sig || !isset($d['items']) || !is_array($d['items'])) return 2;
         $c = $d;
         if (($lib['type'] ?? '') === 'music' && (int)($d['mtv'] ?? 0) < 3) return 1;   // ★ (2026-12-08 14:48, 476차 재검토) 3 판   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 옛 음악 목록(곡마다 태그 없음) — 지금 것을 바로 쓰고 뒤에서 한 번 다시 읽음(곡 태그는 태그 캐시에 있어 빠름)
-        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true) && (int)($d['mvv'] ?? 0) < 10) return 1;
+        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true) && (int)($d['mvv'] ?? 0) < 12) return 1;   /* ★ (2026-12-19 10:40, 675차) 판 12 */   // ★ (2026-12-19 10:28, 674차) 판 11: 0으로 시작하는 번호 시리즈의 10화 이후도 회차(markTplEp) — 옛 목록은 다시 읽음
         if (($lib['type'] ?? '') !== 'photo' && empty($d['adv'])) return 1;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날') '들어온 날'(added)을 넣기 전에 읽은 목록은 한 번 다시 읽음(그동안은 옛 목록 — 수정한 날짜로)   // ★ (2026-12-13 13:29, 579차 577·578차 재점검 재현 — 업그레이드 뒤 이미 읽어 둔 목록(판 9)은 다시 읽기 주기(30분·끔이면 계속)까지 옛 제목('IMG 1234'·'20 50 01 1 …')을 그대로 보여 줌) 판 10 전 목록은 한 번 다시 읽음(그동안은 옛 목록을 보여 주고 뒤에서 읽음 — 음악 mtv 와 같은 방식)
         $age = time() - (int)@filemtime($f);
         $ttl = (int)$this->libSetting($lib, 'refresh') * 60;   // ★ (2026-12-07 23:42, 444차 펜닐 요청) 주기(0 = 끔) — ★ (2026-12-08 07:56, 458차) 라이브러리마다 → 화면 공통 설정
@@ -586,7 +597,7 @@ class MediaLibrary {
         $tW = microtime(true);
         $c['sig'] = $sig;
         if (($lib['type'] ?? '') === 'music') $c['mtv'] = 3;   // ★ (2026-12-08 14:48, 476차 재검토) 3: 곡 태그는 앨범과 다를 때만   // ★ (2026-12-08 14:28, 472차 펜닐 요청) 음악 목록 판 — 2: 곡마다 태그(al·yr·gn) 있음
-        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true)) $c['mvv'] = 10;
+        if (in_array(($lib['type'] ?? ''), ['movie', 'home'], true)) $c['mvv'] = 12;   /* ★ (2026-12-19 10:40, 675차) 11 → 12 */   // ★ (2026-12-19 10:28, 674차) 10 → 11
         if (($lib['type'] ?? '') !== 'photo') $c['adv'] = 1;   // ★ (2026-12-15 01:55, 599차 펜닐 요청 '미디어 이어보기/새로추가/골라보기 · 음악 최근 들은 앨범/새로추가/오늘의 앨범 — 기준 날짜·개수를 라이브러리 공통 설정에서 조정' · 펜닐 결정: 공통 설정 안 [홈 화면 ›], 날짜 기준은 둘 다 고르게·기본 '들어온 날')   // ★ (2026-12-13 13:29, 579차 577·578차 재점검 재현 — 업그레이드 뒤 이미 읽어 둔 목록(판 9)은 다시 읽기 주기(30분·끔이면 계속)까지 옛 제목('IMG 1234'·'20 50 01 1 …')을 그대로 보여 줌) 10: 577·578차 제목(괄호 이름·날짜 폴더·파일 이름 그대로 njt)   // ★ (2026-12-13 10:33, 571차) 9: 앞 꼬리표 여러 개·빈 괄호·'(DVD)' — 568~570차 목록은 읽을 때 제목 다듬음   // ★ (2026-12-13 02:01, 568차) 8: '#1'·'＃2'·前編/後編 형제 회차 — 567차 목록(판 7)은 읽을 때 다시 표시   // ★ (2026-12-12 23:31, 562차 시험 재현) 7: 품번 꼴(ABC-001)은 형제 회차 아님 — 561차 목록(판 6)은 읽을 때 다시 표시   // ★ (2026-12-12 22:42, 561차 펜닐 제보·화면 '애니 쪽은 안 묶임') 6: 같은 폴더 형제 파일 회차 표시(ept·epo)   // ★ (2026-12-12 21:51, 559차 펜닐 제보·화면 'Band.of.Brothers.2001.Part.1.Currahee… 가 The Best of Ringo Starr & His All-Starr Band So Far… 로') 5: 'Part N' 회차 표시(epp)   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네 — TMDB 영화 06(1994)') 4: 숫자 이름 회차 표시(epn)   // ★ (2026-12-12 12:22, 549차 펜닐 제보·화면 '목록은 맞게 되었는데 상세가 제대로 안 바뀜 — 앤트맨과 와스프 퀀텀매니아 · 이런 것들이 많은 듯') 3: 광고 파일 표시는 품번 폴더에만   // ★ (2026-12-12 00:19, 541차) 영화 목록 판 — 1: 품번 폴더 안 광고 파일 표시(nofold) · ★ (2026-12-12 01:12, 544차 펜닐 제보·화면 '제대로 안 됨 — 상세를 새로고침해도 광고 파일(18+游戏大全…)을 바라봄') 2: 544차 품번 읽기(괄호 속 방송·화질 표시 뺌)로 표시 — 낮으면 읽을 때 다시 붙임
         $dir = dirname($f);
         if (!is_dir($dir)) @mkdir($dir, 0755, true);
@@ -1134,7 +1145,7 @@ class MediaLibrary {
      *  숫자는 회차처럼 보일 때만: 0 으로 시작하는 2자리 이상('01')이거나, 바로 앞이 '-'('.-1')이거나, 바로 뒤가 '-'('1 - 방영중')·'화·회·話·集'('1화'·'1 UC화').
      *  그래서 '해리포터 1·2·3'·'존 윅 2·3·4' 같은 영화 이어 보기 이름은 그대로(영화), 연도(1900~2099)·5자리 이상·숫자 앞에 글자가 없는 이름도 빼고, 번호가 겹치면 표시 없음 */
     private static function markTplEp(array &$items, array $idx): void {
-        $tpl = [];
+        $tpl = []; $loose = []; $pad = []; $brk = [];   // ★ (2026-12-19 10:25, 674차) $loose: 회차처럼 안 보이는 2~3자리 번호 · $pad: 0으로 시작하는 번호의 자릿수
         foreach ($idx as $i) {
             $b = self::baseOf(basename((string)$items[$i]['path']));
             if (!preg_match_all('/\d+/', $b, $mm, PREG_OFFSET_CAPTURE)) continue;
@@ -1145,9 +1156,32 @@ class MediaLibrary {
                 $pre = substr($b, 0, $off); $post = substr($b, $off + $len);
                 if (!preg_match('/\p{L}/u', $pre)) continue;
                 if ($len >= 3 && preg_match('/^\s*(?:\d{3})?[A-Z]{2,6}-$/', $pre)) continue;   // ★ (2026-12-12 23:33, 562차 시험 재현 — AV 라이브러리의 ABC-001 … ABC-018 이 'ABC 1화…18화' 한 묶음이 됨) 품번 꼴(대문자 2~6자-숫자 3자리 이상)은 회차가 아님
-                if (!(($len >= 2 && $num[0] === '0') || preg_match('/-\s*$/u', $pre) || preg_match('/(?:^|\s)[#＃]\s*$/u', $pre) /* ★ (2026-12-13 01:59, 568차) '#1'·'＃2' */ || preg_match('/^\s*-/u', $post) || preg_match('/^\s*(?:uc\s*)?[화회話集]/iu', $post))) continue;
-                $tpl[self::lower($pre) . "\0#\0" . self::lower($post)][$i] = [$n, $off];
+                $postK = (string)preg_replace('/^\s*(?:end|fin|final|完結|完|終|최종[화회])(?=$|[\s._\-\[\(])/iu', '', $post);   // ★ (2026-12-19 10:40, 675차) 마지막 화 꼬리('Title 12 END'·'… 完'·'… 최종화') — 같은 꼴 비교에서만 뗌(재현: 12화만 따로)
+                $tk = self::lower($pre) . "\0#\0" . self::lower($postK);
+                if ($len <= 3 && $num[0] !== '0' && preg_match('/^\s*[\[【]/u', $b)) $brk[$tk][$i] = [$n, $off];   // ★ (2026-12-19 10:40, 675차) '[그룹] 제목 1 (BDRip …)' — 0 없는 번호(아래에서 3개 이상 촘촘할 때만)
+                if (!(($len >= 2 && $num[0] === '0') || preg_match('/-\s*$/u', $pre) || preg_match('/(?:^|\s)[#＃]\s*$/u', $pre) /* ★ (2026-12-13 01:59, 568차) '#1'·'＃2' */ || preg_match('/^\s*-/u', $post) || preg_match('/^\s*(?:uc\s*)?[화회話集]/iu', $post))) {
+                    if ($len === 2 || $len === 3) $loose[$tk][$i] = [$n, $off, $len];   // ★ (2026-12-19 10:25, 674차 펜닐 제보·화면 '종말의 하렘 1~9화만 묶이고 10화부터 따로') 0 없는 같은 자릿수 번호('10'·'11') — 아래에서 같은 꼴의 0으로 시작하는 번호('01'~'09')가 둘 이상일 때만 회차로
+                    continue;
+                }
+                if ($len >= 2 && $num[0] === '0') $pad[$tk][$i] = $len;
+                $tpl[$tk][$i] = [$n, $off];
             }
+        }
+        // ★ (2026-12-19 10:25, 674차 펜닐 제보·화면 '[ReinForce] Shuumatsu no Harem 01 (BDRip …) — 01~09 만 묶이고 10·11·12 는 따로') 재현: '01'~'09' 는 0으로 시작해 회차, '10'~'12' 는
+        //   앞뒤가 빈칸이라 회차 아님 → 1~9화만 한 묶음. 같은 꼴(앞뒤 글자 같음)에 0으로 시작하는 번호가 둘 이상이면, 그 자릿수와 같은 0 없는 번호도 같은 시리즈 회차.
+        //   '해리포터 1·2·3'·'존 윅 2·3·4' 처럼 0으로 시작하는 번호가 없는 이름은 종전대로(영화)
+        foreach ($loose as $tk => $m) {
+            if (!isset($pad[$tk]) || count($pad[$tk]) < 2) continue;
+            $pl = array_unique(array_values($pad[$tk]));
+            if (count($pl) !== 1) continue;
+            foreach ($m as $i => [$n, $off, $len]) if ($len === $pl[0] && !isset($tpl[$tk][$i])) $tpl[$tk][$i] = [$n, $off];
+        }
+        // ★ (2026-12-19 10:40, 675차 펜닐 요청 '이미지 말고도 다른 파일들도 그럴 수 있을 것 같아 — 다 개선') 재현: '[ReinForce] Title 1 (BDRip …)'~'12' 처럼 0 없는 번호만 있는 애니 릴리스 이름은 12화가 모두 따로.
+        //   '[그룹]'으로 시작하는 이름(애니 릴리스 꼴 — '해리포터 1·2·3'·'존 윅 2·3·4' 같은 영화 이름에는 보통 없음)이고 같은 꼴에 번호가 3개 이상·겹치지 않고·촘촘할 때(번호 범위 ≤ 개수×2)만 회차
+        foreach ($brk as $tk => $m) {
+            $ns = array_column($m, 0);
+            if (count($m) < 3 || count(array_unique($ns)) !== count($m) || (max($ns) - min($ns) + 1) > count($m) * 2) continue;
+            foreach ($m as $i => [$n, $off]) if (!isset($tpl[$tk][$i])) $tpl[$tk][$i] = [$n, $off];
         }
         // ★ (2026-12-13 01:59, 568차 성인 애니 OVA 흔한 이름 '… 前編'·'… 後編'(중편 '中編') — 같은 폴더에 같은 이름의 前編·後編이 둘 다 있을 때만 회차 1·2(중편이 있으면 1·2·3). 한 편만 있으면(실사 영화 '… 前編' 등) 그대로
         foreach ($idx as $i) {
@@ -1173,6 +1207,7 @@ class MediaLibrary {
     private function withVer(array $lib, array $c): array {
         if (in_array((string)($lib['type'] ?? ''), ['movie', 'home'], true) && (int)($c['mvv'] ?? 0) < 3 && isset($c['items']) && is_array($c['items'])) self::markNoFold($c['items']);   // ★ (2026-12-12 12:22, 549차 펜닐 제보·화면 '목록은 맞게 되었는데 상세가 제대로 안 바뀜 — 앤트맨과 와스프 퀀텀매니아 · 이런 것들이 많은 듯') 판 2(549차 전) 목록도 그 자리에서 다시 판정
         if (in_array((string)($lib['type'] ?? ''), ['movie', 'home'], true) && (int)($c['mvv'] ?? 0) < 9 && isset($c['items']) && is_array($c['items'])) { if ((int)($c['mvv'] ?? 0) < 9) foreach ($c['items'] as &$tdy) if (isset($tdy['title']) && is_string($tdy['title']) && empty($tdy['is_series'])) $tdy['title'] = self::tidyTitle($tdy['title']); unset($tdy); self::markEpNum($c['items'], self::libFolders($lib)); }   /* ★ (2026-12-13 10:33, 571차) 판 9: 옛 목록 제목도 한 번 다듬음('( ) 姦獄 …' → '姦獄 …') */   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네 — TMDB 영화 06(1994)') 옛 목록(판 3 이하)도 그 자리에서
+        if (in_array((string)($lib['type'] ?? ''), ['movie', 'home'], true) && (int)($c['mvv'] ?? 0) >= 9 && (int)($c['mvv'] ?? 0) < 12 /* ★ (2026-12-19 10:40, 675차) 판 11 도 */ && isset($c['items']) && is_array($c['items'])) self::markEpNum($c['items'], self::libFolders($lib));   // ★ (2026-12-19 10:28, 674차) 판 9·10 옛 목록도 다시 읽는 동안 그 자리에서 회차 판정(10화 이후)
         return $c;
     }
 
@@ -1448,7 +1483,7 @@ class MediaLibrary {
         if (preg_match('/(?:^|[ ._\-\[])(?:[ée]pisode|episodio|epis[oó]dio|folge|cap[ií]tulo|aflevering|episodul|b[oö]l[uü]m)[ ._-]?(\d{1,4})(?![0-9])/iu', $base, $m)) return [preg_match('/(?:season|saison|staffel|temporada|stagione|sezon)[ ._-]?(\d{1,2})(?![0-9])/iu', $base, $sm) ? (int)$sm[1] : 0, (int)$m[1]];   // ★ (2026-12-12 16:17, 558차 펜닐 요청 '연동 룰 — plex·젤리핀·깃허브 등 규칙을 최대한 적용' · guessit·Jellyfin 시험 자료로 잰 실패 유형, 코드는 가져오지 않음) 외국어 회차·시즌 낱말(Épisode·Folge·Capítulo·Aflevering·Bölüm / Saison·Staffel·Temporada·Sezon)
         if (preg_match('/第\s*(\d{1,4})\s*[話话集]/u', $base, $m)) return [0, (int)$m[1]];   // ★ (2026-12-12 16:17, 558차 펜닐 요청 '연동 룰 — plex·젤리핀·깃허브 등 규칙을 최대한 적용' · guessit·Jellyfin 시험 자료로 잰 실패 유형, 코드는 가져오지 않음) 第195話·第3集
         if (preg_match('/^\s*[\[【]/u', $base) && preg_match('/(?:^|[\s._\-\]\)])[#＃]\s?(\d{1,3})(?![0-9])/u', $base, $m)) return [0, (int)$m[1]];   // ★ (2026-12-13 01:59, 568차 성인 애니·OVA 흔한 '제목 #1'·'＃2')   // ★ (2026-12-13 02:10, 569차 재검토 재현 — 영화 'We're #1 (2010)'·'#1 Cheerleader Camp' 도 1화로 보아 TV 로 찾게 됨) 앞에 [그룹]이 있는 애니 이름만(그 밖은 같은 폴더 형제 규칙이 봄)
-        if (preg_match('/제?\s*(?<![0-9])(\d{1,4})\s*(?:화|회)/u', $base, $m)) return [0, (int)$m[1]];
+        if (preg_match('/제?\s*(?<![0-9])(\d{1,4})\s*(?:[Ss][Pp]\s*)?(?:화|회)/u', $base, $m)) return [0, (int)$m[1]];   // ★ (2026-12-19 10:25, 674차 펜닐 제보·화면 '아마기 브릴리언트 파크 BD-14SP화-자막 Linkkf 만 묶음에서 빠지고 인터넷 정보 못 찾음') '14SP화' — 숫자와 화 사이 SP(특별편) 도 회차
         if (preg_match('/^\s*\[[^\]]+\]\s*.+?\s-\s(\d{1,4})(?:v\d)?(?=$|[\s\[\(])/u', $base, $m)) return [0, (int)$m[1]];   // ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리 — AniList + TMDB 한국어 보충' · 정보처는 체크 + 순서) 애니식 '[그룹] 제목 - 04 (…)' — 앞에 [그룹]이 있을 때만
         return [0, 0];
     }
@@ -1481,7 +1516,7 @@ class MediaLibrary {
                     $sKey = self::join($libPath, $segs[0]);
                     $sName = $segs[0];
                 } else {
-                    [$t] = self::parseName(preg_replace('/[ ._-]*(s\d{1,2}[ ._-]?x?[ ._-]?e\d{1,4}|\d{1,2}[x×]\d{1,3}|e\d{1,4}|제?\s*(?<![0-9])\d{1,4}\s*[화회]|(?:[ée]pisode|episodio|epis[oó]dio|folge|cap[ií]tulo|aflevering|episodul|b[oö]l[uü]m)[ ._-]?\d|第\s*\d+\s*[話话集]).*$/iu', '', preg_match('/^\s*\[[^\]]+\]/u', $base) ? (string)preg_replace('/\s-\s\d{1,4}(?:v\d)?(?=$|[\s\[\(]).*$/u', '', $base) : $base));   // ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리 — AniList + TMDB 한국어 보충' · 정보처는 체크 + 순서) 애니식 '[그룹] 제목 - 04 (…)' 은 회차 앞까지가 시리즈 이름
+                    [$t] = self::parseName(preg_replace('/[ ._-]*(s\d{1,2}[ ._-]?x?[ ._-]?e\d{1,4}|\d{1,2}[x×]\d{1,3}|(?<![A-Za-z])e\d{1,4}|제?\s*(?<![0-9])\d{1,4}\s*(?:[Ss][Pp]\s*)?[화회]|(?:[ée]pisode|episodio|epis[oó]dio|folge|cap[ií]tulo|aflevering|episodul|b[oö]l[uü]m)[ ._-]?\d|第\s*\d+\s*[話话集]).*$/iu', '', preg_match('/^\s*\[[^\]]+\]/u', $base) ? (string)preg_replace('/\s-\s\d{1,4}(?:v\d)?(?=$|[\s\[\(]).*$/u', '', $base) : $base));   // ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리 — AniList + TMDB 한국어 보충' · 정보처는 체크 + 순서) 애니식 '[그룹] 제목 - 04 (…)' 은 회차 앞까지가 시리즈 이름   // ★ (2026-12-19 11:29, 676차 펜닐 화면 '기동전사 건담 유니콘 RE:0096 — 자동 연결 안 됨') 'RE0096' 의 'E0096' 을 회차 표기로 떼어 시리즈 이름이 'Mobile Suit Gundam Unicorn R'(검색어도) — 앞이 알파벳이면 회차 표기 아님
                     $sKey = self::join($libPath, '#' . self::lower($t));
                     $sName = $t;
                 }
@@ -1631,6 +1666,33 @@ class MediaLibrary {
     /** ★ (2026-12-06 17:10, 413차 펜닐 요청) 앨범 곡 중 지금 사용자가 볼 수 있는 것(숨긴 파일·권한 없는 디스크 폴더 빼고) */
     private function musicTracks(int $sid, array $tracks): array {
         return array_values(array_filter($tracks, function ($t) use ($sid) { return $this->itemAllowed($sid, (string)$t['path'], false); }));
+    }
+
+    /**
+     * ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게')
+     *   곡 제목·곡 가수·파일 이름에 찾는 말이 든 곡(볼 수 있는 곡만 — searchTracks 와 같은 기준) → [['key' => 앨범 열쇠, 't' => 곡], ...] 최대 $max 곡.
+     *   $all 에는 찾은 곡 수 전체(자른 것 포함)를 더하고, $keys 에는 찾은 곡이 든 앨범 열쇠를 모두 넣음(앨범 찾기용 — 곡 수 제한과 무관)
+     */
+    public function findTracks(array $lib, string $q, int $max, int &$all, array &$keys): array {
+        $q = self::lower(trim($q));
+        if (($lib['type'] ?? '') !== 'music' || mb_strlen($q, 'UTF-8') < 1) return [];
+        $sid = (int)$lib['storage_id'];
+        $c = $this->scanned($lib);
+        $out = [];
+        $hay = function ($t) { return self::lower((string)($t['title'] ?? '') . ' ' . ($t['artist'] ?? '') . ' ' . self::baseOf(basename((string)($t['path'] ?? '')))); };
+        foreach ($c['items'] as $it) {
+            if (($it['kind'] ?? '') !== 'album') continue;
+            $hit = false;
+            foreach ($it['tracks'] ?? [] as $t) if (strpos($hay($t), $q) !== false) { $hit = true; break; }
+            if (!$hit || !$this->itemAllowed($sid, (string)$it['path'], true)) continue;
+            foreach ($this->musicTracks($sid, $it['tracks'] ?? []) as $t) {
+                if (strpos($hay($t), $q) === false) continue;
+                $all++;
+                $keys[(string)$it['key']] = true;
+                if (count($out) < $max) $out[] = ['key' => (string)$it['key'], 't' => $t];
+            }
+        }
+        return $out;
     }
 
     /** 상세 — 항목 하나(영화·홈 비디오: 파일, TV: 시리즈와 회차) */
@@ -1972,7 +2034,7 @@ class MediaLibrary {
             $r = isset($c[$k]) && is_array($c[$k]) ? $c[$k] : [];
             unset($r['net'], $r['pin'], $r['pin_an'], $r['pin_mt']);   // ★ (2026-12-12 23:18, 562차) 직접 고른 AniList·MetaTube 도 풂
             if ($mode === 'off') $r['net'] = 'off';
-            if (!empty($r['f']) || !empty($r['poster']) || !empty($r['backdrop']) || isset($r['stills']) || isset($r['cast']) || isset($r['net']) || isset($r['grp']) /* ★ (2026-12-13 00:49, 565차) 수동 묶음도 남김 */ || !empty($r['noset']) /* ★ (2026-12-13 10:16, 570차 569차 '결정 필요'·재현 — 일괄 [자동으로 다시 찾기]가 '시리즈 없음'만 있는 기록을 지웠음) */) { $r['t'] = $now; $c[$k] = $r; }
+            if (!empty($r['f']) || !empty($r['poster']) || !empty($r['backdrop']) || isset($r['stills']) || isset($r['cast']) || isset($r['net']) || isset($r['grp']) || !empty($r['ft']) /* 676차 */ /* ★ (2026-12-13 00:49, 565차) 수동 묶음도 남김 */ || !empty($r['noset']) /* ★ (2026-12-13 10:16, 570차 569차 '결정 필요'·재현 — 일괄 [자동으로 다시 찾기]가 '시리즈 없음'만 있는 기록을 지웠음) */) { $r['t'] = $now; $c[$k] = $r; }
             else unset($c[$k]);
         }
         $tmp = $f . '.tmp' . getmypid();
@@ -2021,6 +2083,17 @@ class MediaLibrary {
             if ($left === 0) @rmdir($kd);
         }
     }
+    /** ★ (2026-12-19 11:34, 676차 펜닐 요청 '세부 제목이 다른 작품을 연결하면 그 제목이 굵은 제목으로 — 개선') 파일 이름 제목 — 회차 파일(회차 표시·형제 번호·숫자 이름·Part)은 시리즈 이름, 아니면 인터넷 정보를 붙이기 전 제목 */
+    public static function fileTitleOf(array $it): string {
+        $ft = (string)($it['file_title'] ?? ($it['title'] ?? ''));
+        if (!empty($it['is_series'])) return $ft;
+        $b = self::baseOf(basename(str_replace('\\', '/', (string)($it['path'] ?? ''))));
+        if (!empty($it['epn']) || !empty($it['epp']) || !empty($it['ept']) || ($b !== '' && self::parseEpisode($b)[1] > 0)) {
+            $es = trim(self::tidyTitle(self::dropTags((string)\MediaNet::epTitle($it))));
+            if ($es !== '' && preg_match('/[\p{L}\p{N}]/u', $es)) return $es;
+        }
+        return $ft;
+    }
     /** 목록·상세 항목에 고친 정보 입히기 */
     public static function applyEdits(int $libId, array $items): array {
         $c = self::editIndex($libId);
@@ -2034,6 +2107,7 @@ class MediaLibrary {
                 if (in_array($fk, self::EDIT_TEXT, true) && is_string($fv) && $fv !== '') $it[$fk] = $fv;
                 elseif (in_array($fk, self::EDIT_LIST, true) && is_array($fv) && $fv) $it[$fk] = array_values(array_filter($fv, 'is_string'));
             }
+            if (!empty($r['ft']) && isset($it['file_title']) /* ★ (2026-12-19 12:27, 677차 676 재점검 재현 — ft 를 켠 뒤 '인터넷 정보 안 씀'이면 칸이 숨는데 회차 제목이 파일 제목('… - S01E01 - DUAL') 대신 시리즈 이름으로 바뀌어 끌 수도 없었음) 인터넷 정보가 제목을 바꾼 때만 */ && (string)(($r['f'] ?? [])['title'] ?? '') === '') { $ftT = self::fileTitleOf($it); if ($ftT !== '') { $it['title'] = $ftT; $it['ftk'] = 1; } }   // ★ (2026-12-19 11:34, 676차 펜닐 요청 '세부 제목이 다른 작품을 연결하면 그 제목이 굵은 제목으로 — 개선') '제목은 파일 이름으로' — 연결한 작품의 포스터·줄거리는 그대로, 굵은 제목만 파일 이름(회차면 시리즈 이름). 기본 탭에서 직접 고친 제목이 먼저
             if (isset($r['grp']) && is_string($r['grp'])) $it['grp'] = $r['grp'];   // ★ (2026-12-13 00:49, 565차) 수동 묶음·뺌
             if (($r['net'] ?? '') === 'off') $it['enoff'] = 1; elseif (!empty($r['pin']) || !empty($r['pin_an']) || !empty($r['pin_mt'])) $it['epin'] = 1;   // ★ (2026-12-13 11:12, 573차 펜닐 요청 '인터넷 정보를 쓰는 상태인지 안 쓰는 상태인지 나오게') 정보 고치기의 안 씀·직접 고름
             if (!empty($r['noset'])) unset($it['set']);   // ★ (2026-12-11 14:41, 527차 펜닐 요청 '정보 고치기 시리즈 고르기 개선') '시리즈 없음'
@@ -2057,7 +2131,7 @@ class MediaLibrary {
                     $it['actors'][] = (string)$p['n'];
                 }
             }
-            if (!empty($r['f']) || !empty($r['poster']) || !empty($r['backdrop']) || isset($r['stills']) || isset($r['cast']) || !empty($r['noset'])) $it['edited'] = true;   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야') 연결 표시(net·pin)만 있으면 '직접 고침'이 아님
+            if (!empty($r['f']) || !empty($r['poster']) || !empty($r['backdrop']) || isset($r['stills']) || isset($r['cast']) || !empty($r['noset']) || !empty($r['ft']) /* 676차 */) $it['edited'] = true;   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야') 연결 표시(net·pin)만 있으면 '직접 고침'이 아님
         }
         unset($it);
         return $items;
@@ -2066,7 +2140,8 @@ class MediaLibrary {
     public static function editForForm(int $libId, string $key): array {
         $r = self::editRecord($libId, $key) ?? [];
         $o = ['f' => (object)((array)($r['f'] ?? [])), 'poster' => null, 'backdrop' => null, 'stills' => null, 'cast' => null];
-        $o['noset'] = !empty($r['noset']);   // ★ (2026-12-11 14:41, 527차) 시리즈 없음
+        $o['noset'] = !empty($r['noset']);
+        $o['ft'] = !empty($r['ft']);   // ★ (2026-12-19 11:34, 676차 펜닐 요청 '세부 제목이 다른 작품을 연결하면 그 제목이 굵은 제목으로 — 개선')   // ★ (2026-12-11 14:41, 527차) 시리즈 없음
         $o['net'] = ($r['net'] ?? '') === 'off' ? 'off' : ((!empty($r['pin']) || !empty($r['pin_an']) || !empty($r['pin_mt'])) ? 'pin' : 'auto');   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야')
         $o['pin_p'] = !empty($r['pin']) ? 'tmdb' : (!empty($r['pin_an']) ? 'an' : (!empty($r['pin_mt']) ? 'mt' : ''));   // ★ (2026-12-12 23:18, 562차) 직접 고른 정보처
         foreach (['poster', 'backdrop'] as $k) if (!empty($r[$k])) $o[$k] = ['id' => (string)$r[$k], 'url' => self::editImgUrl($libId, $key, (string)$r[$k])];

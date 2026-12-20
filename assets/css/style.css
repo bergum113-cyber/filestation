@@ -1030,11 +1030,42 @@ body {
 }
 
 /* 대댓글 - 왼쪽 세로선 + 들여쓰기 */
+/* ★ (2026-12-19 14:53, 681차 펜닐 요청·화면 '게시판 댓글을 이미지2처럼 — 프로필 그림 말고 줄(유튜브식)')
+   종전: .cmt-item-reply { padding: 16px 0 16px 24px; margin-left: 16px; border-left: 2px solid …; border-top: none; }
+   줄기(세로선)는 원댓글 아래에서 답글들 왼쪽으로 내려오고, 답글마다 곡선으로 꺾여 이름 줄로 이어짐 — 마지막 답글에서 끝남.
+   답글 위에는 들여쓴 자리부터 옅은 점선, 스레드가 끝나는 곳(다음 원댓글)은 종전처럼 전체 폭 실선. 답글은 한 단계만(계단 없음, @이름으로 구분) */
+.cmt-item { position: relative; }
 .cmt-item-reply {
-    padding: 16px 0 16px 24px;
-    margin-left: 16px;
-    border-left: 2px solid var(--theme-border, var(--border, var(--fs-border, #e0e0e0)));
-    border-top: none;
+    --cmt-th-in: 34px;   /* 답글 들여쓰기 */
+    --cmt-th-x: 10px;    /* 줄기 위치(목록 왼쪽에서) */
+    --cmt-th-line: rgba(127, 127, 127, .45);   /* 줄기 색 — 밝은·어두운 테마 모두 보이게 반투명 회색 */
+    padding: 14px 0;
+    margin-left: var(--cmt-th-in);
+    border-top: 1px dashed var(--theme-border, var(--border, var(--fs-border, #e0e0e0)));
+}
+.cmt-item-reply::before {
+    content: "";
+    position: absolute;
+    left: calc(var(--cmt-th-x) - var(--cmt-th-in));
+    top: -1px;
+    width: calc(var(--cmt-th-in) - var(--cmt-th-x) - 8px);
+    height: 25px;
+    border-left: 1.5px solid var(--cmt-th-line);
+    border-bottom: 1.5px solid var(--cmt-th-line);
+    border-bottom-left-radius: 12px;
+    pointer-events: none;
+}
+.cmt-item-reply.cmt-th-more::after {
+    content: "";
+    position: absolute;
+    left: calc(var(--cmt-th-x) - var(--cmt-th-in));
+    top: -1px;
+    bottom: -1px;
+    border-left: 1.5px solid var(--cmt-th-line);
+    pointer-events: none;
+}
+@media (max-width: 768px) {
+    .cmt-item-reply { --cmt-th-in: 26px; --cmt-th-x: 8px; }
 }
 
 .cmt-info {
@@ -1106,6 +1137,8 @@ body {
     font-weight: 600;
     font-size: 13px;
 }
+/* ★ (2026-12-19 14:53, 681차 펜닐 요청·화면 '게시판 댓글을 이미지2처럼 — 프로필 그림 말고 줄(유튜브식)') @이름에 옅은 바탕(이미지2처럼) */
+.cmt-mention { display: inline-block; padding: 0 5px; margin-right: 2px; border-radius: 4px; background: rgba(127, 127, 127, .12); line-height: 1.5; }
 
 .cmt-actions {
     display: flex;

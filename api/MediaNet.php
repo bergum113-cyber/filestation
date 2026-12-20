@@ -177,7 +177,7 @@ class MediaNet {
     //   → 색인(tmdb_<번호>.json·mt_<번호>.json)에는 목록·판정에 쓰는 것만(제목·포스터·배경·img_v·받은 시각·판), 자세한 정보는 작품마다 파일
     //     (media_meta/tmdb_<번호>/<2글자>/<열쇠>.json) · 한 요청 안에서 색인은 파일이 바뀌지 않았으면 다시 읽지 않음. 옛 기록은 처음 쓸 때 한 번 옮김
     private static $idxMemo = [];
-    const LITE = ['tmdb' => ['title', 'tposter', 'tbackdrop', 'img_v'], 'mt' => ['title'], 'an' => ['title', 'hb', 'hp', 'tbackdrop', 'st']];   // ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리 — AniList + TMDB 한국어 보충') an: 애니(AniList) — hb 배경 그림 있음
+    const LITE = ['tmdb' => ['title', 'tposter', 'tbackdrop', 'img_v', 'year', 'genres'], 'mt' => ['title', 'year', 'genres'], 'an' => ['title', 'hb', 'hp', 'tbackdrop', 'st', 'year', 'genres']];   // ★ (2026-12-19 13:44, 680차 펜닐 제보·화면 '목록에 연도·장르가 되는 것도 있고 안 되는 것도 — 상세에는 나옴') year·genres: 목록 연도·장르(종전엔 상세를 열 때만 읽는 작품 파일에만 있었음)   // ★ (2026-12-12 10:04, 546차 펜닐 요청 '애니도 처리 — AniList + TMDB 한국어 보충') an: 애니(AniList) — hb 배경 그림 있음
     // ★ (2026-12-09 07:25, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 같은 요청 안에서 1초 안에 다시 볼 때는 파일 상태(stat)도 다시 묻지 않음 —
     //   30만 편 남은 수 세기가 항목마다 stat(윈도는 한 번에 수십 µs). 내가 쓴 것은 쓸 때 기억을 지워 바로 보임. 기억은 1200개(조각 256개 × 2종류 × 라이브러리 2개쯤)까지
     private static function loadIdx(string $f): array {
@@ -386,6 +386,7 @@ class MediaNet {
         $rec['d'] = array_intersect_key($rec['d'], array_flip(self::LITE[$kind]));
         if ($kind === 'an') { $st = self::anShowTitle($full); if ($st !== (string)($full['title'] ?? '')) $rec['d']['st'] = $st; $rec['stv'] = 1; }   // ★ (2026-12-13 10:45, 572차) 목록에 보일 제목(성인 애니 일본어 원제) — 가벼운 색인에도
         $rec['lite'] = 1;
+        $rec['ygv'] = 1;   // ★ (2026-12-19 13:44, 680차 펜닐 제보·화면 '목록에 연도·장르가 되는 것도 있고 안 되는 것도 — 상세에는 나옴') 가벼운 기록에 연도·장르 있음(옛 기록은 stampYG 가 한 번 붙임)
         return $rec;
     }
     /** 상세·그림에 쓸 때 — 가벼운 기록이면 작품 파일에서 자세한 정보를 붙임(파일이 없으면 가벼운 것 그대로) */
@@ -407,6 +408,34 @@ class MediaNet {
         self::storeMigrate('tmdb_' . $libId);
         self::storeMigrate('mt_' . $libId);
         self::anStampSt($libId);   // ★ (2026-12-13 10:45, 572차)
+        // ★ (2026-12-19 15:19, 682차 680 재점검 재현 — 5만 기록 라이브러리에서 정보 받기 한 번에 8ms → 110ms, 화면이 받는 동안 0.4초마다 부르고 다 붙인 뒤에도 매번 전체를 읽었음)
+        //   붙일 것이 없던 정보처는 표시 파일에 적고 하루 동안 다시 읽지 않음(하루 뒤 한 번 다시 — 옛 통짜 기록이 뒤늦게 옮겨진 경우)
+        $ygF = (defined('DATA_PATH') ? DATA_PATH : (__DIR__ . '/../data')) . '/media_meta/ygstamp_' . $libId . '.json';   // media_meta(다른 기록과 같은 곳)
+        $ygS = is_file($ygF) ? json_decode((string)@file_get_contents($ygF), true) : null;
+        if (!is_array($ygS)) $ygS = [];
+        $ygCh = false;
+        foreach (['tmdb', 'mt', 'an'] as $yk0) {
+            if (!empty($ygS[$yk0]) && time() - (int)$ygS[$yk0] < 86400) continue;
+            $ygLeft = self::stampYG($yk0, $libId);
+            if ($ygLeft === 0) { $ygS[$yk0] = time(); $ygCh = true; } elseif (isset($ygS[$yk0])) { unset($ygS[$yk0]); $ygCh = true; }
+        }
+        if ($ygCh) @file_put_contents($ygF, json_encode($ygS), LOCK_EX);   // ★ (2026-12-19 13:44, 680차 펜닐 제보·화면 '목록에 연도·장르가 되는 것도 있고 안 되는 것도 — 상세에는 나옴')
+    }
+    /** ★ (2026-12-19 13:44, 680차 펜닐 제보·화면 '목록에 연도·장르가 되는 것도 있고 안 되는 것도 — 상세에는 나옴') 680차 전에 가볍게 저장된 기록에 연도·장르 한 번 붙이기 — 작품 파일을 읽어서, 정보처마다 한 번에 1500개까지(다음 받기 때 이어서), 붙인 것은 ygv 표시 */
+    private static function stampYG(string $kind, int $libId): int {   // 682차: 이번에 붙인 개수(0 이면 붙일 것 없음)
+        $sk = ($kind === 'mt' ? 'mt_' : ($kind === 'an' ? 'an_' : 'tmdb_')) . $libId;
+        $all = self::storeAll($sk);
+        if (!$all) return 0;
+        $n = 0;
+        foreach ($all as $k => $r) {
+            if (!is_array($r) || empty($r['ok']) || empty($r['lite']) || !empty($r['ygv']) || !is_array($r['d'] ?? null)) continue;
+            if (++$n > 1500) break;
+            $f = self::fullRec($kind, $libId, (string)$k, $r);
+            $r['ygv'] = 1;
+            if (is_array($f) && empty($f['lite']) && is_array($f['d'] ?? null)) { foreach (['year', 'genres'] as $yk) if (isset($f['d'][$yk]) && $f['d'][$yk] !== '' && $f['d'][$yk] !== []) $r['d'][$yk] = $f['d'][$yk]; }
+            self::storePut($sk, (string)$k, $r);
+        }
+        return $n;
     }
     /** ★ (2026-12-13 10:45, 572차) 572차 전에 가볍게 저장된 AniList 기록에 '보일 제목'(st) 한 번 붙이기 — 작품 파일을 읽어 판단, 한 번에 1500개까지(다음 받기 때 이어서), 붙인 것은 stv 표시 */
     private static function anStampSt(int $libId): void {
@@ -477,6 +506,8 @@ class MediaNet {
             if (empty($it['poster']) && !empty($d['tposter'])) $it['tposter'] = $d['tposter'];
             if (empty($it['fanart']) && !empty($d['tbackdrop'])) $it['tbackdrop'] = $d['tbackdrop'];   // ★ (2026-12-09 01:25, 498차 펜닐 제보 '홈에서 이어보기/골라보기/새로추가 등등 갱신이 안되네') 홈 이어 보기(가로 그림)·큰 배경도 받은 그림으로
             if (!empty($d['title'])) { $it['file_title'] = (string)($it['title'] ?? ''); $it['title'] = $d['title']; }
+            if (empty($it['year']) && !empty($d['year'])) { $it['year'] = $d['year']; $it['nyr'] = 1; }   // ★ (2026-12-19 13:44, 680차 펜닐 제보·화면 '목록에 연도·장르가 되는 것도 있고 안 되는 것도 — 상세에는 나옴')
+            if (empty($it['genres']) && !empty($d['genres']) && is_array($d['genres'])) { $it['genres'] = array_values($d['genres']); $it['ngn'] = 1; }
         }
         unset($it);
         return $items;
@@ -651,6 +682,7 @@ class MediaNet {
                 foreach ($keys as $key) {
                     if (!$on()) break 3;
                     $d = $ml->detail($lib, $key);
+                    if ($mu && class_exists('MusicNet') && MusicNet::mbHeld()) break 3;   // ★ (2026-12-20 11:27, 695차 펜닐 요청 '알아서 안전하게' · 서버 기록 media_2026-12-20.log·bgfill_mu_s0.json) MusicBrainz 쉬는 중 — 이번 받기는 여기서 끝(쉬는 끝 뒤 자동 확인이 다시 시작). 종전: 거절을 받아도 앨범마다 10초 쉬며 끝까지
                     if ($mu) {   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 앨범 하나 — MusicBrainz 1초 1번은 MusicNet 이 줄 세움(화면·새 파일 자동 받기와 함께)
                         if ($d === null || !MusicNet::albumDue($lib, $d)) continue;
                         MusicNet::album($lib, $d);
@@ -841,6 +873,7 @@ class MediaNet {
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $cerr = curl_errno($ch);
+        self::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
         curl_close($ch);
         if ($cerr || $body === false || $code === 0 || $code >= 500 || $code === 429 || $code === 401 || $code === 403) { $err = true; self::log('Fanart.tv 접속 실패 HTTP ' . $code . ' curl ' . $cerr); return null; }
         if ($code !== 200) return null;
@@ -1211,7 +1244,7 @@ class MediaNet {
         if (!empty($it['epp'])) $b = (string)preg_replace('/[ ._-]+part[ ._-]?\d{1,2}(?![0-9]).*$/i', '', $b);
         elseif (!empty($it['ept']) && empty($it['epn']) && MediaLibrary::parseEpisode($b)[1] <= 0 && (int)($it['epo'] ?? 0) > 0) $b = rtrim(substr($b, 0, (int)$it['epo']), " \t._-~");   // ★ (2026-12-12 22:42, 561차) 형제 파일로 찾은 회차 — 숫자 앞까지('…주웠다.-1 UC화' → '…주웠다')   // ★ (2026-12-12 21:51, 559차) 'Band.of.Brothers.2001.Part.1.Currahee…' → 'Band.of.Brothers.2001'
         if (preg_match('/^\s*\[[^\]]+\]/u', $b)) $b = (string)preg_replace('/\s-\s\d{1,4}(?:v\d)?(?=$|[\s\[\(]).*$/u', '', $b);
-        $b = (string)preg_replace('/[ ._-]*(s\d{1,2}[ ._-]?x?[ ._-]?e\d{1,4}|\d{1,2}[x×]\d{1,3}|e\d{1,4}|(?<![a-z])ep\.?[ ._-]?\d{1,4}(?![0-9])|[#＃]\s?\d{1,3}(?![0-9])|(?:前|中|後)編|제?\s*(?<![0-9])\d{1,4}\s*[화회]|(?:[ée]pisode|episodio|epis[oó]dio|folge|cap[ií]tulo|aflevering|episodul|b[oö]l[uü]m)[ ._-]?\d|第\s*\d+\s*[話话集]).*$/iu', '', $b);   // ★ (2026-12-12 14:30, 554차 펜닐 요청 '연결이 파일 이름·폴더 이름·광고 파일·의미 없는 파일(단순 숫자 등)·한/영/일 이름 — 연결이 되게 또는 안 되게 잘 돼야') 4자리 회차   // ★ (2026-12-13 01:59, 568차 'Euphoria Ep.1'·'#1'·'前編' — 시리즈 이름에 회차가 남아 묶이지 않던 것)
+        $b = (string)preg_replace('/[ ._-]*(s\d{1,2}[ ._-]?x?[ ._-]?e\d{1,4}|\d{1,2}[x×]\d{1,3}|(?<![A-Za-z])e\d{1,4}|(?<![a-z])ep\.?[ ._-]?\d{1,4}(?![0-9])|[#＃]\s?\d{1,3}(?![0-9])|(?:前|中|後)編|제?\s*(?<![0-9])\d{1,4}\s*(?:[Ss][Pp]\s*)?[화회]|(?:[ée]pisode|episodio|epis[oó]dio|folge|cap[ií]tulo|aflevering|episodul|b[oö]l[uü]m)[ ._-]?\d|第\s*\d+\s*[話话集]).*$/iu', '', $b);   // ★ (2026-12-12 14:30, 554차 펜닐 요청 '연결이 파일 이름·폴더 이름·광고 파일·의미 없는 파일(단순 숫자 등)·한/영/일 이름 — 연결이 되게 또는 안 되게 잘 돼야') 4자리 회차   // ★ (2026-12-13 01:59, 568차 'Euphoria Ep.1'·'#1'·'前編' — 시리즈 이름에 회차가 남아 묶이지 않던 것)   // ★ (2026-12-19 10:25, 674차 펜닐 제보·화면 '아마기 브릴리언트 파크 BD-14SP화') '14SP화' 도 회차 꼬리로 뗌(SP = 특별편)   // ★ (2026-12-19 11:29, 676차 펜닐 화면 '기동전사 건담 유니콘 RE:0096 — 자동 연결 안 됨') 'RE0096' 의 'E0096' 을 회차 표기로 떼어 시리즈 이름이 'Mobile Suit Gundam Unicorn R'(검색어도) — 앞이 알파벳이면 회차 표기 아님
         $t = trim((string)MediaLibrary::parseName($b)[0], " \t-_.([");
         $t = trim((string)preg_replace('/\s*[\(\[]\s*(?:bd|bluray|web|dvd|tv|uncut|uncensored|ver|version|\d{3,4}p|[\s.]|무삭제판?|감독판|확장판)+\s*(?:[\)\]]|$)/iu', ' ', $t));   // '( BD.ver )' 같은 판 표시 괄호
         $t2 = trim((string)preg_replace('/[\s._-]+(?:\d{1,2}\s*기|시즌\s*\d{1,2}|season\s*\d{1,2}|s\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+season)$/iu', '', $t));   // TMDB 는 시즌이 한 작품 안 — '진격의 거인 3기' → '진격의 거인'
@@ -1406,6 +1439,7 @@ class MediaNet {
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $cerr = curl_errno($ch);
+        self::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
         curl_close($ch);
         if ($cerr || $body === false || $code >= 500 || $code === 429 || $code === 401 || $code === 0) {
             $err = true;
@@ -2063,6 +2097,8 @@ class MediaNet {
             if (empty($it['poster'])) $it['mposter'] = self::imgUrl($libId, $key, 'p', (int)($r['t'] ?? 0));
             if (empty($it['fanart'])) $it['mbackdrop'] = self::imgUrl($libId, $key, 'b', (int)($r['t'] ?? 0));   // ★ (2026-12-09 01:25, 498차 펜닐 제보 '홈에서 이어보기/골라보기/새로추가 등등 갱신이 안되네') 홈 이어 보기·큰 배경
             if (!empty($d['title'])) { $it['file_title'] = (string)($it['title'] ?? ''); $it['title'] = $d['title']; }
+            if (empty($it['year']) && !empty($d['year'])) { $it['year'] = $d['year']; $it['nyr'] = 1; }   // ★ (2026-12-19 13:44, 680차 펜닐 제보·화면 '목록에 연도·장르가 되는 것도 있고 안 되는 것도 — 상세에는 나옴')
+            if (empty($it['genres']) && !empty($d['genres']) && is_array($d['genres'])) { $it['genres'] = array_values($d['genres']); $it['ngn'] = 1; }
         }
         unset($it);
         return $items;
@@ -2249,6 +2285,7 @@ class MediaNet {
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $cerr = curl_errno($ch);
+        self::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
         curl_close($ch);
         if ($cerr || $body === false || $code === 0 || $code >= 500 || $code === 429 || $code === 403) {
             $err = true;
@@ -2355,6 +2392,7 @@ class MediaNet {
             $body = curl_exec($ch);
             $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $cerr = curl_errno($ch);
+            self::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
             curl_close($ch);
             if ($code !== 200 || !is_string($body) || strlen($body) <= 100 || strncmp($body, "\xFF\xD8\xFF", 3) !== 0) {
                 @touch($f . (($code >= 300 && $code < 500) ? '.miss' : '.err'));   // 넘겨주기('now printing')·없음은 하루, 접속 실패는 10분
@@ -2522,7 +2560,7 @@ class MediaNet {
     public static function pinAn(array $lib, string $key, int $id): array {
         $rec = self::anById($id);
         if (empty($rec['ok'])) return $rec;
-        $rec['t'] = time(); $rec['qv'] = self::AN_QV; $rec['skv'] = 1; $rec['pin'] = 1; $rec['pa'] = $id;
+        $rec['t'] = time(); $rec['qv'] = self::AN_QV; $rec['skv'] = 1; $rec['pin'] = 1; $rec['pa'] = $id; $rec['kv'] = self::AN_KV;
         self::anPut((int)$lib['id'], $key, $rec);
         foreach (glob(self::dataDir() . '/media_meta/left_' . (int)$lib['id'] . '_*.json') ?: [] as $x) @unlink($x);
         return $rec;
@@ -2587,6 +2625,53 @@ class MediaNet {
     }
 
     /**
+     * ★ (2026-12-18 10:40, 653차 펜닐 요청 '연결을 하려면 cacert.pem 이 있어야 — 설정 방법·생성, 서버 환경에 따라 자동으로 알려 주기' · 펜닐 결정: 관리 창에 경고 줄 · 복사용 명령 한 줄)
+     *   인터넷 정보 접속(TMDB·Fanart·R18·AniList·음악)에서 인증서 확인 실패(curl 35·51·53·58·60·77·83)가 나면 data/media_ssl.flag 를 남김(1분에 한 번만 씀) → 관리 창에 경고.
+     *   지우기: 보안 연결 시험(tlsProbe — 설정 도우미를 열 때·서버 자동 확인 때 표시가 있으면)·[연결 시험]이 되면. php.ini·서버 파일은 손대지 않음
+     */
+    const SSL_ERRS = [51, 60, 77, 83];   // ★ (2026-12-18 11:11, 655차 점검 재현 — 인증서는 정상인데 핸드셰이크 중 끊긴 곳(curl 35 — 막힘·프록시)을 '인증서 문제'로 경고했음) 인증서 확인 실패만: 51 상대 인증서·60 발급자(cacert.pem 없음)·77 인증서 파일 못 읽음·83 발급자 확인. 35·53·58(연결 끊김·엔진·내 인증서)은 뺌
+    private static function sslFlag(): string { return self::dataDir() . '/media_ssl.flag'; }
+    public static function sslSeen(int $cerr): void {
+        if (!$cerr || !in_array($cerr, self::SSL_ERRS, true)) return;
+        $f = self::sslFlag();
+        clearstatcache(true, $f);
+        if (!is_file($f) || time() - (int)@filemtime($f) > 60) @touch($f);
+    }
+    public static function sslWarn(): bool { return is_file(self::sslFlag()); }
+    public static function sslClear(): void { $f = self::sslFlag(); if (is_file($f)) @unlink($f); }
+    /** ★ (2026-12-18 10:57, 654차) php_uname('v') 에서 윈도 빌드 번호('build 17763 (Windows Server 2019 …)' → 17763) — 못 읽으면 0 */
+    public static function winBuild(string $v): int { return preg_match('~\bbuild\s+(\d{4,6})~i', $v, $m) ? (int)$m[1] : 0; }
+    /** ★ (2026-12-18 10:57, 654차) /etc/os-release 의 ID·ID_LIKE 로 꾸러미 관리자 — 모르면 '' */
+    public static function pkgOf(string $rel): string {
+        $ids = [];
+        foreach (['ID', 'ID_LIKE'] as $k) if (preg_match('~^' . $k . '=["\']?([^"\'\r\n]*)~m', $rel, $m)) foreach (preg_split('~\s+~', strtolower(trim($m[1]))) as $x) if ($x !== '') $ids[] = $x;
+        $map = ['alpine' => 'apk', 'debian' => 'apt', 'ubuntu' => 'apt', 'fedora' => 'dnf', 'rhel' => 'dnf', 'centos' => 'dnf', 'rocky' => 'dnf', 'almalinux' => 'dnf', 'amzn' => 'yum', 'suse' => 'zypper', 'opensuse' => 'zypper', 'sles' => 'zypper', 'arch' => 'pacman', 'manjaro' => 'pacman'];
+        foreach ($ids as $x) {
+            if (isset($map[$x])) return $map[$x];
+            if (strpos($x, 'opensuse') === 0) return 'zypper';
+        }
+        return '';
+    }
+    /** 보안 연결 시험 — 'ok'(인증서 확인됨) · 'ssl'(인증서 확인 실패) · 'net'(인터넷 자체가 안 됨 — 인증서는 판단 못 함). 키 없이 TMDB 주소에 머리만 물음 */
+    public static function tlsProbe(): string {
+        if (!function_exists('curl_init')) return 'net';
+        $ch = curl_init(defined('MEDIA_NET_TLS_PROBE') ? (string)MEDIA_NET_TLS_PROBE : 'https://api.themoviedb.org/3/configuration');   // 시험에서만 다른 주소
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_NOBODY => true, CURLOPT_TIMEOUT => 6, CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_USERAGENT => 'FileStation/' . (defined('APP_VERSION') ? APP_VERSION : '5'),
+        ]);
+        curl_exec($ch);
+        $cerr = curl_errno($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if (in_array($cerr, self::SSL_ERRS, true)) { self::sslSeen($cerr); return 'ssl'; }
+        if ($cerr || $code === 0) return 'net';
+        self::sslClear();
+        return 'ok';
+    }
+
+    /**
      * ★ (2026-12-08 23:21, 485차 펜닐 요청 '사용자 환경에 맞게 설정할수 있는것 라이브러리 관리에 표시') 설정 도우미가 쓸 이 서버 정보 — 관리자에게만.
      *   os(win·linux·mac) · FileStation 이 도커 안에서 도는지 · OnlyOffice 사용 중 · 8080~8089 중 이 서버에서 이미 쓰는 포트(MetaTube 가 대답하면 'mt')와 MetaTube 에 권할 포트 ·
      *   PHP 인증서 파일(curl.cainfo) 지정 여부와 php.ini 위치·권하는 cacert.pem 자리(윈도만 필요 — 리눅스는 시스템 인증서를 씀)
@@ -2625,7 +2710,15 @@ class MediaNet {
             @fclose($fp);
             if (preg_match('~^HTTP/\S+ 200~', $raw) && preg_match('~"Server"\s*:\s*\{[^}]*"Version"\s*:\s*"([^"]{1,30})"~', $raw, $vm)) $skRun = $vm[1];
         }
+        // ★ (2026-12-18 10:57, 654차 펜닐 요청 '서버의 환경에 맞게 보여 주는 거지? → 알아서 개선') 윈도 빌드(curl.exe 는 빌드 17063 부터 기본 — 그 전은 PowerShell 로 받기) · 리눅스 배포판의 꾸러미 관리자(apt·dnf·yum·apk·zypper·pacman)
+        $winBuild = $os === 'win' && function_exists('php_uname') ? self::winBuild((string)php_uname('v')) : 0;   // ★ (2026-12-18 11:11, 655차 점검 재현 — php.ini disable_functions 에 php_uname 이 있으면 도우미 전체가 오류) 막혀 있으면 '모름'
+        $pkg = $os === 'linux' ? self::pkgOf((string)@file_get_contents('/etc/os-release', false, null, 0, 8192)) : '';
+        $tls = self::tlsProbe();   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 실제 보안 연결 시험 — 파일이 있어도 오래돼 안 되면·리눅스에 인증서 묶음이 없으면도 알아냄
         return [
+            'win_build' => $winBuild,   // 654차: 0 = 모름(윈도가 아니거나 못 읽음)
+            'pkg' => $pkg,              // 654차: '' = 모름(리눅스가 아니거나 못 읽음)
+            'tls' => $tls,
+            'ca_why' => $ca === '' ? 'unset' : (is_file($ca) ? 'bad' : 'missing'),   // 653차: 안 될 때 까닭(지정 안 됨·지정한 파일 없음·파일로 확인 실패)
             'sk_running' => $skRun,
             'os' => $os,
             'in_docker' => is_file('/.dockerenv'),
@@ -2633,10 +2726,10 @@ class MediaNet {
             'ports' => $ports,
             'port' => $suggest ?: 8090,
             'mt_running' => $mtPort,
-            'ca_ok' => $os !== 'win' || ($ca !== '' && is_file($ca)),
+            'ca_ok' => $tls === 'ok' || ($tls !== 'ssl' && ($os !== 'win' || ($ca !== '' && is_file($ca)))),   // 653차: 시험이 되면 됨·인증서로 안 되면 안 됨·인터넷이 안 되면 종전처럼 파일로 판단
             'ca_set' => $ca !== '',
             'php_ini' => $ini,
-            'pem' => $os === 'win' ? (($ini !== '' ? dirname($ini) : 'C:\\php') . '\\extras\\ssl\\cacert.pem') : '',
+            'pem' => $os === 'win' ? ($ca !== '' ? $ca : (($ini !== '' ? dirname($ini) : 'C:\\php') . '\\extras\\ssl\\cacert.pem')) : '',   // 653차: 이미 지정된 자리가 있으면 그 자리에 다시 받음
         ];
     }
 
@@ -2661,6 +2754,7 @@ class MediaNet {
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $cerr = curl_errno($ch);
+        self::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
         curl_close($ch);
         $tail = ' (HTTP ' . $code . ($cerr ? ' · curl ' . $cerr : '') . ')';
         if ($cerr) {
@@ -2676,6 +2770,7 @@ class MediaNet {
             self::log('TMDB 연결 시험 응답 이상 HTTP ' . $code);
             return ['ok' => false, 'error' => __('media_net_tmdb_noconn', 'TMDB 에 접속하지 못했습니다. 서버의 인터넷·방화벽을 확인해 주세요.') . $tail];
         }
+        self::sslClear();   // ★ (2026-12-18 10:40, 653차) 보안 연결이 됨 — 인증서 경고 지움
         return ['ok' => true];
     }
 
@@ -2803,6 +2898,7 @@ class MediaNet {
     //   (2026-12-12 10:04 확인: AniList 비상업 무료·보관/대량 수집 금지 — 작품마다 받는 이 방식은 괜찮음, 한도 문서 https://docs.anilist.co/guide/rate-limiting)
     // ===================================================================================
     const AN_QV = 1;
+    const AN_KV = 2;   // ★ (2026-12-18 09:54, 652차 펜닐 요청 'AniList 도 배경이 멀쩡한 것도 있는데 없는 것도 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 일본어 원제로도·TV/영화 둘 다·성인 작품도) TMDB 보충 찾는 방법 판 — 배경이 없는 AniList 기록은 이 판보다 낮으면 다시 물음
     const AN_GAP = 2.1;
     private static $anSkip = false;
     private static $anCalls = 0;
@@ -2833,7 +2929,12 @@ class MediaNet {
         if (!empty($it['epn']) && empty($rec['err']) && empty($rec['en'])) return true;   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네') 숫자 이름 회차의 옛 기록은 폴더 이름으로 한 번 다시
         if (time() - (int)($rec['t'] ?? 0) > self::ttlOf($rec)) return true;
         if (empty($rec['err']) && empty($rec['skv']) && self::skOn()) return true;   // ★ (2026-12-12 10:34, 547차 펜닐 요청 '섞는 방식에 Shoko 도 쓸 수 있게') Shoko 를 켠 뒤 아직 Shoko 에 묻지 않은 기록 — 한 번
+        if (self::anKvDue($rec)) return true;   // ★ (2026-12-18 09:54, 652차 펜닐 요청 'AniList 도 배경이 멀쩡한 것도 있는데 없는 것도 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 일본어 원제로도·TV/영화 둘 다·성인 작품도)
         return empty($rec['err']) && (int)($rec['qv'] ?? 0) < self::AN_QV;
+    }
+    /** ★ (2026-12-18 09:54, 652차 펜닐 요청 'AniList 도 배경이 멀쩡한 것도 있는데 없는 것도 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 일본어 원제로도·TV/영화 둘 다·성인 작품도) 받은 기록인데 배경(AniList 배너·TMDB 배경)이 없고 TMDB 보충을 새 방법으로 아직 안 물어본 것(TMDB 키가 있을 때만) */
+    private static function anKvDue($rec): bool {
+        return is_array($rec) && !empty($rec['ok']) && empty($rec['err']) && (int)($rec['kv'] ?? 0) < self::AN_KV && is_array($rec['d'] ?? null) && empty($rec['d']['hb']) && empty($rec['d']['tbackdrop']) && self::tmdbOn();
     }
     /** 종전 함수(애니 없이)를 부름 */
     private static function anBase(callable $f) { self::$anSkip = true; try { return $f(); } finally { self::$anSkip = false; } }
@@ -2888,7 +2989,7 @@ class MediaNet {
         $s = (string)preg_replace('/^\s*(?:episode|ep|epis[oó]dio)\.?\s*\d{1,4}\s+/iu', '', $s);   // ④ 앞쪽 'Episode 14 …'
         $s = (string)preg_replace('/\s+-\s+\d{1,4}(?:v\d)?(?:\s.*)?$/u', '', $s);   // ' - 04 …' 회차
         $s = (string)preg_replace('/\s+[-‒–—]\s+\d{1,4}(?:v\d)?(?:[\s._(\[].*)?$/u', '', $s);   // ④ '- 01.DVD'·'‒ 100'
-        $s = (string)preg_replace('/[\s._-]+(?:s\d{1,2}e\d{1,4}|e(?:p|pisode)?[\s._-]?\d{1,4}|第\s*\d+\s*[話话集]|제?\s*\d{1,4}\s*[화회])(?:[\s._-].*)?$/iu', '', $s);
+        $s = (string)preg_replace('/[\s._-]+(?:s\d{1,2}e\d{1,4}|e(?:p|pisode)?[\s._-]?\d{1,4}|第\s*\d+\s*[話话集]|제?\s*\d{1,4}\s*(?:sp\s*)?[화회])(?:[\s._-].*)?$/iu', '', $s);   // ★ (2026-12-19 10:25, 674차 펜닐 제보·화면 '아마기 브릴리언트 파크 BD-14SP화') '14SP화' 도 회차 꼬리로 뗌(SP = 특별편)
         $s = (string)preg_replace('/[\s._-]+(?:s\d{1,2}e\d{1,4}|e(?:p|pisode)?[\s._-]?\d{1,4}|epis[oó]dio\s*\d{1,4})v\d(?:[\s._-].*)?$/iu', '', $s);   // ④ 'Ep05v2'·'S01E06v2'·'Episódio 1'
         $s = (string)preg_replace('/\s+epis[oó]dio\s*\d{1,4}(?:\s.*)?$/iu', '', $s);
         $s = (string)preg_replace('/\s+#\d{1,4}(?:v\d)?(?:\s.*)?$/u', '', $s);   // ④ '#01'
@@ -2935,6 +3036,7 @@ class MediaNet {
         $body = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $cerr = curl_errno($ch);
+        self::sslSeen($cerr);   // ★ (2026-12-18 10:40, 653차 펜닐 요청 'cacert.pem — 서버 환경에 따라 자동으로 알려 주기') 인증서 확인 실패면 관리 창에 경고
         curl_close($ch);
         if ($code === 429) {   // 한도 — 다음 차례를 1분 뒤로
             $lh = @fopen($dir . '/anilist_rate.lock', 'c+');
@@ -3042,16 +3144,22 @@ class MediaNet {
     private static function anKoFill(array &$d, string $km, array $qs, string $na): void {
         // TMDB 한국어 보충 — 영어·로마자 제목으로 찾아 일본어 원제가 같거나(또는 제목이 거의 같고) 연도가 1년 안이면 한국어 제목·줄거리
         $kmo = self::tmdbOn() ? self::storeGet('anq_0', $km) : null;
-        if (is_array($kmo) && is_array($kmo['k'] ?? null) && time() - (int)($kmo['t'] ?? 0) < self::MISS_TTL) {
+        if (is_array($kmo) && is_array($kmo['k'] ?? null) && time() - (int)($kmo['t'] ?? 0) < self::MISS_TTL && (int)($kmo['v'] ?? 0) >= self::AN_KV) {   // ★ (2026-12-18 09:54, 652차 펜닐 요청 'AniList 도 배경이 멀쩡한 것도 있는데 없는 것도 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 일본어 원제로도·TV/영화 둘 다·성인 작품도) 찾는 방법이 바뀐 판(v) 전 기억은 쓰지 않음
             foreach ($kmo['k'] as $kk => $kv) { if ($kk === 'tbackdrop' && !empty($d['hb'])) continue; $d[$kk] = $kv; }
         } elseif (self::tmdbOn()) {
-            $tv = $d['format'] !== 'MOVIE';
+            // ★ (2026-12-18 09:54, 652차 펜닐 요청 'AniList 도 배경이 멀쩡한 것도 있는데 없는 것도 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 일본어 원제로도·TV/영화 둘 다·성인 작품도)
+            //   종전: 영어·로마자 제목으로만, 형식대로 한 종류(MOVIE 면 영화, 나머지는 TV)만, 성인 제외 → AniList 배너가 없는 작품의 TMDB 배경을 많이 놓침.
+            //   이제: 영어·로마자 → 일본어 원제 순으로 묻고, 그 종류에서 못 찾으면 다른 종류(TV↔영화 — OVA·ONA·스페셜이 영화로 올라간 것 등)에서도. 성인 애니(장르 Hentai — 572차와 같은 판정)만 성인 포함.
+            //   맞는지 보는 규칙(원제 95%·제목 90%·연도 ±1)은 그대로
+            $tv0 = $d['format'] !== 'MOVIE';
+            $adult = in_array(self::AN_GENRE['Hentai'], (array)($d['genres'] ?? []), true);
             $d0 = $d;
             $tErr = false;
-            foreach (array_values(array_unique(array_filter($qs))) as $tq) {
+            foreach ([$tv0, !$tv0] as $tv) {
+            foreach (array_values(array_unique(array_filter(array_merge($qs, [$na])))) as $tq) {
                 $te = false;
-                $tr = self::tmdbGet($tv ? '/search/tv' : '/search/movie', ['query' => $tq, 'language' => 'ko-KR', 'include_adult' => 'false'], $te);
-                if ($te) { $tErr = true; break; }
+                $tr = self::tmdbGet($tv ? '/search/tv' : '/search/movie', ['query' => $tq, 'language' => 'ko-KR', 'include_adult' => $adult ? 'true' : 'false'], $te);
+                if ($te) { $tErr = true; break 2; }
                 $hit = null;
                 foreach (array_slice((array)($tr['results'] ?? []), 0, 10) as $x) {
                     if (!is_array($x) || (int)($x['id'] ?? 0) <= 0) continue;
@@ -3070,9 +3178,10 @@ class MediaNet {
                 $ko = trim((string)($hit['overview'] ?? ''));
                 if ($ko !== '' && preg_match('/[\x{AC00}-\x{D7A3}\x{1100}-\x{11FF}\x{3130}-\x{318F}]/u', $ko)) { $d['plot'] = mb_substr($ko, 0, 4000, 'UTF-8'); $d['ko'] = 1; }   // ★ (2026-12-13 10:16, 570차) 한글 글자 범위로
                 if (empty($d['hb']) && self::img($hit['backdrop_path'] ?? '') !== '') $d['tbackdrop'] = self::img($hit['backdrop_path']);
-                break;
+                break 2;
             }
-            if (!$tErr) { $kd = []; foreach (['tmdb_id', 'tmdb_type', 'title', 'plot', 'ko', 'tbackdrop'] as $kk) if (isset($d[$kk]) && ($d[$kk] !== ($d0[$kk] ?? null))) $kd[$kk] = $d[$kk]; self::storePut('anq_0', $km, ['t' => time(), 'k' => $kd]); }
+            }
+            if (!$tErr) { $kd = []; foreach (['tmdb_id', 'tmdb_type', 'title', 'plot', 'ko', 'tbackdrop'] as $kk) if (isset($d[$kk]) && ($d[$kk] !== ($d0[$kk] ?? null))) $kd[$kk] = $d[$kk]; self::storePut('anq_0', $km, ['t' => time(), 'k' => $kd, 'v' => self::AN_KV]); }
         }
     }
     /** AniList 그림 주소인지(그 그림 서버만 — 다른 곳은 받지 않음) */
@@ -3089,9 +3198,9 @@ class MediaNet {
         $rec = $old;
         $pa = MediaLibrary::netPinAn($libId, $key);   // ★ (2026-12-12 23:18, 562차 펜닐 요청 '정보 고치기에서 다른 것(MetaTube·AniList)도 직접 바꾸게') 직접 고른 AniList — 검색 없이 그 번호로(30일마다·고른 것이 바뀌면 다시 받음)
         if ($pa > 0) {
-            if (!is_array($rec) || (int)($rec['pa'] ?? 0) !== $pa || time() - (int)($rec['t'] ?? 0) > self::ttlOf($rec)) {
+            if (!is_array($rec) || (int)($rec['pa'] ?? 0) !== $pa || time() - (int)($rec['t'] ?? 0) > self::ttlOf($rec) || self::anKvDue($rec)) {   // ★ (2026-12-18 09:54, 652차 펜닐 요청 'AniList 도 배경이 멀쩡한 것도 있는데 없는 것도 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 일본어 원제로도·TV/영화 둘 다·성인 작품도) 배경 없는 것은 새 방법으로 한 번 더
                 $nr = self::anById($pa);
-                if (!empty($nr['ok'])) { $nr['t'] = time(); $nr['qv'] = self::AN_QV; $nr['skv'] = 1; $nr['pin'] = 1; $nr['pa'] = $pa; $rec = $nr; }
+                if (!empty($nr['ok'])) { $nr['t'] = time(); $nr['qv'] = self::AN_QV; $nr['skv'] = 1; $nr['pin'] = 1; $nr['pa'] = $pa; $nr['kv'] = self::AN_KV; $rec = $nr; }
                 elseif (is_array($rec) && !empty($rec['ok']) && (int)($rec['pa'] ?? 0) === $pa) $rec['t'] = time() - self::OK_TTL + self::ERR_TTL;
                 else $rec = ['ok' => false, 'err' => !empty($nr['err']), 't' => time(), 'pin' => 1, 'pa' => $pa];
                 self::anPut($libId, $key, $rec);
@@ -3105,7 +3214,7 @@ class MediaNet {
             if (is_array($sk) && empty($sk['err'])) $rec['skv'] = 1;   // Shoko 에 물어봄(찾음·못 찾음)
             $rec['t'] = time();
             if (is_array($sk) && !empty($sk['err']) && !empty($rec['ok'])) $rec['t'] = time() - self::OK_TTL + 3600;   // Shoko 가 안 될 때 받은 AniList 정보는 1시간 뒤 다시(Shoko 를 다시 봄)
-            if (empty($rec['err'])) $rec['qv'] = self::AN_QV;
+            if (empty($rec['err'])) { $rec['qv'] = self::AN_QV; $rec['kv'] = self::AN_KV; }   // ★ (2026-12-18 09:54, 652차 펜닐 요청 'AniList 도 배경이 멀쩡한 것도 있는데 없는 것도 많음 — TMDB·MetaTube 기준으로' · 펜닐 결정: 일본어 원제로도·TV/영화 둘 다·성인 작품도) 판
             if (!empty($it['epn']) && empty($rec['err'])) $rec['en'] = 1;   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네')
             $rec = self::markMiss($rec, $old);
             if (!empty($rec['err']) && is_array($old) && !empty($old['ok'])) { $rec = $old; $rec['t'] = time() - self::OK_TTL + self::ERR_TTL; }
@@ -3196,11 +3305,15 @@ class MediaNet {
             if ($got && !$first && !isset($fl['pan'][$k])) continue;   // ★ (2026-12-12 23:18, 562차 펜닐 요청 '정보 고치기에서 다른 것(MetaTube·AniList)도 직접 바꾸게') 직접 고른 AniList 는 늘 입힘
             if (isset($it['file_title'])) $it['title'] = $it['file_title'];
             unset($it['tposter'], $it['tbackdrop'], $it['mposter'], $it['mbackdrop']);
+            if (!empty($it['nyr'])) unset($it['year'], $it['nyr']);   // 680차: 앞 정보처(TMDB·MetaTube)가 채운 연도·장르도 제목처럼 되돌린 뒤 AniList 것으로
+            if (!empty($it['ngn'])) unset($it['genres'], $it['ngn']);
             $d = $r['d'];
             $t = (int)($r['t'] ?? 0);
             if (empty($it['poster']) && (!empty($d['hp']) || !isset($d['hp']))) $it['mposter'] = self::imgUrl($libId, $k, 'ap', $t);   // ★ (2026-12-12 10:34, 547차) hp: 포스터 있음(546차 기록은 표시가 없어 종전대로)
             if (empty($it['fanart'])) { if (!empty($d['hb'])) $it['mbackdrop'] = self::imgUrl($libId, $k, 'ab', $t); elseif (!empty($d['tbackdrop'])) $it['tbackdrop'] = $d['tbackdrop']; }
             if (!empty($d['title'])) { $it['file_title'] = (string)($it['title'] ?? ''); $it['title'] = isset($d['st']) && is_string($d['st']) && $d['st'] !== '' ? $d['st'] : self::anShowTitle($d); }   /* ★ (2026-12-13 10:43, 572차) 성인 애니는 일본어 원제 — 가벼운 색인은 st */
+            if (empty($it['year']) && !empty($d['year'])) { $it['year'] = $d['year']; $it['nyr'] = 1; }   // ★ (2026-12-19 13:44, 680차 펜닐 제보·화면 '목록에 연도·장르가 되는 것도 있고 안 되는 것도 — 상세에는 나옴') 상세(anOne)처럼 — 연도는 비었을 때만, 장르는 AniList 값(파일·NFO 장르가 있으면 그대로)
+            if (!empty($d['genres']) && is_array($d['genres']) && (empty($it['genres']) || !empty($it['ngn']))) { $it['genres'] = array_values($d['genres']); $it['ngn'] = 1; }
         }
         unset($it);
         return $out;
