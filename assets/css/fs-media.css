@@ -134,7 +134,7 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-tr.head { background: #141821; color: var(--mx-muted); font-size: 12px; min-height: 38px; }
 .mx-tr.head button { border: 0; background: none; color: inherit; padding: 0; text-align: left; font-size: 12px; }
 .mx-tr.head button.on { color: #fff; font-weight: 700; }
-.mx-tr:not(.head):hover { background: #151a22; }
+.mx-tr:not(.head):hover { background: #1f242d; }   /* ★ (2026-12-20 18:40, 709차 펜닐 요청·화면 '목록에서 마우스 hover 구분감이 살짝 약함') #151a22 → #1f242d(바탕 #101318 와 차이를 키움 — 고르는 중 파란 바탕과 헷갈리지 않게 회색빛). 본 작품 표시(701차부터 hover 와 같음)·주황 묶음 줄도 같은 색. 종전 #151a22 */
 .mx-tr .mx-tthumb { width: 32px; height: 48px; border-radius: 4px; background: #262d3b; overflow: hidden; position: relative; }
 .mx-tr .mx-tthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .mx-tr .mx-tt { min-width: 0; display: flex; flex-direction: column; }
@@ -209,7 +209,7 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-epc.cur b { color: var(--mx-accent, #5b8cff); }   /* ★ (2026-12-13 00:20, 563차) 지금 상세에 보이는 회차 — 글자만 */
 /* ★ (2026-12-13 11:14, 573차 펜닐 요청 '지금 몇 화를 고르고 있는지 체크 · 목록에 인터넷 정보·묶음 상태 · 팝업 작업') */
 .mx-epnow { font-style: normal; display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; padding: 1px 7px; border-radius: 99px; background: var(--mx-accent, #5b8cff); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 1px; }
-.mx-epc.cur .mx-poster { box-shadow: 0 0 0 2px var(--mx-accent, #5b8cff); }
+.mx-epc.cur .mx-poster { box-shadow: 0 0 0 3px var(--mx-accent, #5b8cff); }   /* ★ (2026-12-20 18:39, 709차 펜닐 요청·화면 '회차 목록에 선택된 테두리가 약함 — 살짝 크게') 2px → 3px(카드 마우스 올림·본 작품 테두리와 같은 굵기). 종전 0 0 0 2px */
 .mx-epcnt { font-size: 13px; font-weight: 500; color: var(--mx-muted); margin-left: 6px; }
 .mx-chip { font-style: normal; display: inline-block; margin-right: 5px; padding: 0 6px; border-radius: 99px; font-size: 11px; line-height: 17px; border: 1px solid var(--mx-line-2); color: var(--mx-muted); vertical-align: 1px; }
 .mx-chip.on { border-color: rgba(91, 140, 255, .6); color: #9db8ff; }
@@ -1597,11 +1597,11 @@ a.mx-person:hover b, a.mx-person:focus-visible b { color: var(--mx-accent); }
          .mx-tr.mx-focus { background: rgba(91,149,255,.16); } */
 .mx-card.mx-focus .mx-poster::before { content: ''; position: absolute; inset: 0; z-index: 2; border-radius: inherit; box-shadow: inset 0 0 0 2px var(--mx-accent); pointer-events: none; }
 .mx-grpcard.mx-focus .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22), inset 0 0 0 2px var(--mx-accent); }   /* ★ (2026-12-20 15:58, 702차 재점검 재현 — 묶음 카드 본 작품 표시가 hover 와 38픽셀 다름) 묶음 카드 hover(98줄)와 같은 겹친 모양 + 안쪽 테두리 */
-.mx-tr.mx-focus { background: #151a22; }
+.mx-tr.mx-focus { background: #1f242d; }   /* ★ (2026-12-20 18:40, 709차 펜닐 요청·화면 '목록에서 마우스 hover 구분감이 살짝 약함') #151a22 → #1f242d(바탕 #101318 와 차이를 키움 — 고르는 중 파란 바탕과 헷갈리지 않게 회색빛). 본 작품 표시(701차부터 hover 와 같음)·주황 묶음 줄도 같은 색. 종전 #151a22 */
 /* ★ (2026-12-20 15:52, 702차 재점검 재현 — 691차 주황 묶음 줄 규칙이 마우스 올림·본 작품 바탕보다 우선)
    재현(목록 보기 애니고르기): 주황 묶음 줄은 마우스를 올려도·본 작품 표시가 붙어도 바탕이 그대로(rgba 224,170,80,.03) — 초록 묶음 줄·보통 줄은 #151a22 로 바뀜.
    → 주황 묶음 줄도 같은 바탕(왼쪽 주황 띠는 그대로). 고르는 중 파란 표시는 이 규칙보다 우선(종전 그대로) */
-.mx-tr.mx-ingrp.mx-galt:not(.head):not(.mx-picked):hover, .mx-tr.mx-ingrp.mx-galt.mx-focus:not(.mx-picked) { background: #151a22; }   /* 고른 줄(.mx-picked)은 빼서 파란 표시 그대로 */
+.mx-tr.mx-ingrp.mx-galt:not(.head):not(.mx-picked):hover, .mx-tr.mx-ingrp.mx-galt.mx-focus:not(.mx-picked) { background: #1f242d; }   /* ★ (2026-12-20 18:40, 709차 펜닐 요청·화면 '목록에서 마우스 hover 구분감이 살짝 약함') #151a22 → #1f242d(바탕 #101318 와 차이를 키움 — 고르는 중 파란 바탕과 헷갈리지 않게 회색빛). 본 작품 표시(701차부터 hover 와 같음)·주황 묶음 줄도 같은 색. 종전 #151a22 */   /* 고른 줄(.mx-picked)은 빼서 파란 표시 그대로 */
 
 /* ★ (2026-12-20 16:12, 703차 펜닐 요청 '마우스 hover 시나 선택되었을 때 테두리를 살짝 더 크게, 색상을 다른 걸로')
    마우스 올림(686·694차)·본 작품 표시(698·701·702차) 테두리: 2px 파랑(--mx-accent) → 3px 흰색. 파랑은 [선택]으로 고른 표시, 초록·주황은 묶음 색이라 겹치지 않게.

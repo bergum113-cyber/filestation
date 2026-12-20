@@ -615,6 +615,15 @@
             h += '</div></section>';
         }
         main.innerHTML = h;
+        // ★ (2026-12-20 18:41, 709차 펜닐 요청 '홈 이어보기에서 동영상을 보고 뒤로 가기를 눌렀을 때 어떤 것을 보았는지 선택 테두리가 없음')
+        //   재생 화면에서 홈으로 돌아오면(뒤로 가기 — 바로 전 화면이 재생) 이어 보기 줄의 그 카드(같은 파일 먼저, 없으면 같은 작품)에 본 작품 표시(.mx-focus — 라이브러리 699차와 같은 모양).
+        //   스크롤은 하지 않음 · 홈을 조용히 다시 그려도(quiet) 다시 붙음 · 다른 화면으로 가면 없어짐
+        if (S.lastPlay && S.prevRoute && S.prevRoute.name === 'play') {
+            const lp = S.lastPlay, cards = Array.from(main.querySelectorAll('.mx-strip a.mx-card[href^="#/play/"]'));
+            const pre = '#/play/' + encodeURIComponent(lp.lib) + '/' + encodeURIComponent(lp.key) + '/';
+            const hit = cards.find((a) => a.getAttribute('href') === playHref(lp.lib, lp.key, lp.file)) || cards.find((a) => a.getAttribute('href').indexOf(pre) === 0);
+            if (hit) hit.classList.add('mx-focus');
+        }
         if (SEC === 'video') homeFill(libs);   // ★ (2026-12-09 01:25, 498차 펜닐 제보 '홈에서 이어보기/골라보기/새로추가 등등 갱신이 안되네') 홈에 있는 동안에도 인터넷 정보를 받고, 받은 것이 있으면 다 끝난 뒤 한 번 조용히 다시 그림
         if (quiet && S.keepY != null) { window.scrollTo(0, S.keepY); }   // ★ (2026-12-06 21:32, 420차 펜닐 요청) 조용히 다시 그릴 때 보던 자리
         S.keepY = null;
@@ -1508,7 +1517,7 @@
         // ★ (2026-12-15 14:56, 609차 펜닐 제보·화면 '작품 상세 배우 출연 작품에 같은 작품인데 회차대로 나옴') 배우·제작사·레이블 줄에서 지금 보는 작품의 다른 회차는 뺌(지금 작품이 회차 수만큼 다시 나왔음) — 회차 묶음(grpEps)을 기다려 그 열쇠로. 남는 게 없으면 그 줄은 안 보임
         if (grpP) { try { await grpP; } catch (e) {} }
         const same = S.curGrp && S.curGrp.lib === String(lib.id) && S.curGrp.key === it.key ? new Set(S.curGrp.keys) : null;
-        if (r && r.success && same) r.rows = (r.rows || []).map((row) => (row.kind === 's' ? row : Object.assign({}, row, { items: (row.items || []).filter((x) => !(same.has(x.key) && String(x._lib || lib.id) === String(lib.id))) }))).filter((row) => (row.items || []).length);
+        if (r && r.success && same) r.rows = (r.rows || []).map((row) => (row.kind === 's' ? row : Object.assign({}, row, { _all: row.items || [], items: (row.items || []).filter((x) => !(same.has(x.key) && String(x._lib || lib.id) === String(lib.id))) }))).filter((row) => (row.items || []).length);   // 709차: _all — 편수는 빼기 전 목록으로(아래)
         const box = $('#mx-related');
         if (seq !== S.renderSeq || !box || !r || !r.success || !(r.rows || []).length) return;
         const L = { id: lib.id, type: lib.type };
@@ -1522,8 +1531,13 @@
         // ★ (2026-12-16 14:52, 625차 펜닐 요청 '출연 작품·시리즈 줄에 보이는 작품이 적은데 — 이 서버 라이브러리 기준으로 찾은 것이라고 표시해야 왜 적은지 앎') 줄들 맨 위에 한 줄(줄마다 넣으면 번잡)
         // ★ (2026-12-16 15:08, 626차 펜닐 요청 '안내가 각 줄 제목 옆에 따로 있는 게 좋을 듯') 625차의 맨 위 한 줄 → 줄마다 제목 옆(좁은 화면은 제목 아래로 내려감)
         box.innerHTML = r.rows.map((row, ri) => {
-            const its = row.items || [], gs = relGroups(L, its);
-            RS[ri] = { gs, shown: Math.min(RPER, gs.length), tot: Math.max(gs.length, Number(row.n || 0) - (its.length - gs.length)), kind: row.kind, name: row.name };
+            // ★ (2026-12-20 18:33, 709차 펜닐 제보·화면 '배우 출연 작품 35편 — 개별 파일 기준, 묶음은 한 편으로' · 모두 보기는 11편)
+            //   재현(지금 작품을 6화 묶음, 배우 출연 13파일 = 5편으로 응답을 만듦): 상세 줄 10편 · 모두 보기 5편. 서버 n 은 파일 수(지금 작품 회차 포함)인데
+            //   위에서 지금 작품 회차를 목록에서 먼저 빼고 '접힌 회차 수'만 n 에서 빼 → 뺀 회차 수(묶음 크기−1)만큼 많게 셈.
+            //   → 편수는 빼기 전 목록(_all)으로 모두 보기와 같은 셈(n − 접힌 회차 수). 카드(지금 작품 뺌)·'더 보기'는 그대로.
+            //   종전: tot: Math.max(gs.length, Number(row.n || 0) - (its.length - gs.length))
+            const its = row.items || [], all = row._all || its, gsAll = all === its ? null : relGroups(L, all), gs = relGroups(L, its);   // gsAll 먼저(묶음 표시 _gk 는 마지막 계산 — 종전처럼 카드 목록 기준으로 남음)
+            RS[ri] = { gs, shown: Math.min(RPER, gs.length), tot: Math.max(gs.length, Number(row.n || 0) - (all.length - (gsAll || gs).length)), kind: row.kind, name: row.name };
             return '<section class="mx-relrow"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">'
             + esc(row.kind === 'a' ? T('mx_rel_cast', { n: row.name }) : relLabel(row.kind) + ' · ' + row.name) + '</h2><span class="mx-relcnt">' + esc(T(lib.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: RS[ri].tot.toLocaleString() })) + '</span><span class="mx-relnote">' + esc(T('mx_rel_local')) + '</span></div>'
             + '<a href="' + esc(relHref(lib.id, row.kind, row.name)) + '">' + esc(T('mx_see_all')) + '</a></div>'
@@ -1576,7 +1590,11 @@
         const im = kind === 'a' ? relImg(r.img, 'w185') : '';
         const rgs = relGroups(lib, r.items || []), rn = Math.max(0, Number(r.n || 0) - ((r.items || []).length - rgs.length));   // ★ (2026-12-15 14:46, 609차 펜닐 제보·화면 '작품 상세 배우 출연 작품에 같은 작품인데 회차대로 나옴') 모아 보기도 회차는 한 장 · 편수도 묶은 수로
         // ★ (2026-12-16 14:52, 625차 펜닐 요청 '출연 작품·시리즈 줄에 보이는 작품이 적은데 — 이 서버 라이브러리 기준으로 찾은 것이라고 표시해야 왜 적은지 앎') 모아 보기 편수 옆에도
-        main.innerHTML = '<div class="mx-dtop"><button type="button" class="mx-btn" data-act="back">' + ico('back') + esc(lib.name) + '</button></div>'
+        // ★ (2026-12-20 18:34, 709차 펜닐 요청 '배우 출연 작품 모두 보기에서 위 라이브러리 버튼을 누르면 상세의 라이브러리 버튼처럼 라이브러리로 감 — 해당 상세 화면으로 가는 게 맞음')
+        //   상세 '모두 보기'로 들어온 모아 보기면(이 주소와 적어 둔 주소가 같음 — 여기서 작품을 눌렀다 뒤로 와도 그대로) 위 버튼은 그 작품 제목·그 상세로. 주소를 바로 열었거나 새로고침이면 종전처럼 라이브러리
+        const relSame = (a, b) => { try { return decodeURIComponent(String(a)) === decodeURIComponent(String(b)); } catch (e) { return String(a) === String(b); } };
+        S.relBack = S.relFrom && relSame(S.relFrom.rel, location.hash) ? S.relFrom : null;
+        main.innerHTML = '<div class="mx-dtop"><button type="button" class="mx-btn" data-act="back">' + ico('back') + esc(S.relBack ? (S.relBack.title || T('mx_back')) : lib.name) + '</button></div>'   // 709차: 종전 esc(lib.name) · 710차: 상세로 가는데 제목이 비면 '뒤로'(종전 709차 S.relBack && S.relBack.title ? S.relBack.title : lib.name)
             + '<div class="mx-top mx-reltop">'
             + (kind === 'a' ? '<span class="mx-face mx-relface" data-i="' + esc(String(r.name || '').slice(0, 1)) + '" style="background:hsl(' + hue(r.name || '') + ' 25% 28%)">' + (im ? '<img alt="" onerror="this.parentNode.textContent=this.parentNode.dataset.i" src="' + esc(im) + '">' : esc(String(r.name || '').slice(0, 1))) + '</span>' : '')
             + '<div class="mx-relname"><span class="mx-sub">' + esc(relLabel(kind)) + '</span><h1>' + esc(r.name) + '</h1><span class="mx-sub">' + esc(T(lib.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: rn.toLocaleString() }) + ' · ' + T('mx_rel_local')) + '</span></div></div>'
@@ -1784,6 +1802,7 @@
     }
 
     async function viewPlay(seq, libId, key, file, fromStart) {
+        S.lastPlay = { lib: String(libId), key: String(key), file: String(file || '') };   // ★ (2026-12-20 18:41, 709차 펜닐 요청 '홈 이어보기에서 동영상을 보고 뒤로 가기를 눌렀을 때 어떤 것을 보았는지 선택 테두리가 없음') 무엇을 재생했는지(홈 이어 보기 표시용)
         document.body.classList.add('mx-playing');
         if (window.MXMusic) MXMusic.pauseForVideo();   // ★ (2026-12-06 17:10, 413차 펜닐 요청) 동영상을 틀면 음악은 멈춤
         main.innerHTML = '<div class="mx-loading"><div class="mx-spin"></div></div>';
@@ -2849,6 +2868,7 @@
         playerLeave();   // 재생 화면을 떠나면 이어 보기 저장·변환 멈춤
         const r = parseRoute();
         main.classList.remove('mx-hasbg'); main.style.removeProperty('--mx-bgu');   // ★ (2026-12-14 21:35, 588차 펜닐 제보·화면 '상세 배경을 위쪽만·화면 전체로 할 때 그림이 잘림 — 다른 프로그램(Emby·Jellyfin)과 많이 다름') 화면 전체 배경(이어 붙인 그림)은 상세에서만
+        if (r.name !== 'rel' && r.name !== 'item' && r.name !== 'play') S.relFrom = null;   // ★ (2026-12-20 18:37, 709차 펜닐 요청 '배우 출연 작품 모두 보기에서 위 라이브러리 버튼 — 해당 상세 화면으로 가는 게 맞음') 상세·모아 보기·재생 밖으로 가면 '모아 보기에 온 상세' 기록을 지움
         S.prevRoute = S.route;   // ★ (2026-12-13 16:25, 583차) 바로 전 화면 — 상세 [뒤로] 가 라이브러리에서 바로 왔는지 볼 때
         S.route = r;
         const seq = ++S.renderSeq;
@@ -2874,6 +2894,15 @@
 
     // 공통 단추(main.onclick 은 라이브러리 화면이 쓰므로 문서 단위로)
     document.addEventListener('click', (e) => {
+        // ★ (2026-12-20 18:37, 709차 펜닐 요청 '배우 출연 작품 모두 보기에서 위 라이브러리 버튼 — 해당 상세 화면으로 가는 게 맞음')
+        //   상세에서 모아 보기(#/rel/… — 관련 줄 제목 옆·끝 칸 '모두 보기', 위쪽 배우 얼굴 등)를 누르면 어느 상세에서 왔는지 적어 둠 → 모아 보기 위 버튼이 그 상세로(viewRel·아래 'back').
+        //   누를 때만 적음(모아 보기에서 작품을 눌렀다 뒤로 돌아온 것은 그대로). 홈·라이브러리 등 다른 화면으로 가면 지움(route)
+        const relA = e.target.closest ? e.target.closest('a[href^="#/rel/"]') : null;
+        // ★ (2026-12-20 18:52, 710차 709차 재점검 재현) 상세 제목이 로고 그림(titleHtml — <h1><img alt="제목"></h1>)이면 글자가 비어 버튼이 라이브러리 이름인데 누르면 상세로 갔음
+        //   (재현: 제목을 로고 그림으로 바꿔 넣고 모두 보기 → 버튼 '애니고르기' → 누르면 #/item/…) → 글자가 없으면 그림의 alt(제목), 그래도 없으면 '뒤로'(viewRel).
+        //   종전 title: String(((main.querySelector('.mx-dhead h1') || {}).textContent) || '').trim()
+        const relH1 = main.querySelector('.mx-dhead h1'), relImgT = relH1 && relH1.querySelector('img[alt]');
+        if (relA && S.route && S.route.name === 'item' && main.contains(relA)) S.relFrom = { rel: relA.getAttribute('href'), hash: '#/item/' + S.route.lib + '/' + encodeURIComponent(S.route.key), title: String((relH1 && relH1.textContent.trim()) || (relImgT && relImgT.getAttribute('alt')) || '').trim() };
         const a = e.target.closest('[data-act]');
         if (!a) return;
         const act = a.dataset.act;
@@ -2881,6 +2910,8 @@
             e.preventDefault();
             // ★ (2026-12-07 23:45, 445차 펜닐 제보) 음악 앨범·아티스트 화면은 그 라이브러리로(보던 탭·폴더·스크롤 그대로) — 종전엔 브라우저 뒤로가기라 다른 앨범을 여러 번 눌러 들어오면 앨범을 하나씩 되짚었음. 영화·TV 상세는 종전대로
             if (S.route && (S.route.name === 'album' || S.route.name === 'artist') && S.route.lib) location.hash = '#/lib/' + S.route.lib;
+            // ★ (2026-12-20 18:34, 709차 펜닐 요청 '배우 출연 작품 모두 보기에서 위 라이브러리 버튼을 누르면 상세의 라이브러리 버튼처럼 라이브러리로 감 — 해당 상세 화면으로 가는 게 맞음') 상세 '모두 보기'로 들어온 모아 보기는 그 상세로 — 바로 전 화면이 그 상세면 뒤로(보던 자리 그대로), 아니면 그 상세 주소로
+            else if (S.route && S.route.name === 'rel' && S.relBack && S.relBack.hash) { if (S.cameFromApp && S.prevRoute && S.prevRoute.name === 'item' && ('#/item/' + S.prevRoute.lib + '/' + encodeURIComponent(S.prevRoute.key)) === S.relBack.hash) history.back(); else location.hash = S.relBack.hash; }
             else if (S.cameFromApp && S.prevRoute && S.prevRoute.name === 'lib' && String(S.prevRoute.id) === String(S.route && S.route.lib)) history.back();   // ★ (2026-12-13 16:25, 583차 펜닐 제보 '상세 위 뒤로 단추는 그 라이브러리로 가야 하는데, 출연 작품·제작자·시리즈를 누른 다음엔 브라우저 뒤로처럼 됨')
             else { if (S.route && S.route.name === 'item' && S.route.key) S.libFocus = { lib: String(S.route.lib), key: S.route.key }; location.hash = '#/lib/' + (S.route && S.route.lib); }   // ★ (2026-12-20 14:43, 698차 펜닐 요청 '상세에서 자기 라이브러리로 가는 단추 — 라이브러리 처음으로 가지 말고 그 작품이 있는 포스터/목록 자리로 — 어느 쯤인지 알 수 있게') 그 작품 자리로(아래 viewLib) — 종전: location.hash = '#/lib/' + … 만(맨 처음)   //   재현: 상세 → 배우·제작사·시리즈·관련 작품 → 상세에서 [‹ 라이브러리] 를 누르면 history.back() 이라 바로 전 화면(모아 보기·앞 작품)으로 감 → 바로 전이 그 라이브러리일 때만 뒤로(기록이 쌓이지 않게), 아니면 그 라이브러리로(보던 자리·폴더·찾기 그대로)
         }
