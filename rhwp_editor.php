@@ -3,7 +3,7 @@ require_once __DIR__ . '/php_version_check.php';
 /**
  * rhwp-studio HWP 에디터 래퍼
  * https://github.com/edwardkim/rhwp
- * @rhwp_version 0.9.2
+ * @rhwp_version 0.9.3
  */
 
 require_once __DIR__ . '/config.php';
@@ -589,7 +589,11 @@ ob_start('fs_icon_convert_html');
   window.addEventListener('keydown', window.__rhwpEarlyKeydown, false);
   document.addEventListener('keydown', window.__rhwpEarlyKeydown, false);
   </script>
-  <script type="module" crossorigin src="index-DmuQUW9d.js?v=<?php echo APP_VERSION; ?>"></script>
+  <!-- ★ (2026-12-21 10:06, 711차 rhwp 0.9.3 업그레이드 재현) index js 주소에 ?v= 를 붙이지 않음 — 청크(viewport-document-session·canvaskit-renderer·plugin 등)가 ./index-<해시>.js 를 ?v 없이 import 하므로,
+       ?v= 를 붙이면 브라우저가 다른 모듈로 보고 rhwp 가 두 벌 뜸. 0.9.3 '본문 먼저 열기'(환경 설정) → [전체 편집기에서 계속] 뒤 Ctrl+S 하면 두 벌이 각각 내보내고
+       래퍼는 마지막 것(빈 문서 + 넣은 글자)을 저장했음(재현: footnote-01.hwp 6쪽 → 1쪽 'FS' 만, index 요청 2개·HWP Blob 2개). 이름에 빌드 해시가 있어 새 빌드면 이름이 바뀌므로 캐시 문제 없음.
+       종전: index js 주소 뒤에 ?v=(FileStation 버전)을 붙였음. css 는 청크가 부르지 않아 ?v= 그대로 -->
+  <script type="module" crossorigin src="index-BlG9OKls.js"></script>
   <link rel="stylesheet" crossorigin href="index-CNe2P9v2.css?v=<?php echo APP_VERSION; ?>">
 <style>/* ★ (2026-10-26) 선 그림 아이콘(이모지 대신, 원본 api/FsIcons.php) — 글자색을 따름 */ .fs-ico{width:1.2em;height:1.2em;vertical-align:-0.2em;flex-shrink:0} .fs-ico-ok{color:#157347} .fs-ico-err{color:#c62828} .fs-ico-warn{color:#b45309} .tb-icon-text .fs-ico{display:block;width:18px;height:18px} .sb-highlight-icon .fs-ico{width:1em;height:1em}</style>
 </head>
@@ -1643,6 +1647,7 @@ ob_start('fs_icon_convert_html');
         'save_failed_prefix' => __('rhwp_ed_save_failed_prefix', '저장 실패: '),
         'unknown' => __('unknown_error', '알 수 없는 오류'),
         'not_opened' => __('rhwp_ed_not_opened', '문서가 열리지 않아 서버에 저장하지 않았습니다.'),
+        'reader_view' => __('rhwp_ed_reader_view', '먼저 열기(읽기 화면)에서는 서버에 저장하지 않습니다. 위의 [전체 편집기에서 계속]을 누른 뒤 저장하세요.'),   // ★ (2026-12-21 09:54, 711차 rhwp 0.9.3 업그레이드 재현) 아래 rhwpReaderViewNow
         'saving_server' => __('rhwp_ed_saving_server', '서버에 저장 중...'),
         'saving_server_name' => __('rhwp_ed_saving_server_name', '서버에 저장 중... ({name})'),
         'cancelled' => __('rhwp_ed_cancelled', '취소되었습니다'),
@@ -1733,6 +1738,14 @@ ob_start('fs_icon_convert_html');
         new MutationObserver(() => { if (RHWP_OPEN_FAIL_RE.test(sb.textContent || '')) window.__rhwpOpenFailSeen = true; })
             .observe(sb, { childList: true, characterData: true, subtree: true });
     })();
+    // ★ (2026-12-21 09:54, 711차 rhwp 0.9.3 업그레이드 재현)
+    //   0.9.3 새 기능 '본문을 먼저 열고 뒤쪽은 읽는 동안 조판'([도구 › 환경 설정] 체크 상자, 기본 꺼짐 — rhwp-settings import.viewportLayout)을 켜면 문서가 가벼운 읽기 화면(.viewport-document-view)으로 열리고
+    //   편집기 쪽 문서는 비워짐(releaseDocument — 상태줄 '새 문서.hwp — 1페이지'). 그 상태에서 Ctrl+S 하면 빈 문서가 원래 파일을 덮어썼음
+    //   (재현: footnote-01.hwp 6쪽 32,768B → 200 success, 12,800B·1쪽·글자 0). 54차 '열기 취소한 빈 편집기' 와 같은 종류 → 읽기 화면이 떠 있는 동안은 서버에 저장하지 않고 안내.
+    //   [전체 편집기에서 계속]을 누르면 rhwp 가 읽기 화면을 닫고(요소 제거) 전체 편집기로 문서를 다시 열어 → 그때부터 저장됨
+    function rhwpReaderViewNow() {
+        return !!document.querySelector('.viewport-document-view');
+    }
     function rhwpOpenFailedNow() {
         if (window.__rhwpServerDocOpened) return false;
         if (window.__rhwpOpenFailSeen) return true;
@@ -1767,6 +1780,12 @@ ob_start('fs_icon_convert_html');
 
     async function exportAndSave() {
         if (saving) return; // 이미 저장 중이면 skip (중복 저장 방지)
+        if (rhwpReaderViewNow()) {   // ★ (2026-12-21 09:54, 711차 rhwp 0.9.3 업그레이드 재현) 읽기 화면 — 편집기 쪽 문서가 비어 있음(위 rhwpReaderViewNow)
+            const sbEl = document.getElementById('sb-message');
+            if (sbEl) sbEl.textContent = SV_TXT.reader_view;
+            alert(SV_TXT.reader_view);
+            return;
+        }
         if (rhwpOpenFailedNow()) {   // ★ (2026-11-04 01:55, 54차 점검) 문서가 열리지 않은 상태(열기 취소·받기 실패)면 서버에 저장하지 않음 — 종전엔 빈 문서로 원래 파일을 덮어썼음(재현). ★ (2026-11-04 02:02, 54차 점검 재수정) 확실한 실패 신호일 때만(위 rhwpOpenFailedNow)
             const sbEl = document.getElementById('sb-message');
             if (sbEl) sbEl.textContent = SV_TXT.not_opened;   // ★ (2026-11-12 19:20, 102차 I18N-1)
@@ -2112,6 +2131,12 @@ ob_start('fs_icon_convert_html');
     
     async function exportAndSaveAs() {
         if (saving) return;
+        if (rhwpReaderViewNow()) {   // ★ (2026-12-21 09:54, 711차 rhwp 0.9.3 업그레이드 재현) 읽기 화면 — 다른 이름 저장도 빈 문서가 됨(위 rhwpReaderViewNow)
+            const sbEl = document.getElementById('sb-message');
+            if (sbEl) sbEl.textContent = SV_TXT.reader_view;
+            alert(SV_TXT.reader_view);
+            return;
+        }
         if (rhwpOpenFailedNow()) {   // ★ (2026-11-04 02:02, 54차 점검 재수정) 확실한 실패 신호일 때만 막음(위 rhwpOpenFailedNow). ★ (2026-11-04 01:55, 54차 점검) 위 '저장'과 같음 — 열리지 않은 빈 문서를 다른 이름(덮어쓰기 포함)으로 서버에 쓰지 않음
             const sbEl = document.getElementById('sb-message');
             if (sbEl) sbEl.textContent = SV_TXT.not_opened;   // ★ (2026-11-12 19:20, 102차 I18N-1)

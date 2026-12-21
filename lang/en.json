@@ -3996,6 +3996,7 @@
     "rhwp_ed_loading_retry": "Loading document... ({n}/{total})",
     "rhwp_ed_save_failed_prefix": "Save failed: ",
     "rhwp_ed_not_opened": "The document did not open, so it was not saved to the server.",
+    "rhwp_ed_reader_view": "In the quick-open reading view the document is not saved to the server. Press [전체 편집기에서 계속] (continue in the full editor) at the top, then save.",
     "rhwp_ed_saving_server": "Saving to server...",
     "rhwp_ed_saving_server_name": "Saving to server... ({name})",
     "rhwp_ed_cancelled": "Cancelled",

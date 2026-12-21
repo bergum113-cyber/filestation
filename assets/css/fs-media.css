@@ -137,6 +137,10 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-tr:not(.head):hover { background: #1f242d; }   /* ★ (2026-12-20 18:40, 709차 펜닐 요청·화면 '목록에서 마우스 hover 구분감이 살짝 약함') #151a22 → #1f242d(바탕 #101318 와 차이를 키움 — 고르는 중 파란 바탕과 헷갈리지 않게 회색빛). 본 작품 표시(701차부터 hover 와 같음)·주황 묶음 줄도 같은 색. 종전 #151a22 */
 .mx-tr .mx-tthumb { width: 32px; height: 48px; border-radius: 4px; background: #262d3b; overflow: hidden; position: relative; }
 .mx-tr .mx-tthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* ★ (2026-12-21 13:32, 716차 펜닐 요청 '목록 썸네일이 작으니 마우스 hover·터치 시 크게') 크게 띄운 썸네일(fs-media.js tbShow) — 눌리지 않게, 그림 비율대로(크기·자리는 스크립트) */
+.mx-tbig { position: fixed; z-index: 2000; pointer-events: none; border-radius: 6px; overflow: hidden; background: #262d3b; box-shadow: 0 8px 28px rgba(0,0,0,.55); }
+.mx-tbig[hidden] { display: none; }
+.mx-tbig img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .mx-tr .mx-tt { min-width: 0; display: flex; flex-direction: column; }
 .mx-tr .mx-tt b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mx-tr .mx-tt span { font-size: 12px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1528,6 +1532,7 @@ a.mx-person:hover b, a.mx-person:focus-visible b { color: var(--mx-accent); }
 .mx-skbox[open] > summary { margin-bottom: 6px; }
 
 /* ★ (2026-12-12 15:32, 557차 펜닐 요청 '알아서 문제없이 안전하게 개선') 연결 점검 — 애매하게 붙은 연결 목록(목록만 안에서 스크롤 · 창은 그대로) */
+/* ★ (2026-12-21 12:48, 714차 펜닐 요청 '연결 점검 — 필요 없는 거 아닌가? 제거해줘 · 연결에서 자동·수동 변경·파일 이름으로 제목 다 되잖아') 연결 점검(557차) 제거 — 옛 코드는 아래 주석('[714차 제거]') — 점검 화면 모양. .mx-rvrow 는 '전체 다시 찾기' 줄도 써서 남김 [714차 제거 시작]
 .mx-rvhelp { margin: 4px 0 8px; font-size: 12px; }
 .mx-rvlist { max-height: min(52vh, 440px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; display: flex; flex-direction: column; gap: 6px; }
 .mx-rv { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: rgba(127,127,127,.08); }
@@ -1539,6 +1544,7 @@ a.mx-person:hover b, a.mx-person:focus-visible b { color: var(--mx-accent); }
 .mx-rvf { color: var(--mx-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mx-rvb { flex: none; display: flex; gap: 4px; }
 .mx-rvb .mx-btn { min-height: 30px; padding: 0 10px; font-size: 12px; }
+[714차 제거 끝] */
 /* ★ (2026-12-12 15:32, 557차) 전체 받기 상자 안 '연결 점검' 한 줄 */
 .mx-rvrow { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(127,127,127,.18); font-size: 12px; color: var(--mx-muted); }
 .mx-rvrow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

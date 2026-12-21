@@ -17769,7 +17769,7 @@ try {
             }
             if ($action === 'media_people') {   // ★ (2026-12-16 15:33, 628차 펜닐 요청 '검색을 라이브러리 전체 통합으로 · 배우도 검색 · 포스터를 작품별처럼 배우별로도') 배우별 보기 — 이 라이브러리(볼 수 있는 작품)의 배우: 이름·사진·작품 수(회차는 한 편으로), 작품 많은 순(5000명까지)
                 if (!in_array((string)$mlLib['type'], ['movie', 'tv', 'home'], true)) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
-                $mpIts = $ml->userItems($mlLib)['items'];
+                $mpIts = MediaLibrary::applyFrames((int)$mlLib['id'], MediaNet::applyCached($mlLib, $ml->userItems($mlLib)['items']));   // ★ (2026-12-21 12:21, 713차 펜닐 요청 '상세 말고 배우 클릭했을 때는?' — 시험 재현) 목록·찾기·모아 보기와 같은 처리 — 뺀 회차(grp)·붙은 제목이 있어야 배우 편수를 같은 규칙으로 셈(relPeople). 종전: $ml->userItems($mlLib)['items'] 만
                 if (in_array((string)$mlLib['type'], ['movie', 'home'], true)) $mpIts = MediaNet::markEp($mpIts);
                 $mpMap = [];
                 foreach ($mpIts as $x) { $k = (string)($x['key'] ?? ''); if ($k !== '') $mpMap[$k] = $x; }
@@ -18045,33 +18045,34 @@ try {
             exit;
 
         // ★ (2026-12-09 00:41, 491차 펜닐 요청) 정한 장면 그림 — media_frame_set(시각으로 만들기)·media_frame_clear(자동으로 되돌리기)는 실제 관리자·POST, media_frame 은 그 항목을 볼 수 있는 사용자
-        case 'media_net_review':   // ★ (2026-12-12 15:32, 557차 펜닐 요청 '알아서 문제없이 안전하게 개선' — 연결 점검: 애매하게 붙은 연결만 모아 보기·[맞음](실제 관리자, POST)
-            $auth->requireRealAdmin();
-            session_write_close();
-            if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
-            $rvMl = new MediaLibrary($db, $storage, $auth);
-            $rvMl->allowStale = true;   // 점검은 받아 둔 목록만(폴더를 다시 읽지 않음)
-            $rvMl->allowEmpty = true;
-            if ((string)($input['op'] ?? 'list') === 'ok') {   // [맞음] — 지금 연결을 확인함으로(연결은 그대로)
-                $rvLib = $rvMl->getLib((int)($input['lib'] ?? 0));
-                $rvKey = (string)($input['key'] ?? '');
-                $rvIt = null;
-                if ($rvLib && in_array((string)$rvLib['type'], ['movie', 'tv'], true) && preg_match('/^[0-9a-f]{16}$/', $rvKey) && $rvMl->visibleItem($rvLib, $rvKey)) {
-                    foreach (($rvMl->scanned($rvLib)['items'] ?? []) as $rvX) if (is_array($rvX) && ($rvX['key'] ?? '') === $rvKey) { $rvIt = $rvX; break; }
-                }
-                if (!$rvIt) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
-                $result = MediaNet::reviewMark($rvLib, $rvIt) ? ['success' => true] : ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')];
-                break;
-            }
-            $rvRows = []; $rvTotal = 0;
-            foreach ($rvMl->allLibs() as $rvL) {
-                if (!in_array((string)($rvL['type'] ?? ''), ['movie', 'tv'], true) || !$rvMl->canSeeLib($rvL)) continue;
-                [$rvR, $rvN] = MediaNet::reviewRows($rvL, $rvMl->scanned($rvL)['items'] ?? [], max(0, 300 - count($rvRows)));
-                foreach ($rvR as $rvX) $rvRows[] = $rvX;
-                $rvTotal += $rvN;
-            }
-            $result = ['success' => true, 'rows' => $rvRows, 'total' => $rvTotal];
-            break;
+        // ★ (2026-12-21 12:48, 714차 펜닐 요청 '연결 점검 — 필요 없는 거 아닌가? 제거해줘 · 연결에서 자동·수동 변경·파일 이름으로 제목 다 되잖아') 연결 점검(557차) 제거 — 옛 코드는 아래 주석('[714차 제거]') — 서버 media_net_review(목록·[맞음]). 부르는 곳이 없어 알 수 없는 요청으로 처리됨
+        // [714차 제거] case 'media_net_review':   // ★ (2026-12-12 15:32, 557차 펜닐 요청 '알아서 문제없이 안전하게 개선' — 연결 점검: 애매하게 붙은 연결만 모아 보기·[맞음](실제 관리자, POST)
+            // [714차 제거] $auth->requireRealAdmin();
+            // [714차 제거] session_write_close();
+            // [714차 제거] if ($_SERVER['REQUEST_METHOD'] !== 'POST') { $result = ['success' => false, 'error' => 'POST only']; break; }
+            // [714차 제거] $rvMl = new MediaLibrary($db, $storage, $auth);
+            // [714차 제거] $rvMl->allowStale = true;   // 점검은 받아 둔 목록만(폴더를 다시 읽지 않음)
+            // [714차 제거] $rvMl->allowEmpty = true;
+            // [714차 제거] if ((string)($input['op'] ?? 'list') === 'ok') {   // [맞음] — 지금 연결을 확인함으로(연결은 그대로)
+                // [714차 제거] $rvLib = $rvMl->getLib((int)($input['lib'] ?? 0));
+                // [714차 제거] $rvKey = (string)($input['key'] ?? '');
+                // [714차 제거] $rvIt = null;
+                // [714차 제거] if ($rvLib && in_array((string)$rvLib['type'], ['movie', 'tv'], true) && preg_match('/^[0-9a-f]{16}$/', $rvKey) && $rvMl->visibleItem($rvLib, $rvKey)) {
+                    // [714차 제거] foreach (($rvMl->scanned($rvLib)['items'] ?? []) as $rvX) if (is_array($rvX) && ($rvX['key'] ?? '') === $rvKey) { $rvIt = $rvX; break; }
+                // [714차 제거] }
+                // [714차 제거] if (!$rvIt) { $result = ['success' => false, 'error' => __('media_err_noitem', '항목을 찾을 수 없습니다.')]; break; }
+                // [714차 제거] $result = MediaNet::reviewMark($rvLib, $rvIt) ? ['success' => true] : ['success' => false, 'error' => __('media_edit_fail', '저장하지 못했습니다.')];
+                // [714차 제거] break;
+            // [714차 제거] }
+            // [714차 제거] $rvRows = []; $rvTotal = 0;
+            // [714차 제거] foreach ($rvMl->allLibs() as $rvL) {
+                // [714차 제거] if (!in_array((string)($rvL['type'] ?? ''), ['movie', 'tv'], true) || !$rvMl->canSeeLib($rvL)) continue;
+                // [714차 제거] [$rvR, $rvN] = MediaNet::reviewRows($rvL, $rvMl->scanned($rvL)['items'] ?? [], max(0, 300 - count($rvRows)));
+                // [714차 제거] foreach ($rvR as $rvX) $rvRows[] = $rvX;
+                // [714차 제거] $rvTotal += $rvN;
+            // [714차 제거] }
+            // [714차 제거] $result = ['success' => true, 'rows' => $rvRows, 'total' => $rvTotal];
+            // [714차 제거] break;
         case 'media_net_bg':       // ★ (2026-12-09 01:53, 499차 펜닐 요청 '파일이 수만 개 — 개선 필요' · 펜닐 결정: 창 닫아도 서버가 끝까지 · TMDB 4편 동시 · MetaTube 한 편씩+1초) 전체 받기 시작·멈춤·상태
         case 'media_net_bg_run':   //   한 갈래 돌리기 — 응답을 먼저 보내고 끝까지(작업 큐 job_create 와 같은 방식)
             $auth->requireRealAdmin();

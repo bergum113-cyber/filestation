@@ -1151,6 +1151,49 @@ class MediaNet {
      *  배우 모으기 — $sets(relMany 와 같은 모양: [[라이브러리, 볼 수 있는 작품(열쇠 → 작품)], …])에서 배우마다 작품 수·사진 하나.
      *  작품 수는 같은 시리즈 회차(작품의 es — markEp)를 한 편으로 셈(모아 보기 화면이 회차를 한 장으로 묶는 것과 같게). $q 가 있으면 이름에 그 글이 든 배우만.
      *  차례: 작품 많은 순 → 이름순. 쓰는 곳: api.php media_people(배우별 보기)·media_find(통합 찾기) */
+    // ★ (2026-12-21 12:21, 713차 펜닐 요청 '상세 말고 배우 클릭했을 때는?' — 시험 재현)
+    //   배우 보기 카드의 'N편'이 시리즈 이름(es)만 같으면 한 편으로 셌음 → [묶음에서 빼기](grp '-')·수동 묶음·폴더·인터넷 정보 제목 묶음을 몰라 모아 보기(카드를 누르면 가는 곳)와 달랐음
+    //   (재현: 배우 출연 10파일 = SerX 6화·SerY 3화·단편A — SerX 5·6화를 뺀 뒤 배우 카드 3편 그대로 · 누르면 모아 보기 5편).
+    //   → 화면(fs-media.js grpKey0·grpMark·relGroups)과 같은 규칙으로, 모아 보기처럼 배우마다 그 배우 출연 파일끼리·라이브러리마다 묶어 셈(grpKey0·grpCount)
+    /** 화면 grpKey0 과 같은 묶음 열쇠 — '' 이면 묶지 않음(뺀 회차·회차 표시 없는 작품) */
+    public static function grpKey0(array $it): string {
+        $g = (string)($it['grp'] ?? '');
+        if ($g === '-') return '';
+        if (preg_match('/^k:[0-9a-f]{16}$/', $g)) return 'm|' . substr($g, 2);
+        if (!isset($it['eg']) || !is_array($it['eg'])) return '';
+        $gp = self::jsOr($it['gp'] ?? null, $it['tposter'] ?? null);
+        $dir = self::grpDir($it);
+        return array_key_exists('file_title', $it) ? 't|' . self::jsOr($it['gt'] ?? null, $it['title'] ?? null) . '|' . (strncmp($gp, '/', 1) === 0 ? $gp : $dir)
+                                                   : 'f|' . self::jsOr($it['es'] ?? null, $it['title'] ?? null) . '|' . $dir;
+    }
+    /** 화면 grpMark + relGroups 와 같은 셈 — 한 라이브러리 작품들의 편수(같은 폴더·같은 붙은 제목 / 같은 폴더·같은 시리즈 이름으로 이어지는 회차는 한 편, 수동 묶음은 그 묶음끼리) */
+    public static function grpCount(array $items): int {
+        $par = [];
+        $find = function (string $x) use (&$par): string { $r = $x; while ($par[$r] !== $r) $r = $par[$r]; while ($par[$x] !== $r) { $nx = $par[$x]; $par[$x] = $r; $x = $nx; } return $r; };
+        $add = function (string $x) use (&$par): void { if (!isset($par[$x])) $par[$x] = $x; };
+        $uni = function (string $a, string $b) use (&$par, $find, $add): void { $add($a); $add($b); $ra = $find($a); $rb = $find($b); if ($ra !== $rb) $par[$rb] = $ra; };
+        $n = 0; $ks = [];
+        foreach ($items as $it) {
+            if (!is_array($it)) { $n++; continue; }
+            $k = self::grpKey0($it);
+            if ($k === '') { $n++; continue; }
+            $add($k); $ks[] = $k;
+            if (strncmp($k, 'm|', 2) === 0) continue;
+            $dir = self::grpDir($it);
+            if ($dir === '') continue;
+            if (array_key_exists('file_title', $it)) { $t = self::jsOr($it['gt'] ?? null, $it['title'] ?? null); if ($t !== '') $uni($k, 'tf|' . $t . '|' . $dir); }
+            $es = trim((string)($it['es'] ?? ''));
+            if (mb_strlen($es, 'UTF-8') >= 2) $uni($k, 'ef|' . $es . '|' . $dir);
+        }
+        $roots = [];
+        foreach ($ks as $k) $roots[strncmp($k, 'm|', 2) === 0 ? $k : $find($k)] = 1;
+        return $n + count($roots);
+    }
+    /** 화면 parentOf(path) — 마지막 '/' 앞 */
+    private static function grpDir(array $it): string { $p = (string)($it['path'] ?? ''); $i = strrpos($p, '/'); return $i === false ? '' : substr($p, 0, $i); }
+    /** 화면의 a || b || '' — null·빈 글만 건너뜀 */
+    private static function jsOr(...$v): string { foreach ($v as $x) { if ($x === null || $x === false || $x === '') continue; return (string)$x; } return ''; }
+
     public static function relPeople($ml, array $sets, string $q = '', int $max = 3000): array {
         $nq = self::relNorm($q);
         $by = [];
@@ -1158,18 +1201,18 @@ class MediaNet {
             $lid = (int)$st[0]['id'];
             foreach (self::relAll($ml, $st[0], $st[1]) as $k => $b) {
                 $k = (string)$k; $it = $st[1][$k] ?? null;
-                $g = $lid . '|' . ((is_array($it) && !empty($it['es'])) ? 's:' . self::relNorm((string)$it['es']) : 'k:' . $k);
+                // 713차: 종전 $g = $lid . '|' . ((is_array($it) && !empty($it['es'])) ? 's:' . self::relNorm((string)$it['es']) : 'k:' . $k); — 배우마다 작품을 모아 아래에서 화면과 같은 규칙으로 셈
                 foreach ((array)($b['a'] ?? []) as $i => $n) {
                     $n = (string)$n; $nv = self::relNorm($n);
                     if ($nv === '' || ($nq !== '' && mb_strpos($nv, $nq, 0, 'UTF-8') === false)) continue;
                     if (!isset($by[$nv])) $by[$nv] = ['name' => $n, 'img' => '', 'g' => []];
-                    $by[$nv]['g'][$g] = 1;
+                    $by[$nv]['g'][$lid][$k] = $it;   // 713차: 종전 $by[$nv]['g'][$g] = 1;
                     if ($by[$nv]['img'] === '') $by[$nv]['img'] = self::relImg($lid, $k, $b, (int)$i);
                 }
             }
         }
         $o = [];
-        foreach ($by as $nv => $x) $o[] = ['name' => $x['name'], 'img' => $x['img'], 'n' => count($x['g']), '_s' => (string)$nv];
+        foreach ($by as $nv => $x) { $cnt = 0; foreach ($x['g'] as $its) $cnt += self::grpCount(array_values($its)); $o[] = ['name' => $x['name'], 'img' => $x['img'], 'n' => $cnt, '_s' => (string)$nv]; }   // 713차: 종전 'n' => count($x['g'])
         usort($o, function ($a, $b) { return ($b['n'] <=> $a['n']) ?: strcmp($a['_s'], $b['_s']); });
         $tot = count($o);
         $o = array_slice($o, 0, max(0, $max));
@@ -3596,123 +3639,124 @@ class MediaNet {
     //   [맞음] 은 그 연결(정보처+번호)을 '확인함'으로 적어 목록에서 뺌(연결은 그대로 · 다른 작품으로 다시 붙으면 다시 나옴) · [아님] 은 정보 고치기의 '인터넷 정보 안 씀'과 같음
     // ===================================================================================
     private static function reviewFile(int $libId): string { return self::dataDir() . '/media_meta/review_' . $libId . '.json'; }
-    private static function reviewMarks(int $libId): array {
-        $f = self::reviewFile($libId);
-        $c = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
-        return is_array($c) ? $c : [];
-    }
-    private static function normName(string $s): string { return (string)preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower($s, 'UTF-8')); }
-    private static function cjk(string $s): bool { return (bool)preg_match('/[\p{Hangul}\p{Han}\p{Hiragana}\p{Katakana}]/u', $s); }
+    // ★ (2026-12-21 12:48, 714차 펜닐 요청 '연결 점검 — 필요 없는 거 아닌가? 제거해줘 · 연결에서 자동·수동 변경·파일 이름으로 제목 다 되잖아') 연결 점검(557차) 제거 — 옛 코드는 아래 주석('[714차 제거]') — 점검 판단·[맞음] 기록 함수. reviewFile·reviewDrop 은 남김(전체 다시 찾기·라이브러리 지울 때 남아 있던 review_*.json 정리)
+    // [714차 제거] private static function reviewMarks(int $libId): array {
+        // [714차 제거] $f = self::reviewFile($libId);
+        // [714차 제거] $c = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
+        // [714차 제거] return is_array($c) ? $c : [];
+    // [714차 제거] }
+    // [714차 제거] private static function normName(string $s): string { return (string)preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower($s, 'UTF-8')); }
+    // [714차 제거] private static function cjk(string $s): bool { return (bool)preg_match('/[\p{Hangul}\p{Han}\p{Hiragana}\p{Katakana}]/u', $s); }
 
-    /** 한 항목 판정 — null(점검 대상 아님) 또는 ['sig','src','title','year','why','from'] */
-    private static function reviewOne(array $lib, array $it, array $flags) {
-        $libId = (int)$lib['id'];
-        $key = (string)($it['key'] ?? '');
-        if ($key === '' || !empty($it['nfo']) || !empty($it['nofold']) || isset($flags['off'][$key]) || isset($flags['pin'][$key])) return null;
-        $src = self::srcOf($lib);
-        if (in_array($src, ['mt', 'both'], true) && self::mtOn() && empty($it['is_series'])) {
-            $mr = self::mtRec($libId, $key);
-            if (is_array($mr) && !empty($mr['ok']) && !self::mtStale($it, $mr)) return null;   // 품번으로 붙음
-        }
-        $tr = in_array($src, ['tmdb', 'both'], true) ? self::tmRec($libId, $key) : null;
-        $tOk = is_array($tr) && !empty($tr['ok']) && empty($tr['err']);
-        $ar = self::anLib($lib) ? self::anRec($libId, $key) : null;
-        $aOk = is_array($ar) && !empty($ar['ok']) && empty($ar['err']);
-        $movie = (string)($lib['type'] ?? '') === 'movie' && empty($it['is_series']);
-        $from = !empty($it['epn']) ? 'folder' : 'file';
-        if ($movie && empty($it['epn'])) {   // 폴더 하나에 영화 하나면 폴더 이름을 씀(MediaLibrary::buildMovies)
-            $base = (string)preg_replace('/\.[A-Za-z0-9]{1,5}$/', '', basename(str_replace('\\', '/', (string)($it['path'] ?? ''))));
-            if (self::normName((string)MediaLibrary::parseName($base)[0]) !== self::normName((string)($it['title'] ?? ''))) $from = 'folder';
-        }
-        if ($aOk && (self::anFirst($lib) || !$tOk)) {
-            $a = self::fullRec('an', $libId, $key, $ar);
-            $d = is_array($a['d'] ?? null) ? $a['d'] : [];
-            if (!empty($d['via'])) return null;   // Shoko — 파일 내용으로 맞춤
-            $q = (string)self::anTitle($it)[0];
-            $best = 0.0;
-            foreach ([(string)($d['romaji'] ?? ''), (string)($d['original_title'] ?? ''), (string)($d['title'] ?? '')] as $nm) if ($nm !== '' && $q !== '') $best = max($best, self::titleSim($q, $nm)[1]);
-            if ($best >= 0.9) return null;
-            return ['sig' => 'A' . (int)($d['an_id'] ?? 0), 'src' => 'AniList', 'title' => (string)($d['title'] ?? ''), 'year' => (string)($d['year'] ?? ''), 'why' => 'diff', 'from' => $from, 'q' => $q];
-        }
-        if (!$tOk) return null;
-        $q = trim((string)((string)($lib['type'] ?? '') === 'movie' && self::epFile($it) ? self::epTitle($it) : ($it['title'] ?? '')));
-        if ($q === '') return null;
-        $qs = array_values(array_unique(array_merge([$q], self::tmdbQueries($q)[0])));
-        $nqs = array_map([self::class, 'normName'], $qs);
-        $hasYear = (bool)preg_match('/^\d{4}$/', (string)($it['year'] ?? ''));
-        $lt = (string)($tr['d']['title'] ?? '');
-        $same = $lt !== '' && in_array(self::normName($lt), $nqs, true);
-        $full = null;
-        if (!$same) {
-            $full = self::fullRec('tmdb', $libId, $key, $tr);
-            $ot = (string)($full['d']['original_title'] ?? '');
-            $same = $ot !== '' && in_array(self::normName($ot), $nqs, true);
-            if (!$same) foreach ($qs as $qq) {   // 영문은 단어 단위(맨 앞 The·A·An 은 뺌 — 고르기 규칙 bestHit 과 같게): 'Matrix' = 'The Matrix'
-                $qw = self::titleWords($qq);
-                if ($qw && ($qw === self::titleWords($lt) || ($ot !== '' && $qw === self::titleWords($ot)))) { $same = true; break; }
-            }
-            if (!$same && !self::cjk($q) && preg_match('/[A-Za-z]/', $q) && self::cjk($lt) && ($ot === '' || self::cjk($ot))) return null;   // 영문 검색어 · 한글·한자·가나 제목 — 가를 수 없음
-            $dy = (int)($full['d']['year'] ?? 0);
-            if (!$same && $hasYear && $dy > 0 && abs($dy - (int)$it['year']) <= 1) return null;   // 파일 연도로 확인된 연결(연도로 찾아 1년 안)
-        }
-        $why = '';
-        if (!$same) $why = 'diff';
-        elseif (!$hasYear) {
-            $short = self::cjk($q) ? mb_strlen(self::normName($q), 'UTF-8') <= 2 : count(self::titleWords($q)) <= 1;
-            if ($short) $why = 'short';
-        }
-        if ($why === '') return null;
-        if ($full === null) $full = self::fullRec('tmdb', $libId, $key, $tr);
-        $d = is_array($full['d'] ?? null) ? $full['d'] : [];
-        $tv = ($d['tmdb_type'] ?? '') === 'tv';
-        return ['sig' => ($tv ? 'V' : 'T') . (int)($d['tmdb_id'] ?? 0), 'src' => $tv ? 'TMDB TV' : 'TMDB', 'title' => (string)($d['title'] ?? $lt), 'year' => (string)($d['year'] ?? ''), 'why' => $why, 'from' => $from, 'q' => $q];
-    }
+    // [714차 제거] /** 한 항목 판정 — null(점검 대상 아님) 또는 ['sig','src','title','year','why','from'] */
+    // [714차 제거] private static function reviewOne(array $lib, array $it, array $flags) {
+        // [714차 제거] $libId = (int)$lib['id'];
+        // [714차 제거] $key = (string)($it['key'] ?? '');
+        // [714차 제거] if ($key === '' || !empty($it['nfo']) || !empty($it['nofold']) || isset($flags['off'][$key]) || isset($flags['pin'][$key])) return null;
+        // [714차 제거] $src = self::srcOf($lib);
+        // [714차 제거] if (in_array($src, ['mt', 'both'], true) && self::mtOn() && empty($it['is_series'])) {
+            // [714차 제거] $mr = self::mtRec($libId, $key);
+            // [714차 제거] if (is_array($mr) && !empty($mr['ok']) && !self::mtStale($it, $mr)) return null;   // 품번으로 붙음
+        // [714차 제거] }
+        // [714차 제거] $tr = in_array($src, ['tmdb', 'both'], true) ? self::tmRec($libId, $key) : null;
+        // [714차 제거] $tOk = is_array($tr) && !empty($tr['ok']) && empty($tr['err']);
+        // [714차 제거] $ar = self::anLib($lib) ? self::anRec($libId, $key) : null;
+        // [714차 제거] $aOk = is_array($ar) && !empty($ar['ok']) && empty($ar['err']);
+        // [714차 제거] $movie = (string)($lib['type'] ?? '') === 'movie' && empty($it['is_series']);
+        // [714차 제거] $from = !empty($it['epn']) ? 'folder' : 'file';
+        // [714차 제거] if ($movie && empty($it['epn'])) {   // 폴더 하나에 영화 하나면 폴더 이름을 씀(MediaLibrary::buildMovies)
+            // [714차 제거] $base = (string)preg_replace('/\.[A-Za-z0-9]{1,5}$/', '', basename(str_replace('\\', '/', (string)($it['path'] ?? ''))));
+            // [714차 제거] if (self::normName((string)MediaLibrary::parseName($base)[0]) !== self::normName((string)($it['title'] ?? ''))) $from = 'folder';
+        // [714차 제거] }
+        // [714차 제거] if ($aOk && (self::anFirst($lib) || !$tOk)) {
+            // [714차 제거] $a = self::fullRec('an', $libId, $key, $ar);
+            // [714차 제거] $d = is_array($a['d'] ?? null) ? $a['d'] : [];
+            // [714차 제거] if (!empty($d['via'])) return null;   // Shoko — 파일 내용으로 맞춤
+            // [714차 제거] $q = (string)self::anTitle($it)[0];
+            // [714차 제거] $best = 0.0;
+            // [714차 제거] foreach ([(string)($d['romaji'] ?? ''), (string)($d['original_title'] ?? ''), (string)($d['title'] ?? '')] as $nm) if ($nm !== '' && $q !== '') $best = max($best, self::titleSim($q, $nm)[1]);
+            // [714차 제거] if ($best >= 0.9) return null;
+            // [714차 제거] return ['sig' => 'A' . (int)($d['an_id'] ?? 0), 'src' => 'AniList', 'title' => (string)($d['title'] ?? ''), 'year' => (string)($d['year'] ?? ''), 'why' => 'diff', 'from' => $from, 'q' => $q];
+        // [714차 제거] }
+        // [714차 제거] if (!$tOk) return null;
+        // [714차 제거] $q = trim((string)((string)($lib['type'] ?? '') === 'movie' && self::epFile($it) ? self::epTitle($it) : ($it['title'] ?? '')));
+        // [714차 제거] if ($q === '') return null;
+        // [714차 제거] $qs = array_values(array_unique(array_merge([$q], self::tmdbQueries($q)[0])));
+        // [714차 제거] $nqs = array_map([self::class, 'normName'], $qs);
+        // [714차 제거] $hasYear = (bool)preg_match('/^\d{4}$/', (string)($it['year'] ?? ''));
+        // [714차 제거] $lt = (string)($tr['d']['title'] ?? '');
+        // [714차 제거] $same = $lt !== '' && in_array(self::normName($lt), $nqs, true);
+        // [714차 제거] $full = null;
+        // [714차 제거] if (!$same) {
+            // [714차 제거] $full = self::fullRec('tmdb', $libId, $key, $tr);
+            // [714차 제거] $ot = (string)($full['d']['original_title'] ?? '');
+            // [714차 제거] $same = $ot !== '' && in_array(self::normName($ot), $nqs, true);
+            // [714차 제거] if (!$same) foreach ($qs as $qq) {   // 영문은 단어 단위(맨 앞 The·A·An 은 뺌 — 고르기 규칙 bestHit 과 같게): 'Matrix' = 'The Matrix'
+                // [714차 제거] $qw = self::titleWords($qq);
+                // [714차 제거] if ($qw && ($qw === self::titleWords($lt) || ($ot !== '' && $qw === self::titleWords($ot)))) { $same = true; break; }
+            // [714차 제거] }
+            // [714차 제거] if (!$same && !self::cjk($q) && preg_match('/[A-Za-z]/', $q) && self::cjk($lt) && ($ot === '' || self::cjk($ot))) return null;   // 영문 검색어 · 한글·한자·가나 제목 — 가를 수 없음
+            // [714차 제거] $dy = (int)($full['d']['year'] ?? 0);
+            // [714차 제거] if (!$same && $hasYear && $dy > 0 && abs($dy - (int)$it['year']) <= 1) return null;   // 파일 연도로 확인된 연결(연도로 찾아 1년 안)
+        // [714차 제거] }
+        // [714차 제거] $why = '';
+        // [714차 제거] if (!$same) $why = 'diff';
+        // [714차 제거] elseif (!$hasYear) {
+            // [714차 제거] $short = self::cjk($q) ? mb_strlen(self::normName($q), 'UTF-8') <= 2 : count(self::titleWords($q)) <= 1;
+            // [714차 제거] if ($short) $why = 'short';
+        // [714차 제거] }
+        // [714차 제거] if ($why === '') return null;
+        // [714차 제거] if ($full === null) $full = self::fullRec('tmdb', $libId, $key, $tr);
+        // [714차 제거] $d = is_array($full['d'] ?? null) ? $full['d'] : [];
+        // [714차 제거] $tv = ($d['tmdb_type'] ?? '') === 'tv';
+        // [714차 제거] return ['sig' => ($tv ? 'V' : 'T') . (int)($d['tmdb_id'] ?? 0), 'src' => $tv ? 'TMDB TV' : 'TMDB', 'title' => (string)($d['title'] ?? $lt), 'year' => (string)($d['year'] ?? ''), 'why' => $why, 'from' => $from, 'q' => $q];
+    // [714차 제거] }
 
-    /** 라이브러리 항목들 가운데 점검할 연결 — [줄들, 모두 몇 개]. 확인함([맞음])으로 적은 같은 연결은 뺌 */
-    public static function reviewRows(array $lib, array $items, int $max = 300): array {
-        $libId = (int)$lib['id'];
-        if (!in_array((string)($lib['type'] ?? ''), ['movie', 'tv'], true)) return [[], 0];
-        $flags = MediaLibrary::netFlags($libId);
-        $marks = self::reviewMarks($libId);
-        $rows = []; $n = 0;
-        foreach ($items as $it) {
-            if (!is_array($it)) continue;
-            $r = self::reviewOne($lib, $it, $flags);
-            if ($r === null) continue;
-            $key = (string)$it['key'];
-            if (isset($marks[$key]) && $marks[$key] === $r['sig']) continue;
-            $n++;
-            if (count($rows) >= $max) continue;
-            $pth = str_replace('\\', '/', (string)($it['path'] ?? ''));
-            foreach (MediaLibrary::libFolders($lib) as $fp) { $fp = trim((string)$fp, '/'); if ($fp !== '' && strpos($pth, $fp . '/') === 0) { $pth = substr($pth, strlen($fp) + 1); break; } }   // 라이브러리 안 경로로
-            $seg = explode('/', $pth);
-            $file = implode('/', array_slice($seg, -2));
-            if (!empty($it['is_series'])) $file = (string)end($seg);
-            $rows[] = ['lib' => $libId, 'lib_name' => (string)($lib['name'] ?? ''), 'key' => $key, 'file' => self::cut($file, 160), 'title' => self::cut($r['title'], 160),
-                       'year' => preg_match('/^\d{4}$/', $r['year']) ? $r['year'] : '', 'src' => $r['src'], 'why' => $r['why'], 'from' => $r['from'], 'q' => self::cut($r['q'], 120)];
-        }
-        return [$rows, $n];
-    }
+    // [714차 제거] /** 라이브러리 항목들 가운데 점검할 연결 — [줄들, 모두 몇 개]. 확인함([맞음])으로 적은 같은 연결은 뺌 */
+    // [714차 제거] public static function reviewRows(array $lib, array $items, int $max = 300): array {
+        // [714차 제거] $libId = (int)$lib['id'];
+        // [714차 제거] if (!in_array((string)($lib['type'] ?? ''), ['movie', 'tv'], true)) return [[], 0];
+        // [714차 제거] $flags = MediaLibrary::netFlags($libId);
+        // [714차 제거] $marks = self::reviewMarks($libId);
+        // [714차 제거] $rows = []; $n = 0;
+        // [714차 제거] foreach ($items as $it) {
+            // [714차 제거] if (!is_array($it)) continue;
+            // [714차 제거] $r = self::reviewOne($lib, $it, $flags);
+            // [714차 제거] if ($r === null) continue;
+            // [714차 제거] $key = (string)$it['key'];
+            // [714차 제거] if (isset($marks[$key]) && $marks[$key] === $r['sig']) continue;
+            // [714차 제거] $n++;
+            // [714차 제거] if (count($rows) >= $max) continue;
+            // [714차 제거] $pth = str_replace('\\', '/', (string)($it['path'] ?? ''));
+            // [714차 제거] foreach (MediaLibrary::libFolders($lib) as $fp) { $fp = trim((string)$fp, '/'); if ($fp !== '' && strpos($pth, $fp . '/') === 0) { $pth = substr($pth, strlen($fp) + 1); break; } }   // 라이브러리 안 경로로
+            // [714차 제거] $seg = explode('/', $pth);
+            // [714차 제거] $file = implode('/', array_slice($seg, -2));
+            // [714차 제거] if (!empty($it['is_series'])) $file = (string)end($seg);
+            // [714차 제거] $rows[] = ['lib' => $libId, 'lib_name' => (string)($lib['name'] ?? ''), 'key' => $key, 'file' => self::cut($file, 160), 'title' => self::cut($r['title'], 160),
+                       // [714차 제거] 'year' => preg_match('/^\d{4}$/', $r['year']) ? $r['year'] : '', 'src' => $r['src'], 'why' => $r['why'], 'from' => $r['from'], 'q' => self::cut($r['q'], 120)];
+        // [714차 제거] }
+        // [714차 제거] return [$rows, $n];
+    // [714차 제거] }
 
-    /** [맞음] — 지금 연결을 확인함으로 적음(연결은 그대로). 지금 점검 대상이 아니면 false */
-    public static function reviewMark(array $lib, array $it): bool {
-        $libId = (int)$lib['id'];
-        $r = self::reviewOne($lib, $it, MediaLibrary::netFlags($libId));
-        if ($r === null) return false;
-        $f = self::reviewFile($libId);
-        $dir = dirname($f);
-        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) return false;
-        $lh = @fopen($f . '.lock', 'c');
-        if (!$lh || !flock($lh, LOCK_EX)) { if ($lh) fclose($lh); return false; }
-        $c = self::reviewMarks($libId);
-        $c[(string)$it['key']] = $r['sig'];
-        if (count($c) > 50000) $c = array_slice($c, -50000, null, true);
-        $tmp = $f . '.tmp' . getmypid();
-        $ok = @file_put_contents($tmp, json_encode($c, JSON_UNESCAPED_UNICODE)) !== false && @rename($tmp, $f);
-        if (!$ok) @unlink($tmp);
-        flock($lh, LOCK_UN); fclose($lh);
-        return $ok;
-    }
+    // [714차 제거] /** [맞음] — 지금 연결을 확인함으로 적음(연결은 그대로). 지금 점검 대상이 아니면 false */
+    // [714차 제거] public static function reviewMark(array $lib, array $it): bool {
+        // [714차 제거] $libId = (int)$lib['id'];
+        // [714차 제거] $r = self::reviewOne($lib, $it, MediaLibrary::netFlags($libId));
+        // [714차 제거] if ($r === null) return false;
+        // [714차 제거] $f = self::reviewFile($libId);
+        // [714차 제거] $dir = dirname($f);
+        // [714차 제거] if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) return false;
+        // [714차 제거] $lh = @fopen($f . '.lock', 'c');
+        // [714차 제거] if (!$lh || !flock($lh, LOCK_EX)) { if ($lh) fclose($lh); return false; }
+        // [714차 제거] $c = self::reviewMarks($libId);
+        // [714차 제거] $c[(string)$it['key']] = $r['sig'];
+        // [714차 제거] if (count($c) > 50000) $c = array_slice($c, -50000, null, true);
+        // [714차 제거] $tmp = $f . '.tmp' . getmypid();
+        // [714차 제거] $ok = @file_put_contents($tmp, json_encode($c, JSON_UNESCAPED_UNICODE)) !== false && @rename($tmp, $f);
+        // [714차 제거] if (!$ok) @unlink($tmp);
+        // [714차 제거] flock($lh, LOCK_UN); fclose($lh);
+        // [714차 제거] return $ok;
+    // [714차 제거] }
     /** 라이브러리를 지울 때 */
     public static function reviewDrop(int $libId): void { @unlink(self::reviewFile($libId)); @unlink(self::reviewFile($libId) . '.lock'); }
 }

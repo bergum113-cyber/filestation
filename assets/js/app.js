@@ -8177,6 +8177,7 @@ const App = {
         const isMobile = () => window.innerWidth <= 1024 || 'ontouchstart' in window;
         
         // 파일 클릭 (선택) - 모바일에서는 선택된 항목 다시 탭하면 열기
+        this._bindListThumbZoom();   // ★ (2026-12-21 14:11, 717차) 목록 보기 썸네일 크게 보기(마우스 올리기·터치)
         $('#file-list').on('click', '.file-item', function(e) {
             // 드래그 선택 직후 클릭은 무시
             if (App._dragJustEnded) { App._dragJustEnded = false; return; }
@@ -12297,7 +12298,8 @@ const App = {
         }
 
         // thumbFormats 로드 후 이미 파일 목록이 렌더링되어 있으면 재렌더링
-        if (this.thumbFormats.length && this.viewMode === 'grid' && document.querySelectorAll('.file-item').length > 0 && !document.querySelector('.file-thumbnail')) {
+        // ★ (2026-12-21 14:11, 717차 펜닐 요청 '탐색기 그리드는 썸네일이 되는데 목록 방식은 안 나옴') 목록 보기도 썸네일을 그리므로 같은 조건으로 다시 그림 · 종전: this.viewMode === 'grid' && …
+        if (this.thumbFormats.length && (this.viewMode === 'grid' || this.viewMode === 'list') && document.querySelectorAll('.file-item').length > 0 && !document.querySelector('.file-thumbnail')) {
             this.loadFiles(false);
         }
         
@@ -13574,6 +13576,7 @@ const App = {
     
     // 파일 렌더링
     renderFiles(items) {
+        if (this._thumbZoomHide) this._thumbZoomHide();   // ★ (2026-12-21 14:11, 717차) 목록을 새로 그리면 띄운 큰 썸네일 닫기(_bindListThumbZoom)
         const list = document.getElementById('file-list');
         if (!list) return;
         list.innerHTML = '';
@@ -13657,7 +13660,7 @@ const App = {
                 if (this._saPendSel) this.updateSelection();
                 if (this._saPending && _saEnd && list.querySelector('.file-checkbox')) this.updateCheckboxSelection();
                 this._saPending = false; this._saPendSel = false;
-                if (this.viewMode === 'grid') this.loadThumbnails();
+                this.loadThumbnails();   // ★ (2026-12-21 14:11, 717차) 목록 보기도 썸네일(칸이 없으면 loadThumbnails 가 바로 끝남) · 종전: if (this.viewMode === 'grid') this.loadThumbnails();
                 this._refreshFavBadges();
             }
         };
@@ -13667,6 +13670,79 @@ const App = {
         this.bindDragDrop();
     },
     
+    // ★ (2026-12-21 14:11, 717차 펜닐 요청 '탐색기 목록 방식도 썸네일이 나오게 하고 마우스 hover 시나 터치 시 썸네일 크게')
+    //   목록 보기 줄의 썸네일(.file-list.list-view .file-thumbnail — 다 받은 것만)을 옆에 크게 띄움. 그리드 보기는 그대로(칸이 이미 큼).
+    //   마우스: 썸네일 위에 0.15초 멈추면 크게(훑고 지나가면 안 뜸 — 큰 그림 요청을 줄임), 벗어나면 닫힘. 누르기·두 번 누르기·끌기는 종전 그대로.
+    //   터치·펜: 썸네일을 누르면 크게 — 종전 동작(한 번 누름 = 선택, 두 번 = 열기, 길게 = 메뉴)을 막지 않음. 같은 썸네일을 다시 누르거나
+    //   다른 곳을 누르거나 스크롤·창 크기 바뀜·목록을 새로 그리면 닫힘.
+    //   먼저 이미 받아 둔 작은 썸네일을 바로 크게 보이고, 큰 그림(bg=1 — 사이트 '썸네일 크기'와 따로, 400·고해상도 640)을 받으면 바꿔 끼움(못 받으면 작은 그림 그대로).
+    //   띄운 그림은 눌리지 않음(pointer-events: none). 미디어 화면 fs-media.js tbShow(716차)와 같은 모양
+    _bindListThumbZoom() {
+        if (this._thumbZoomBound) return;
+        this._thumbZoomBound = true;
+        const SEL = '.file-list.list-view .file-thumbnail.thumb-loaded';
+        const Z = { el: null, th: null, ptr: '', timer: 0, want: '', pre: null, ratio: 1.5 };
+        const place = () => {
+            if (!Z.el || Z.el.hidden || !Z.th) return;
+            if (!Z.th.isConnected) { hide(); return; }
+            const r = Z.th.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, ratio = Z.ratio;
+            let w = ratio < 1 ? Math.min(300, vw * .7) : Math.min(200, Math.max(120, vw * .5)), h = w * ratio;   // 가로 그림은 넓게, 세로는 200
+            const maxH = Math.min(300, vh - 16); if (h > maxH) { h = maxH; w = h / ratio; }
+            let left = r.right + 8; if (left + w > vw - 8) left = Math.max(8, r.left - 8 - w);
+            const top = Math.max(8, Math.min(vh - h - 8, r.top + r.height / 2 - h / 2));
+            Z.el.style.cssText = 'left:' + Math.round(left) + 'px;top:' + Math.round(top) + 'px;width:' + Math.round(w) + 'px;height:' + Math.round(h) + 'px';
+        };
+        const hide = () => { clearTimeout(Z.timer); Z.timer = 0; if (Z.el) Z.el.hidden = true; Z.th = null; };
+        const show = (th) => {
+            const sm = th.querySelector('img.thumb-img');
+            if (!sm || !sm.naturalWidth || !sm.naturalHeight) return;
+            const cm = document.getElementById('context-menu');   // ★ (2026-12-21 14:43, 717차 재점검 재현) 메뉴가 떠 있는 동안엔 띄우지 않음(메뉴로 가다 썸네일을 지나며 다시 떠서 가리던 것)
+            if (cm && getComputedStyle(cm).display !== 'none') return;
+            const path = th.dataset.thumbPath, sid = th.dataset.storageId;
+            if (!path || !sid) return;
+            if (!Z.el) { Z.el = document.createElement('div'); Z.el.className = 'fs-tbig'; Z.el.setAttribute('aria-hidden', 'true'); Z.el.hidden = true; Z.el.appendChild(document.createElement('img')); document.body.appendChild(Z.el); }
+            const bi = Z.el.firstChild;
+            const big = 'api.php?action=thumbnail&storage_id=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(btoa(unescape(encodeURIComponent(path)))) + '&size=' + ((window.devicePixelRatio || 1) > 1.5 ? 640 : 400) + '&enc=b64&tv=4&bg=1' + (th.dataset.thumbV ? '&v=' + encodeURIComponent(th.dataset.thumbV) : '');
+            Z.th = th; Z.el.hidden = false;
+            if (Z.want !== big) {
+                Z.want = big;
+                Z.ratio = sm.naturalHeight / sm.naturalWidth;
+                bi.src = sm.currentSrc || sm.src;   // 받아 둔 작은 그림 먼저
+                if (Z.pre) { Z.pre.onload = Z.pre.onerror = null; try { Z.pre.src = ''; } catch (e) {} }   // 앞 그림 받기 멈춤
+                const pre = new Image(); Z.pre = pre;
+                pre.onload = () => { if (Z.pre !== pre || Z.want !== big) return; bi.src = big; if (pre.naturalWidth && pre.naturalHeight) Z.ratio = pre.naturalHeight / pre.naturalWidth; place(); };
+                pre.onerror = () => { if (Z.pre === pre) Z.pre = null; };   // 큰 그림을 못 받으면 작은 그림 그대로
+                pre.src = big;
+            }
+            place();
+        };
+        this._thumbZoomHide = hide;
+        document.addEventListener('pointerdown', (e) => { Z.ptr = e.pointerType || ''; if (Z.th && !(e.target && e.target.closest && Z.th.contains(e.target))) hide(); }, true);
+        document.addEventListener('pointerover', (e) => {
+            if (Z.th && !Z.th.isConnected) hide();
+            if (e.pointerType !== 'mouse' || !e.target || !e.target.closest) return;
+            const th = e.target.closest(SEL);
+            if (!th || th === Z.th) return;
+            clearTimeout(Z.timer);
+            Z.timer = setTimeout(() => { Z.timer = 0; if (th.isConnected && th.matches(':hover')) show(th); }, 150);
+        });
+        document.addEventListener('pointerout', (e) => {
+            if (e.pointerType !== 'mouse' || !e.target || !e.target.closest) return;
+            const th = e.target.closest(SEL);
+            if (!th || (e.relatedTarget && th.contains(e.relatedTarget))) return;
+            clearTimeout(Z.timer); Z.timer = 0;
+            if (Z.th === th) hide();
+        });
+        document.addEventListener('click', (e) => {   // 터치·펜 — 크게만 하고 클릭은 그대로 흘려 보냄(선택·열기 종전대로)
+            if (Z.ptr !== 'touch' && Z.ptr !== 'pen') return;
+            const th = e.target && e.target.closest ? e.target.closest(SEL) : null;
+            if (!th) return;
+            if (Z.th === th) hide(); else show(th);
+        }, true);
+        window.addEventListener('scroll', () => { if (Z.th || Z.timer) hide(); }, { capture: true, passive: true });
+        window.addEventListener('resize', () => { if (Z.th || Z.timer) hide(); });
+    },
+
     // 단일 파일 아이템 HTML 생성
     _renderFileItem(item, canDelete) {
         const escapedName = this.escapeHtml(item.name);
@@ -13715,7 +13791,15 @@ const App = {
             // ★ (2026-11-01 17:16, 40차 점검) 유형 칸이 파일 이름의 확장자를 escape 없이 넣어, WebDAV·원격 등으로 만든 '<' 든 이름이 목록 보기에서 태그로 실행됐음 → 아래 file-type 칸을 세부 정보 창처럼 escapeHtml 로 감쌈
             return `<div class="file-item ${item.shared ? 'is-shared' : ''}${lockedClass}${vaultClass}${item.hidden ? ' is-hidden-item' : ''}" draggable="true" data-path="${escapedPath}" data-is-dir="${item.is_dir}" data-name="${escapedName}" data-size="${item.size || 0}" data-shared="${item.shared || false}" data-locked="${isLocked}" data-vault="${isVault}">
                 ${checkbox ? `<div class="file-check">${checkbox}</div>` : ''}
-                <div class="file-icon">${item.icon}</div>
+                ${(() => {   // ★ (2026-12-21 14:11, 717차 펜닐 요청 '탐색기 그리드는 썸네일이 되는데 목록 방식은 안 나옴 — 나오게') 그리드와 같은 조건·같은 칸(.file-thumbnail — loadThumbnails 가 채움), 아니면 종전 아이콘
+                    //   종전: <div class="file-icon">${item.icon}</div>
+                    const _lCur = (this.storages || []).find(s => s.id == this.currentStorage);
+                    const _lRemote = _lCur && !['home', 'shared', 'local'].includes(_lCur.storage_type);
+                    const _lExt = (item.name || '').split('.').pop().toLowerCase();
+                    return (this.thumbnailEnabled && !item.is_dir && !_lRemote && this.thumbFormats && this.thumbFormats.includes(_lExt))
+                        ? `<div class="file-icon file-thumbnail" data-thumb-path="${escapedPath}" data-storage-id="${this.currentStorage}" data-thumb-v="${this.escapeHtml(this._fsMediaVer(item))}"><div class="thumb-placeholder">${item.icon}</div></div>`
+                        : `<div class="file-icon">${item.icon}</div>`;
+                })()}
                 <div class="file-name-wrap"><span class="file-name" title="${escapedName}">${escapedName}</span>${favIcon}${shareIcon}${lockIcon}${vaultBadge}</div>
                 <div class="file-date">${item.modified}</div>
                 <div class="file-type">${this.escapeHtml(_typeLabel)}</div>
@@ -17069,6 +17153,7 @@ const App = {
     },
 
     showContextMenu(x, y, emptySpace = false) {
+        if (this._thumbZoomHide) this._thumbZoomHide();   // ★ (2026-12-21 14:43, 717차 재점검 재현 — 썸네일 위 오른쪽 클릭·휴대폰 길게 누름 메뉴를 크게 띄운 썸네일(z-index 10050)이 가림) 메뉴를 열면 닫음
         const menuEl = document.getElementById('context-menu');
         const perms = this.currentPermissions;
         

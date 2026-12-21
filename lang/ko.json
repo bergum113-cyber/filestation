@@ -3844,6 +3844,7 @@
     "rhwp_ed_loading_retry": "문서 로딩 중... ({n}/{total})",
     "rhwp_ed_save_failed_prefix": "저장 실패: ",
     "rhwp_ed_not_opened": "문서가 열리지 않아 서버에 저장하지 않았습니다.",
+    "rhwp_ed_reader_view": "먼저 열기(읽기 화면)에서는 서버에 저장하지 않습니다. 위의 [전체 편집기에서 계속]을 누른 뒤 저장하세요.",
     "rhwp_ed_saving_server": "서버에 저장 중...",
     "rhwp_ed_saving_server_name": "서버에 저장 중... ({name})",
     "rhwp_ed_cancelled": "취소되었습니다",

@@ -2331,6 +2331,12 @@ img.fs-file-icon-img {
     width: 40px;
     height: 40px;
 }
+/* ★ (2026-12-21 14:11, 717차 펜닐 요청 '탐색기 목록 방식도 썸네일이 나오게 · 마우스 hover·터치 시 크게') 목록 보기 썸네일 — 40px 칸 안에 그림 전체(그리드처럼 잘리지 않게), 받기 전엔 종전 아이콘 */
+.file-list.list-view .file-thumbnail .thumb-placeholder { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+.file-list.list-view .file-thumbnail .thumb-img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 3px; }
+.fs-tbig { position: fixed; z-index: 10050; pointer-events: none; border-radius: 6px; overflow: hidden; background: #262d3b; box-shadow: 0 8px 28px rgba(0,0,0,.45); }   /* 크게 띄운 썸네일(app.js _bindListThumbZoom) */
+.fs-tbig[hidden] { display: none; }
+.fs-tbig img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 .file-list.list-view .file-name-wrap {
     flex: 1;
