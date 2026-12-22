@@ -4,7 +4,7 @@
  * 시놀로지 파일스테이션 대체용 셀프호스팅 파일 관리 시스템
  *
  * @author   펜닐 (Pennil)
- * @version  5.9.11
+ * @version  5.9.12
  * @license  All rights reserved
  */
 
@@ -13,7 +13,7 @@
 // ini_set('error_log', __DIR__ . '/data/php_error.log');
 
 // 버전 (수정 시 상단 @version 주석도 함께 업데이트할 것!)
-define('APP_VERSION', '5.9.11');
+define('APP_VERSION', '5.9.12');
 
 // 압축 해제/목록 디버그 로그 스위치 (진단 시에만 true)
 // true로 바꾸면 <DATA_PATH>/extract_debug.log 에 압축 처리 과정이 기록됨.
@@ -23,8 +23,13 @@ if (!defined('EXTRACT_DEBUG')) define('EXTRACT_DEBUG', false);
 // 위험 확장자 목록 (전역 — 업로드/이름변경/게시판 공통)
 // 서버 실행 가능 확장자 (모든 환경에서 항상 차단 — 업로드 설정과 무관)
 // ★ (2026-11-01 07:37, 37차 기능 점검) 'pht'·'php8' 추가 — 일부 Apache 기본 설정(데비안 계열 등)이 .pht 를 PHP 로 실행함. api.php·FileManager.php 의 같은 목록도 함께 맞춤.
+// ★ (2026-12-22 20:52, 719차 펜닐 결정 '웹하드에서 직접 실행될 수 있는 파일은 업로드 안 되게') 드물게 쓰는 서버 실행 확장자 13개 추가 — 둘로 나눔
+//   아래 6개(php6·php9·phtm·shtml·shtm·fcgi)는 Apache 가 중간 확장자('x.shtml.jpg')도 실행할 수 있어 종전 목록과 같이 중간까지 봄,
+//   SERVER_EXEC_EXTS_LAST 7개는 맨 끝 확장자만 봄(IIS 등은 끝만 보고, 중간까지 막으면 'cisco.asa.bin' 같은 정상 이름이 막힘). 검사는 fsServerExecReason 한 곳
 define('SERVER_EXEC_EXTS', ['php', 'phtml', 'php3', 'php4', 'php5', 'php7', 'phar', 'phps', 'pht', 'php8',
-    'jsp', 'jspx', 'asp', 'aspx', 'cgi', 'htaccess', 'user.ini']);
+    'jsp', 'jspx', 'asp', 'aspx', 'cgi', 'htaccess', 'user.ini',
+    'php6', 'php9', 'phtm', 'shtml', 'shtm', 'fcgi']);
+define('SERVER_EXEC_EXTS_LAST', ['stm', 'asa', 'asax', 'ashx', 'asmx', 'cshtml', 'cfm']);
 
 // 파일 탐색기 위험 확장자 (편집 제한 등에 사용)
 define('DANGEROUS_EXTS', ['php', 'phtml', 'php3', 'php4', 'php5', 'php7', 'phar', 'phps', 'pht', 'php8',
@@ -122,6 +127,10 @@ function fsServerExecReason(string $name): ?string {
         if ($rawExt !== '' && in_array($rawExt, SERVER_EXEC_EXTS, true)) return $tr('api_err_dangerous_ext', '보안상 허용되지 않는 파일 형식입니다') . ": .$rawExt";
         $ext = pathinfo($n, PATHINFO_EXTENSION);
         if (in_array($ext, SERVER_EXEC_EXTS, true)) return $tr('api_err_dangerous_ext', '보안상 허용되지 않는 파일 형식입니다') . ": .$ext";
+        // ★ (2026-12-22 20:52, 719차) 맨 끝에서만 막는 확장자(이름 전체가 '.asa' 처럼 점+확장자인 것도 $rawExt 로)
+        foreach ([$rawExt, $ext] as $lastExt) {
+            if ($lastExt !== '' && in_array($lastExt, SERVER_EXEC_EXTS_LAST, true)) return $tr('api_err_dangerous_ext', '보안상 허용되지 않는 파일 형식입니다') . ": .$lastExt";
+        }
         $parts = explode('.', $n);
         for ($i = 1; $i < count($parts) - 1; $i++) {
             if (in_array($parts[$i], SERVER_EXEC_EXTS, true)) return $tr('api_err_dangerous_filename', '보안상 허용되지 않는 파일명입니다');

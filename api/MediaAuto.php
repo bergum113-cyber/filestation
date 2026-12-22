@@ -75,7 +75,7 @@ class MediaAuto {
     }
 
     /** 서버 자신에게 media_auto.php 요청 — 연결하고 첫 줄(상태)만 읽고 끊음(최대 2초) */
-    private static function fire(string $op, array $q = []): void {
+    private static function fire(string $op, array $q = []): bool {   // 720차: 닿았으면(200) true · 종전: void
         $err = '';
         $code = 0;
         try {
@@ -100,7 +100,21 @@ class MediaAuto {
             }
         } catch (\Throwable $e) { $err = 'fire ' . $e->getMessage(); }
         if ($op === 'tick') self::edit(function ($s) use ($err, $code) { $s['fire_t'] = time(); $s['fire_code'] = $code; $s['fire_err'] = $err === '' && $code !== 200 ? 'HTTP ' . $code : $err; return $s; });
+        return $code === 200;
     }
+
+    /**
+     * ★ (2026-12-22 22:27, 720차 펜닐 요청 'OPcache 비활성화 원인 보고 개선') OPcache 리셋(Rhymix '캐시파일 재생성' 등)이 이 요청이 끝나기를 기다리는 중인지.
+     *   OPcache 는 리셋을 부르면 캐시를 끄고, 그 전에 시작한 요청이 모두 끝나야 비우고 다시 켬(재현) — 오래 도는 요청이 있으면 그동안 모든 사이트가 캐시 없이 돎.
+     *   리셋 뒤에 시작한 요청(opcache_enabled=false)은 기다리는 대상이 아님 → false. 그래서 새 요청으로 넘기면 바로 풀리고, 넘겨받은 요청이 또 넘기는 일은 없음
+     */
+    public static function opcWaiting(): bool {
+        if (!function_exists('opcache_get_status')) return false;
+        try { $s = @opcache_get_status(false); } catch (\Throwable $e) { return false; }
+        return is_array($s) && !empty($s['opcache_enabled']) && !empty($s['restart_pending']);
+    }
+    /** 720차: 인터넷 정보 받기의 한 갈래를 새 요청으로 이어서(MediaNet::bgRun). 닿지 않으면 false — 부른 쪽이 그대로 계속함 */
+    public static function fireShard(string $sec, int $shard, int $gen): bool { return self::fire('shard', ['sec' => $sec, 'shard' => $shard, 'gen' => $gen]); }
 
     /** [멈춤]·[시작] 표시 — 멈춤이면 하루 동안 자동 시작 안 함 */
     public static function noteStop(string $sec, bool $stopped = true): void {
@@ -169,6 +183,7 @@ class MediaAuto {
             sleep(max(1, min(30, $next - time())));
             clearstatcache(true, $nf);
             if ((string)(self::state()['chain'] ?? '') !== $chain || (int)@filemtime($nf) !== $next) return;   // 다른 사슬이 시작됨
+            if (self::opcWaiting()) break;   // 720차: OPcache 리셋이 이 요청을 기다림 — 남은 시간을 기다리지 않고 새 요청으로 이어감
         }
         @touch($nf, time() + self::every());   // 부르는 동안 poke 가 겹쳐 부르지 않게
         self::fire('tick');

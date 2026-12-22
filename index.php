@@ -4002,8 +4002,8 @@ desktop.ini"></textarea>
                         <small style="color:var(--fs-text-3, #5f6368);font-size:11px;"><?php echo $currentLang === 'en' ? 'Comma separated. Empty = all allowed' : '쉼표로 구분. 비어있으면 모두 허용'; ?></small>
                         <small style="display:block;color:var(--fs-text-3, #888);font-size:11px;margin-top:2px;"><?php echo $currentLang === 'en' ? 'e.g.) jpg,png,gif,pdf,zip,hwp,doc,docx,xls,xlsx' : '예) jpg,png,gif,pdf,zip,hwp,doc,docx,xls,xlsx'; ?></small>
                         <small style="display:block;color:var(--fs-fg-err, #c62828);font-size:11px;margin-top:4px;">🔒 <?php echo $currentLang === 'en' 
-                            ? 'Always blocked: php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini' 
-                            : '항상 차단: php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini'; ?></small>
+                            ? 'Always blocked: php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini, php6, php9, phtm, shtml, shtm, stm, fcgi, asa, asax, ashx, asmx, cshtml, cfm' 
+                            : '항상 차단: php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini, php6, php9, phtm, shtml, shtm, stm, fcgi, asa, asax, ashx, asmx, cshtml, cfm'; ?></small>
                     </div>
                     <div style="display:flex;gap:12px;">
                         <div class="form-group" style="flex:1;">
@@ -5005,8 +5005,8 @@ desktop.ini"></textarea>
                         </p>
                         <p style="margin: 10px 0 0; color: var(--fs-fg-err, #c62828); font-size: 12px;">
                             🔒 <?php echo $currentLang === 'en' 
-                                ? 'Always blocked (server-executable files): php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini — These cannot be uploaded regardless of settings.' 
-                                : '항상 차단 (서버 실행 파일): php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini — 설정과 관계없이 업로드할 수 없습니다.'; ?>
+                                ? 'Always blocked (server-executable files): php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini, php6, php9, phtm, shtml, shtm, stm, fcgi, asa, asax, ashx, asmx, cshtml, cfm — These cannot be uploaded regardless of settings.' 
+                                : '항상 차단 (서버 실행 파일): php, phtml, php3~7, phar, phps, pht, php8, jsp, jspx, asp, aspx, cgi, htaccess, user.ini, php6, php9, phtm, shtml, shtm, stm, fcgi, asa, asax, ashx, asmx, cshtml, cfm — 설정과 관계없이 업로드할 수 없습니다.'; ?>
                         </p>
                     </div>
                     

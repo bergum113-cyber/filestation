@@ -1,6 +1,6 @@
-# FileStation v5.9.11
+# FileStation v5.9.12
 
-![version](https://img.shields.io/badge/version-v5.9.11-blue)
+![version](https://img.shields.io/badge/version-v5.9.12-blue)
 ![PHP](https://img.shields.io/badge/PHP-8.0~8.4-777BB4?logo=php&logoColor=white)
 ![license](https://img.shields.io/badge/license-GPL--3.0-green)
 ![webserver](https://img.shields.io/badge/server-Apache%20%7C%20Nginx%20%7C%20IIS-orange)
@@ -576,7 +576,7 @@ Plex, Jellyfin, Kodi, Spotify and other names mentioned for the media / music / 
 
 ```bash
 # 웹 서버 디렉토리에 파일 복사
-unzip FileStation_v5_9_11.zip -d /var/www/html/filestation
+unzip FileStation_v5_9_12.zip -d /var/www/html/filestation
 ```
 
 ### 2. 권한 설정
@@ -689,7 +689,7 @@ filestation/
 ```php
 // 사이트 정보
 define('SITE_NAME', 'WebHard');
-define('APP_VERSION', '5.9.11');
+define('APP_VERSION', '5.9.12');
 
 // 데이터 경로
 define('DATA_PATH', BASE_PATH . '/data');
@@ -830,11 +830,34 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 
 ## 🔄 버전 정보
 
-**현재 버전**: v5.9.11 (rhwp 0.9.3 기반)
+**현재 버전**: v5.9.12 (rhwp 0.9.3 기반)
 
 ### 주요 변경 이력
 
-#### v5.9.11 (2026-12-21~) ⭐ 현재
+#### v5.9.12 (2026-12-22~) ⭐ 현재
+
+- **[버전] 5.9.11 → 5.9.12 (2026-12-22 23:40, 펜닐 지시 '버전 5.9.12로 수정해줘', 722차)** — `config.php` `@version`·`APP_VERSION`, README 현재 표기(제목·배지·설치 예시 파일 이름·설정 예시·현재 버전·⭐ 머리글·꼬리말)만 바꿈. 기능 변경 없음 · 5.9.11 에 담긴 작업은 아래 v5.9.11 (715~721차)
+
+#### v5.9.11 (2026-12-21~2026-12-22)
+
+- **[수정] 721차 — 720차 재점검: 썸네일 시간 제한을 전체 합계로 (2026-12-22 23:27, 펜닐 재점검 요청)** — `api/FileManager.php`(generateVideoThumbnail, pdfSec·PDF 도구 3종)
+  - 재현(720차): 제한 60초가 실행 한 번마다라, 여러 시점(최대 7번)·여러 도구를 차례로 시도하면 합계가 늘어남 — 한 번에 22초 걸리는 도구 흉내로 154초·193초. 윈도우 PHP 는 실제 경과 120초에 요청을 끊으므로 그때 ffmpeg·임시 파일이 남을 수 있음
+  - 수정: 썸네일 하나를 합쳐 80초까지만(한 번은 종전 60초). 차례 기다림 25초를 더해도 120초 안
+  - 확인: 154초 → 79초(10분 뒤 다시), 193초(모두 어두운 영상) → 80초·가장 밝은 장면으로 썸네일 나옴, 한 번 25초 걸리는 정상 파일은 종전대로 나옴, 남은 임시 파일 0. 정상 동영상·PDF·장면 11가지 결과 720차 전과 같음, 회귀 73줄 차이 0
+  - 실서버 확인(펜닐 phpinfo): 캐시파일 재생성 뒤 Opcode Caching Up and Running · Manual restarts 2 · Last restart time 2026-12-22 23:13:33 · Last force restart time none
+
+- **[수정] 720차 — OPcache 가 꺼진 채 안 돌아오던 원인 중 FileStation 몫 (2026-12-22 22:27~22:56, 펜닐 요청 '대화 세션 중에 PHP OPcache 비활성화 원인 보고 개선할 내용 개선해 줘')** — `api/FileManager.php`(execLimited·runCmdLimited, 동영상·PDF 썸네일, 재생바 장면 한 장·묶음, 이 장면을 썸네일로), `api/MediaAuto.php`(opcWaiting·fireShard·waitNext), `api/MediaNet.php`(bgRun)
+  - 원인(그 대화의 서버 기록 분석 + 이번 재현): OPcache 는 리셋(Rhymix '캐시파일 재생성' 등)을 부르면 캐시를 끄고, 그 전에 시작한 요청이 모두 끝나야 비우고 다시 켬. 끝나지 않는 요청이 하나라도 있으면 같은 PHP 를 쓰는 모든 사이트가 캐시 없이 돎. 리셋 뒤에 시작한 요청은 막지 않음(재현)
+  - ① 멈춘 썸네일: exec 로 ffmpeg·PDF 도구를 부르며 시간 제한이 없어, 도구가 멈추면 요청도 끝없이 남았음(서버 기록 12/20 03:04 — 10개가 멈춰 9개는 805분 뒤 끝나고 1개는 12/22 까지 남은 것으로 추정). 썸네일 60초·재생바 장면 30초·크기 확인 20초까지만 기다리고 그 프로그램을 끝냄. 시간 제한에 걸린 파일은 24시간이 아니라 10분 뒤 다시 시도. proc_open 이 막힌 서버는 종전 exec 그대로(시간 제한 없음)
+  - ② 인터넷 정보 받기(서버 기록 최대 167분)·10분 자동 확인 대기: OPcache 리셋이 이 요청을 기다리고 있을 때만 새 요청으로 넘기고 끝남(받은 편수 이어 셈). 평소 동작은 그대로. 새 요청이 닿지 않는 서버면 세 번 해 보고 종전처럼 한 요청으로 끝까지
+  - 확인(수정 전·후 같은 순서): 받기 도는 중 리셋 — 전 75초 지나도 꺼짐, 후 6초 만에 켜지고 받기 계속(2→5편) / 자동 확인 대기 중 리셋 — 전 70초 지나도 꺼짐, 후 19초 만에 켜짐·헛돌지 않음 / 멈춘 도구 흉내 — 전 95초에도 안 끝남·프로그램 3개 남음, 후 30·60초에 끝나고 남은 것 0 / 정상·검정·깨짐·특수문자 이름 동영상, PDF, 장면 한 장·묶음 11가지 결과(그림 내용까지) 같음 / 새 요청이 닿지 않는 서버 받기 계속, proc_open 막힘 종전 결과 / 회귀 73줄 차이 0
+  - 안 고침: myComix `library_auto.php`(최대 1,384분)도 같은 영향 — 별도 프로젝트라 여기서 고치지 않음. ffmpeg 가 왜 멈췄는지(파일·디스크·윈도우 핸들 상속)는 기록이 없어 확정 못 함 — 어느 쪽이든 이제 시간 제한으로 끝남
+
+- **[보안] 719차 — 항상 차단하는 서버 실행 확장자 13개 추가 (2026-12-22 20:56, 펜닐 결정 '웹하드니까 웬만한 파일은 올라가야 하는데, 웹하드에서 직접 실행될 수 있는 파일은 업로드 안 되게')** — `config.php`(SERVER_EXEC_EXTS, SERVER_EXEC_EXTS_LAST, fsServerExecReason), `index.php`(안내 글 2곳 한·영), `assets/js/app.js`(자동 압축 이름)
+  - 추가: php6·php9·phtm·shtml·shtm·fcgi(Apache 가 중간 확장자도 실행할 수 있어 'x.shtml.jpg' 도 막음) / stm·asa·asax·ashx·asmx·cshtml·cfm(맨 끝 확장자만 — 'cisco.asa.bin' 같은 정상 이름은 통과)
+  - 그대로 허용(웹하드 안에서 실행되지 않음): html·js·svg·exe·bat·py·pl 등. cer 은 IIS 에서 실행될 수 있지만 인증서 파일로 흔히 써서 뺌
+  - 업로드·이름 바꾸기·게시판·공유·WebDAV·압축 풀기가 모두 fsServerExecReason 을 거치므로 그 한 곳만 고침. 이미 저장된 파일은 건드리지 않음
+  - 확인(수정 전·후 같은 순서): 13개가 일반 업로드·조각 업로드·이름 바꾸기·WebDAV 에서 전 모두 됨 → 후 모두 차단, 압축 풀기는 전 그대로 풀림 → 후 해당 3개만 빠지고 나머지 풀림. html·js·svg·exe·py·cer·txt·cisco.asa.bin 은 전·후 모두 올라감. 회귀 73줄 차이 0
 
 - **[수정] 718차 — 717차 재점검: 크게 띄운 썸네일이 오른쪽 클릭·길게 누름 메뉴를 가림 (2026-12-21 14:43~14:48, 펜닐 재점검 요청)** — `assets/js/app.js`(showContextMenu 맨 앞, _bindListThumbZoom show)
   - 재현(717차): 탐색기 목록 보기에서 썸네일 위 오른쪽 클릭 → 큰 그림(z-index 10050)이 메뉴(6000) 윗부분(열기·미리보기·다운로드·다른 이름으로 저장)을 덮음, 메뉴로 가다 썸네일을 다시 지나면 또 뜸 / 휴대폰 누름(크게) 뒤 같은 썸네일 길게 누름 → 메뉴(아래 시트)의 어두운 배경 위에 큰 그림이 남음
@@ -11829,5 +11852,5 @@ McIntosh 가로 비율 (280×130, viewBox 280×130) 첫 도입. 이후 28번째 
 
 ---
 
-*FileStation v5.9.11 — 한국 사용자를 위한 자체호스팅 웹 NAS*
-*최종 업데이트: 2026-12-21 (v5.9.11, rhwp 0.9.3 기준)*
+*FileStation v5.9.12 — 한국 사용자를 위한 자체호스팅 웹 NAS*
+*최종 업데이트: 2026-12-22 (v5.9.12, rhwp 0.9.3 기준)*

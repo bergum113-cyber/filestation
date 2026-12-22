@@ -658,6 +658,20 @@ class MediaNet {
             self::jsonWrite(self::bgShardFile($shard, $sec), ['t' => time(), 'gen' => $gen, 'done' => $done, 'got' => $got, 'lib' => $lib, 'fin' => $fin]);
         };
         $on = function () use ($gen, $sec): bool { $st = self::bgState($sec); return $st['run'] && $st['gen'] === $gen; };
+        // ★ (2026-12-22 22:27, 720차 펜닐 요청 'OPcache 비활성화 원인 보고 개선') 이어 받은 갈래면 센 수를 이어 감 / 리셋이 이 요청을 기다리면 새 요청으로 넘김(받을 작품은 남은 것만 다시 고르므로 겹치지 않음)
+        $hs0 = self::jsonRead(self::bgShardFile($shard, $sec));
+        if (!empty($hs0['hand']) && (int)($hs0['gen'] ?? -1) === $gen) { $done = (int)($hs0['done'] ?? 0); $got = (int)($hs0['got'] ?? 0); }
+        $handTry = 0; $handT = 0;
+        $hand = function (int $lib) use ($shard, $gen, $sec, &$done, &$got, &$handTry, &$handT, &$lh): bool {
+            if ($handTry >= 3 || time() - $handT < 5) return false;   // 5초마다 한 번 봄 · 새 요청이 닿지 않는 서버면 세 번만 해 보고 종전처럼 끝까지
+            $handT = time();
+            if (!MediaAuto::opcWaiting()) return false;
+            $handTry++;
+            self::jsonWrite(self::bgShardFile($shard, $sec), ['t' => time(), 'gen' => $gen, 'done' => $done, 'got' => $got, 'lib' => $lib, 'fin' => false, 'hand' => 1]);
+            flock($lh, LOCK_UN);
+            if (MediaAuto::fireShard($sec, $shard, $gen)) return true;
+            return !flock($lh, LOCK_EX | LOCK_NB);   // 닿지 않음 — 잠금을 다시 잡고 계속(그사이 다른 요청이 잡았으면 그쪽에 맡김)
+        };
         $hb(0, false);
         for ($pass = 0; $pass < 50 && $on(); $pass++) {
             $did = 0;
@@ -681,6 +695,7 @@ class MediaNet {
             foreach ($plan as [$lib, $slow, $keys]) {
                 foreach ($keys as $key) {
                     if (!$on()) break 3;
+                    if ($hand((int)$lib['id'])) { fclose($lh); return; }   // 720차: 새 요청이 이어 받음
                     $d = $ml->detail($lib, $key);
                     if ($mu && class_exists('MusicNet') && MusicNet::mbHeld()) break 3;   // ★ (2026-12-20 11:27, 695차 펜닐 요청 '알아서 안전하게' · 서버 기록 media_2026-12-20.log·bgfill_mu_s0.json) MusicBrainz 쉬는 중 — 이번 받기는 여기서 끝(쉬는 끝 뒤 자동 확인이 다시 시작). 종전: 거절을 받아도 앨범마다 10초 쉬며 끝까지
                     if ($mu) {   // ★ (2026-12-15 16:31, 613차 펜닐 요청 '음악 라이브러리 관리에 인터넷 정보가 미디어처럼 뭔가 없음 — 개선') 앨범 하나 — MusicBrainz 1초 1번은 MusicNet 이 줄 세움(화면·새 파일 자동 받기와 함께)

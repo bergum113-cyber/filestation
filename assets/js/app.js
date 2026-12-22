@@ -18690,7 +18690,7 @@ const App = {
         }
         // ★ (2026-10-28 21:53, 9차 점검) 자동으로 정한 이름에 서버 실행 확장자가 끼면('x.php' 폴더 → 'x.php.zip', 'a.php.bak' → 'a.php.bak.zip')
         //   서버가 보안상 거부하므로(8차) 처음부터 그 점을 '_' 로 바꿔 둠('x_php.zip'). 사용자가 직접 고친 이름은 서버 검사 그대로
-        zipName = zipName.replace(/\.(php\d?|phtml|phar|phps|pht|jspx?|aspx?|cgi)(?=\.)/gi, '_$1');   // ★ (2026-11-01 07:37, 37차 기능 점검) pht 추가 — 서버 차단 목록과 맞춤
+        zipName = zipName.replace(/\.(php\d?|phtml|phtm|phar|phps|pht|jspx?|aspx?|f?cgi|shtml?)(?=\.)/gi, '_$1');   // ★ (2026-12-22 20:52, 719차) phtm·fcgi·shtml·shtm 추가 — 서버 목록과 맞춤 · 종전: (php\d?|phtml|phar|phps|pht|jspx?|aspx?|cgi)   // ★ (2026-11-01 07:37, 37차 기능 점검) pht 추가 — 서버 차단 목록과 맞춤
         
         // 압축 설정 모달 (암호 체크박스)
         const compressResult = await this.showCompressModal(zipName);

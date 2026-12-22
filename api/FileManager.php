@@ -3742,10 +3742,11 @@ class FileManager {
         $cmd = escapeshellarg($ffmpeg) . ' -hide_banner -loglevel error -nostdin' . self::frameInputArgs($tg) . ' -i ' . $this->escapeShellPath($src)
              . ' -frames:v 1 -vf "scale=160:-2:flags=fast_bilinear" -q:v 5 ' . $this->escapeShellPath($tmpPath) . ' -y 2>&1';
         $out = [];
-        @exec($cmd, $out, $ret);
+        $vfLate = $this->execLimited(array_merge([$ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin'], explode(' ', trim(self::frameInputArgs($tg))), ['-i', $src, '-frames:v', '1', '-vf', 'scale=160:-2:flags=fast_bilinear', '-q:v', '5', $tmpPath, '-y']), $cmd, 30, $out, $ret);   // 720차: 30초까지만 · 종전: @exec($cmd, $out, $ret);
         if ($ret !== 0 || !is_file($tmpPath) || (int)@filesize($tmpPath) < 200) {
             @unlink($tmpPath);
             @file_put_contents($failMarker, date('Y-m-d H:i:s') . ' ' . implode(' ', array_slice($out, -2)));
+            if ($vfLate) @touch($failMarker, time() - 86400 + 600);   // 720차: 시간 제한이면 10분 뒤 다시
             header('X-Frame-Error: ffmpeg ret=' . (int)$ret . ' ' . self::frameErrMsg($out, [$fullPath, $src, $tmpPath]));   // ffmpeg 마지막 오류 줄(경로 지움·ASCII 만)
             http_response_code(404); exit;
         }
@@ -3773,7 +3774,7 @@ class FileManager {
         $cmd = escapeshellarg($ffmpeg) . ' -hide_banner -loglevel error -nostdin -ss ' . sprintf('%.3f', $t) . ' -analyzeduration 1000000 -probesize 1000000 -an -sn -dn -i ' . $this->escapeShellPath($src)
              . ' -frames:v 1 -vf "scale=960:-2" -q:v 3 ' . $this->escapeShellPath($tmp) . ' -y 2>&1';
         $out = [];
-        @exec($cmd, $out, $ret);
+        $this->execLimited([$ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', sprintf('%.3f', $t), '-analyzeduration', '1000000', '-probesize', '1000000', '-an', '-sn', '-dn', '-i', $src, '-frames:v', '1', '-vf', 'scale=960:-2', '-q:v', '3', $tmp, '-y'], $cmd, 60, $out, $ret);   // 720차: 60초까지만 · 종전: @exec($cmd, $out, $ret);
         if ($ret !== 0 || !is_file($tmp) || (int)@filesize($tmp) < 200) { @unlink($tmp); return false; }
         if (!@rename($tmp, $outPath)) { @unlink($outPath); if (!@rename($tmp, $outPath)) { @unlink($tmp); return false; } }
         return true;
@@ -3962,7 +3963,7 @@ class FileManager {
                 for (; $gi < count($list); $gi++) foreach ($list[$gi]['secs'] as $s) $res['left'][] = $s;
                 break;
             }
-            $inputs = ''; $outputs = ''; $used = []; $n = 0;
+            $inputs = ''; $outputs = ''; $used = []; $n = 0; $inA = []; $outA = [];   // 720차: $inA·$outA — 같은 명령의 배열판
             while ($gi < count($list) && $n < $perProc) {
                 $g = $list[$gi];
                 $tmp = $cacheDir . DIRECTORY_SEPARATOR . 'b' . getmypid() . '_' . mt_rand(1000, 9999) . '_' . $n . '.tmp.jpg';
@@ -3970,10 +3971,13 @@ class FileManager {
                 $o = ' -map ' . $n . ':v:0 -frames:v 1 -vf "scale=160:-2:flags=fast_bilinear" -q:v 5 ' . $this->escapeShellPath($tmp);
                 // Windows 명령 줄 한도(cmd.exe 8,191자) 아래로 — 넘으면 이번 실행엔 넣지 않고 다음 실행으로(한 실행의 첫 장은 항상 넣음)
                 if ($n > 0 && strlen($head) + strlen($inputs) + strlen($in) + strlen($outputs) + strlen($o) + 16 > 7000) break;
-                $inputs .= $in; $outputs .= $o; $used[] = ['g' => $g, 'tmp' => $tmp]; $n++; $gi++;
+                $inputs .= $in; $outputs .= $o; $used[] = ['g' => $g, 'tmp' => $tmp];
+                array_push($inA, '-threads', '1', ...explode(' ', trim(self::frameInputArgs($g['tg']))), ...['-i', $src]);
+                array_push($outA, '-map', $n . ':v:0', '-frames:v', '1', '-vf', 'scale=160:-2:flags=fast_bilinear', '-q:v', '5', $tmp);
+                $n++; $gi++;   // 720차: 위 두 줄 추가
             }
             $out = [];
-            @exec($head . $inputs . $outputs . ' -y 2>&1', $out, $ret);
+            $this->execLimited(array_merge([$ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin'], $inA, $outA, ['-y']), $head . $inputs . $outputs . ' -y 2>&1', 30, $out, $ret);   // 720차: 30초까지만(넘으면 아래 실패 처리 — 한 장씩) · 종전: @exec($head . $inputs . $outputs . ' -y 2>&1', $out, $ret);
             if ($ret !== 0) {   // 이 실행만 통째로 실패 — 실패 표시 없이 한 장씩(장면별로 정확히)
                 foreach ($used as $u) { @unlink($u['tmp']); foreach ($u['g']['secs'] as $s) $res['fallback'][] = $s; }
                 if (!isset($res['err'])) $res['err'] = 'ffmpeg ret=' . (int)$ret . ' ' . self::frameErrMsg($out, [$fullPath, $src, $cacheDir]);
@@ -4006,7 +4010,7 @@ class FileManager {
         $ck = 'fs_vfdim_' . md5($fullPath . '|' . ($st['size'] ?? 0) . '|' . ($st['mtime'] ?? 0));
         if ($useApcu) { $hit = false; $v = @apcu_fetch($ck, $hit); if ($hit && is_array($v) && count($v) === 2) return $v; }
         $out = [];
-        @exec(escapeshellarg($ffmpeg) . ' -hide_banner -nostdin -i ' . $this->escapeShellPath($src) . ' 2>&1', $out);
+        $this->execLimited([$ffmpeg, '-hide_banner', '-nostdin', '-i', $src], escapeshellarg($ffmpeg) . ' -hide_banner -nostdin -i ' . $this->escapeShellPath($src) . ' 2>&1', 20, $out, $fdRet);   // 720차: 20초까지만 · 종전: @exec(같은 명령, $out);
         $dims = null;
         foreach ($out as $line) {
             if (stripos($line, 'Video:') !== false && preg_match('/Video:.*?\b(\d{2,5})x(\d{2,5})\b/', $line, $m)) { $dims = [(int)$m[1], (int)$m[2]]; break; }
@@ -7432,6 +7436,10 @@ class FileManager {
         $bestFile = null;
         $bestBrightness = -1;
         $tempFiles = [];
+        $tbLate = false;   // 720차: 시간 제한에 걸렸는지
+        // ★ (2026-12-22 23:22, 721차 720차 재점검 재현 — 한 번에 22초 걸리는 도구면 합계 154·193초) 여러 시점을 합쳐 80초까지만.
+        //   차례 기다림 25초를 더해도 120초 안 — 윈도우 PHP 는 실제 경과 시간 120초에 요청을 끊어 ffmpeg·임시 파일이 남을 수 있음
+        $tbEnd = microtime(true) + 80;
         
         foreach ($seekPoints as $sec) {
             $seekTime = gmdate('H:i:s', $sec);
@@ -7441,7 +7449,11 @@ class FileManager {
             
             $cmd = "{$escaped_ffmpeg} -ss {$seekTime} {$fastOpts} -i {$escaped_src} -vframes 1 -vf \"{$vf}\" -q:v 4 {$escaped_temp} -y 2>&1";
             $output = [];
-            exec($cmd, $output, $ret);
+            // ★ (2026-12-22 22:27, 720차 펜닐 요청 'OPcache 비활성화 원인 보고 개선') 60초까지만 기다림 · 종전: exec($cmd, $output, $ret);
+            $tbLeft = (int)floor($tbEnd - microtime(true));   // 721차
+            if ($tbLeft < 1) { $tbLate = true; break; }
+            $tbLate = $this->execLimited(array_merge([$ffmpeg, '-nostdin', '-ss', $seekTime], explode(' ', $fastOpts), ['-i', $ffmpegSrc, '-vframes', '1', '-vf', $vf, '-q:v', '4', $tempFile, '-y']), $cmd, min(60, $tbLeft), $output, $ret);   // 721차 · 종전: 60
+            if ($tbLate) break;   // 이 파일에서 멈춤 — 다른 시점도 시도하지 않음(아래에서 10분 뒤 다시)
             
             if ($ret !== 0 || !is_file($tempFile)) continue;
             
@@ -7471,19 +7483,24 @@ class FileManager {
         if ($bestFile && is_file($bestFile)) {
             @rename($bestFile, $cachePath);
             @unlink($failMarker);
+        } elseif ($tbLate && !is_file($cachePath)) {   // 720차: 시간 제한에 걸림 — 24시간이 아니라 10분 뒤 다시(잠깐 느렸던 것일 수 있음)
+            @file_put_contents($failMarker, date('Y-m-d H:i:s') . ' ffmpeg time limit');
+            @touch($failMarker, time() - 86400 + 600);
         } elseif (!is_file($cachePath)) {
             // 모든 시점 실패 → 0초 최후 시도
             $__z0 = $cachePath . '.' . getmypid() . '.' . mt_rand(1000, 9999) . '.z0.jpg';   // ★ (2026-11-11 19:48, 81차 THB-1) 0초 최후 시도도 임시 이름에 쓴 뒤 옮김 — 종전엔 캐시 파일에 바로 써 동시 요청끼리 쓰다 만 파일을 보고 실패로 표시했음(재현 6개 동시 30회 중 1회)
             $cmd = "{$escaped_ffmpeg} -ss 00:00:00 {$fastOpts} -i {$escaped_src} -vframes 1 -vf \"{$vf}\" -q:v 4 " . $this->escapeShellPath($__z0) . " -y 2>&1";
             $output = [];
-            exec($cmd, $output, $ret);
-            if (is_file($__z0) && (int)@filesize($__z0) > 0) @rename($__z0, $cachePath);
+            // 720차: 60초까지만 · 종전: exec($cmd, $output, $ret);
+            $tbLate = $this->execLimited(array_merge([$ffmpeg, '-nostdin', '-ss', '00:00:00'], explode(' ', $fastOpts), ['-i', $ffmpegSrc, '-vframes', '1', '-vf', $vf, '-q:v', '4', $__z0, '-y']), $cmd, max(1, min(60, (int)floor($tbEnd - microtime(true)))), $output, $ret);   // 721차 · 종전: 60
+            if (is_file($__z0) && !$tbLate && (int)@filesize($__z0) > 0) @rename($__z0, $cachePath);
             @unlink($__z0);
             
             if (is_file($cachePath)) {
                 @unlink($failMarker);
             } else {
                 @file_put_contents($failMarker, date('Y-m-d H:i:s') . ' ffmpeg failed: ' . implode("\n", array_slice($output, -3)));
+                if ($tbLate) @touch($failMarker, time() - 86400 + 600);   // 720차: 10분 뒤 다시
             }
         }
         
@@ -7614,7 +7631,8 @@ class FileManager {
         if ($success) {
             @unlink($failMarker);
         } else {
-            @file_put_contents($failMarker, date('Y-m-d H:i:s') . ' No PDF renderer available');
+            @file_put_contents($failMarker, date('Y-m-d H:i:s') . ($this->pdfLate ? ' time limit' : ' No PDF renderer available'));   // 720차 · 종전: ' No PDF renderer available'
+            if ($this->pdfLate) @touch($failMarker, time() - 86400 + 600);   // 720차: 시간 제한이면 10분 뒤 다시
         }
     }
     
@@ -7658,12 +7676,19 @@ class FileManager {
         return false;
     }
     
+    private bool $pdfLate = false;   // 720차: PDF 도구가 시간 제한에 걸렸는지
+    /** ★ (2026-12-22 23:22, 721차 720차 재점검) PDF 도구 여러 개를 합쳐 80초까지만(동영상 썸네일과 같은 이유) — 이번 실행에 줄 초. 첫 도구를 부를 때부터 셈 */
+    private float $pdfEnd = 0.0;
+    private function pdfSec(): int {
+        if ($this->pdfEnd <= 0) $this->pdfEnd = microtime(true) + 80;
+        return max(1, min(60, (int)floor($this->pdfEnd - microtime(true))));
+    }
     private function runPdftoppm(string $execPath, string $srcPath, string $tempPath, string $cachePath, int $size): bool {
         $escaped_pdf = $this->escapeShellPath($srcPath);
         $escaped_out = $this->escapeShellPath(substr($tempPath, 0, -4));
         $cmd = escapeshellarg($execPath) . " -png -f 1 -l 1 -r 150 -singlefile {$escaped_pdf} {$escaped_out} 2>&1";
         $out = [];
-        @exec($cmd, $out, $ret);
+        if ($this->execLimited([$execPath, '-png', '-f', '1', '-l', '1', '-r', '150', '-singlefile', $srcPath, substr($tempPath, 0, -4)], $cmd, $this->pdfSec(), $out, $ret)) $this->pdfLate = true;   // 720차: 60초까지만 · 종전: @exec($cmd, $out, $ret);
         if ($ret === 0 && is_file($tempPath)) {
             $this->generateImageThumbnail($tempPath, $cachePath, $size);
             @unlink($tempPath);
@@ -7677,7 +7702,7 @@ class FileManager {
         $escaped_out = $this->escapeShellPath($tempPath);
         $cmd = escapeshellarg($execPath) . " convert -o {$escaped_out} -O resolution=150 {$escaped_pdf} 1 2>&1";
         $out = [];
-        @exec($cmd, $out, $ret);
+        if ($this->execLimited([$execPath, 'convert', '-o', $tempPath, '-O', 'resolution=150', $srcPath, '1'], $cmd, $this->pdfSec(), $out, $ret)) $this->pdfLate = true;   // 720차 · 종전: @exec($cmd, $out, $ret);
         if ($ret === 0 && is_file($tempPath)) {
             $this->generateImageThumbnail($tempPath, $cachePath, $size);
             @unlink($tempPath);
@@ -7691,7 +7716,7 @@ class FileManager {
         $escaped_out = $this->escapeShellPath($tempPath);
         $cmd = escapeshellarg($execPath) . " -dNOPAUSE -dBATCH -dSAFER -sDEVICE=png16m -r150 -dFirstPage=1 -dLastPage=1 -sOutputFile={$escaped_out} {$escaped_pdf} 2>&1";
         $out = [];
-        @exec($cmd, $out, $ret);
+        if ($this->execLimited([$execPath, '-dNOPAUSE', '-dBATCH', '-dSAFER', '-sDEVICE=png16m', '-r150', '-dFirstPage=1', '-dLastPage=1', '-sOutputFile=' . $tempPath, $srcPath], $cmd, $this->pdfSec(), $out, $ret)) $this->pdfLate = true;   // 720차 · 종전: @exec($cmd, $out, $ret);
         if ($ret === 0 && is_file($tempPath)) {
             $this->generateImageThumbnail($tempPath, $cachePath, $size);
             @unlink($tempPath);
@@ -16054,6 +16079,28 @@ class FileManager {
     }
 
     /**
+     * ★ (2026-12-22 22:27, 720차 펜닐 요청 'OPcache 비활성화 원인 보고 개선') 썸네일·장면·PDF 그림용 — 시간 제한을 둔 exec.
+     *   서버 기록(12/20 03:03~): 썸네일 요청 10개가 멈춰 9개는 805분 뒤에야, 1개는 이틀 넘게 안 끝남 → 그 요청 때문에 OPcache 리셋이 끝나지 못해 모든 사이트의 OPcache 가 꺼져 있었음.
+     *   종전 exec 는 ffmpeg 가 멈추면 끝없이 기다렸음(재현). runCmdLimited 로 $sec 초까지만 기다리고 끝냄(출력을 파일로 받아 다른 프로그램이 파이프를 쥐고 있어도 안 기다림).
+     *   proc_open 이 막혔거나 임시 폴더를 못 쓰거나 실행을 못 하면 종전 exec($cmd) 그대로. 반환: 시간이 지나 멈췄으면 true
+     */
+    private function execLimited(array $argv, string $cmd, int $sec, ?array &$out, ?int &$ret): bool {
+        $out = []; $ret = -1;
+        $dis = array_map('trim', explode(',', (string)@ini_get('disable_functions')));
+        if (function_exists('proc_open') && !in_array('proc_open', $dis, true) && function_exists('proc_get_status') && @is_writable(sys_get_temp_dir())) {
+            $r = $this->runCmdLimited($argv, $sec, 1048576);
+            if (!empty($r['timeout'])) { $out = ['time limit ' . $sec . 's']; return true; }
+            if (isset($r['code'])) {
+                $ret = (int)$r['code'];
+                $out = array_values(array_filter(preg_split('/\r\n|\r|\n/', $r['out'] . "\n" . $r['err']), 'strlen'));
+                return false;
+            }
+        }
+        @exec($cmd, $out, $ret);
+        return false;
+    }
+
+    /**
      * 명령 실행(시간 제한·출력 상한). 출력은 임시 파일로 받는다 — 윈도우는 proc_open 파이프에 stream_select 를
      * 쓸 수 없어(PHP 문서: false 반환) 파이프 방식으로는 시간 제한을 걸 수 없기 때문. proc_get_status 로 끝났는지 보고,
      * 시간이 지나면 proc_terminate. proc_open 이 막힌 서버는 shell_exec(제한 없음 — 종전 media_info 와 같음).
@@ -16071,7 +16118,7 @@ class FileManager {
             if ($fo) @unlink($fo); if ($fe) @unlink($fe);
             return $this->runCmdShellFallback($argv, $maxBytes);
         }
-        $timedOut = false;
+        $timedOut = false; $code = null;   // 720차: $code — 끝낸 값(execLimited 가 씀)
         try {
             $proc = @proc_open($argv, [0 => ['pipe', 'r'], 1 => ['file', $fo, 'w'], 2 => ['file', $fe, 'w']], $pipes);
             if (!is_resource($proc)) return ['out' => '', 'err' => '', 'timeout' => false];
@@ -16079,16 +16126,17 @@ class FileManager {
             $t0 = microtime(true);
             while (true) {
                 $stt = @proc_get_status($proc);
-                if (!$stt || empty($stt['running'])) break;
+                if (!$stt || empty($stt['running'])) { if ($stt) $code = (int)$stt['exitcode']; break; }   // 720차 · 종전: break;
                 clearstatcache(true, $fo);
                 if (microtime(true) - $t0 > $timeout || (int)@filesize($fo) > $maxBytes) { $timedOut = true; @proc_terminate($proc, 9); break; }
                 usleep(30000);
             }
-            @proc_close($proc);
+            $pc = @proc_close($proc);   // 720차 · 종전: @proc_close($proc);
+            if ($code === null || $code === -1) $code = (int)$pc;
             $out = (string)@file_get_contents($fo, false, null, 0, $maxBytes + 1);
             $err = (string)@file_get_contents($fe, false, null, 0, 262144);
             if (strlen($out) > $maxBytes) $timedOut = true;
-            return ['out' => $out, 'err' => $err, 'timeout' => $timedOut];
+            return ['out' => $out, 'err' => $err, 'timeout' => $timedOut, 'code' => $code];   // 720차: code 추가
         } finally {
             @unlink($fo); @unlink($fe);
         }
