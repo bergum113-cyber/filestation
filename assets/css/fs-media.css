@@ -130,9 +130,14 @@ img.mx-wait { visibility: hidden; }   /* ★ (2026-12-23 10:23, 726차) 썸네�
 /* ★ (2026-12-23 13:03, 729차 펜닐 요청 '1만·2만 편이면 찾기 힘듦 · 모바일에도 PC 와 똑같이') 위치 줄(posRail)과 아직 안 채운 칸(liveList) — fs-media.js */
 .mx-rail { flex: none; width: 40px; position: sticky; top: calc(var(--mx-lhh, 0px) + 6px); align-self: flex-start; height: calc(100vh - var(--mx-lhh, 0px) - 12px - max(var(--mx-railx, 0px), var(--mx-railp, 0px)) - var(--mx-railt, 0px)); height: calc(100dvh - var(--mx-lhh, 0px) - 12px - max(var(--mx-railx, 0px), var(--mx-railp, 0px)) - var(--mx-railt, 0px)); min-height: 160px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; font-size: 12px; color: var(--mx-muted); outline-offset: -2px; z-index: 3; }
 .mx-rail.mx-off { visibility: hidden; }
-.mx-railm span { position: absolute; right: 11px; line-height: 14px; transform: translateY(-50%); white-space: nowrap; }
+.mx-railm span { position: absolute; right: 11px; line-height: 1.1; transform: translateY(-50%); white-space: nowrap; }
 .mx-railm .yr { color: var(--mx-text); font-weight: 700; }
 .mx-railm span.on { color: var(--mx-accent); font-weight: 700; }
+.mx-libbody:has(> .mx-rail) + .mx-more-wrap:has(> [hidden]) { display: none; }   /* 731차: 위치 줄이 있으면 안 쓰는 '더보기' 자리(40px)를 빼 줄을 길게 */
+/* 731차: 위치 줄로 간 첫 작품 — 1.6초 뒤 사라지는 테두리 */
+@keyframes mxhit { 0%, 60% { outline-color: var(--mx-accent); } 100% { outline-color: transparent; } }
+.mx-hit { outline: 2px solid transparent; outline-offset: 2px; border-radius: 6px; animation: mxhit 1.6s; }
+.mx-table > .mx-hit { outline-offset: -2px; }
 .mx-railm s { position: absolute; right: 4px; width: 2px; height: 2px; border-radius: 1px; background: #4b5566; }
 .mx-rail u { position: absolute; right: 2px; width: 4px; height: 22px; border-radius: 2px; background: var(--mx-accent); transform: translateY(-50%); }
 .mx-rail:hover, .mx-rail.drag { color: var(--mx-text); }

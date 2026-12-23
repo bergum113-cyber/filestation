@@ -337,7 +337,7 @@
         $('#mx-q').oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; render(); }, 250); };
         main.onkeydown = (e) => { const row = e.target.closest && e.target.closest('[data-fs]'); if (row && e.key === 'Enter') { e.preventDefault(); row.click(); } };   // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게') 노래 줄 Enter
         const back = C.S.scroll['lib' + id];
-        if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => { window.scrollTo(0, back.y); if (st.live) st.live.update(); /* 729차 */ }); /* ★ (687차) 종전: trackSearch(); — 찾기 화면이 곡까지 찾음 */ }
+        if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); const toBack = () => { window.scrollTo(0, back.y); if (st.live) { st.live.update(); if (st.live.mark) st.live.mark(); } }; if (st.live) toBack(); /* 732차: 자동으로 다시 그릴 때 한 프레임 맨 위가 비치던 것(728차에도 있던 것, 프레임마다 재서 재현) — 높이를 바로 아니 곧바로 맞춤 */ requestAnimationFrame(() => { toBack(); }); /* ★ (687차) 종전: trackSearch(); — 찾기 화면이 곡까지 찾음 */ }
         else render();
         C.S.leaveLib = () => { C.S.scroll['lib' + id] = { y: window.scrollY, shown: st.shown, q: st.q, fdir: st.fdir }; };   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 보기 자리도
     }
