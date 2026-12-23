@@ -644,6 +644,8 @@
     // ★ (2026-12-06 21:32, 420차 펜닐 요청) 낡은 라이브러리를 뒤에서 다시 읽기(media_refresh) — 음악 태그가 남았으면 이어서(한 번에 15초까지, 최대 40번).
     //   바뀌었고 아직 그 화면(홈·그 라이브러리)에 있으면 조용히 다시 그림. 같은 라이브러리는 한 번에 하나만
     const refreshing = new Set();
+    // ★ (2026-12-23 13:46, 730차 729차 재점검 재현) 위치 줄을 끄는 중이면 자동으로 다시 그리기를 뗄 때까지 미룸 — '정보 받는 중' 10초마다 줄이 새로 만들어져 끌던 손이 끊겼음(24초 동안 150번 중 134번)
+    const railIdle = async () => { for (let k = 0; k < 300 && S.railDrag && S.railDrag.isConnected; k++) await new Promise((ok) => setTimeout(ok, 200)); };
     async function bgRefresh(id) {
         id = String(id);
         if (refreshing.has(id)) return;
@@ -660,6 +662,7 @@
                 if (key === lastKey) { if (++same >= 5) break; } else { same = 0; lastKey = key; }
                 if (r.changed) {
                     delete S.libData[id];
+                    await railIdle();   // 730차
                     const rt = S.route || { name: 'home' };
                     const here = rt.name === 'home' || String(rt.id || rt.lib || '') === id;
                     if (SEC === 'photo' && window.MXPhoto) { if (modal.hidden) MXPhoto.refreshed(id); }   // ★ (2026-12-07 09:23, 429차 펜닐 요청) 사진 화면은 그쪽이 보던 자리 그대로 다시 그림
@@ -743,6 +746,7 @@
                     else if (r.left < drawnLeft && Date.now() - drawnAt > 10000) {
                         drawnLeft = r.left; drawnAt = Date.now();
                         try { await getLibData(id, true); } catch (e) { break; }
+                    await railIdle();   // 730차
                         if (here() && modal.hidden && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))) route();
                     }
                     if (!r.left) break;
@@ -756,6 +760,7 @@
                 if (r.got > 0) {
                     // 새 목록을 먼저 받아 둔 뒤 다시 그림 — 종전처럼 지우고 다시 받으면 받는 동안 '읽는 중'으로 비고 맨 위로 감(재현: 300편 끝까지 내린 채 빈 화면)
                     try { await getLibData(id, true); } catch (e) { break; }
+                    await railIdle();   // 730차
                     if (here() && modal.hidden && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))) route();
                 }
                 if (!r.left || !r.done) break;
@@ -855,6 +860,192 @@
         const io = new IntersectionObserver((es) => { if (!wrap.isConnected) { io.disconnect(); return; } if (!busy && es.some((e) => e.isIntersecting)) { busy = true; requestAnimationFrame(fill); } }, { rootMargin: '1600px 0px' });
         io.observe(wrap);
         wrap._kick = () => { if (!busy) { busy = true; requestAnimationFrame(fill); } };
+    }
+    // ★ (2026-12-23 13:03, 729차 펜닐 요청 '1만·2만 편이면 스크롤로 찾기 힘듦 — 좋은 방법' · '모바일에도 PC 와 똑같이') 큰 라이브러리 빨리 찾기 — ① 보이는 곳만 채우기(liveList) ② 위치 줄(posRail)
+    //   재현(2만 편): 글자 줄에서 Z 를 누르면 그 앞 카드를 모두 그려 2.7초 멈춤·요소 119,443개·지나친 그림 1,008장 요청. 휴대폰·목록 보기·이름순 말고 다른 정렬·음악에는 글자 줄이 없었음
+    //   ① 화면 가까이(위 800·아래 1600px) 온 것만 카드로 둠
+    //   ② 줄 길이 = 목록 전체. 끌면 그 자리로(끄는 동안은 제목만 — 멈추거나 떼면 채움), 표시를 누르면 그 글자·연도 처음으로. 정렬에 맞춰 글자 / 연도 / 연·월 / 크기
+    //   음악(fs-media-music.js)도 같은 것을 씀(MXMusic.init)
+    //   ★ (2026-12-23 13:46, 730차 729차 재점검 재현) 729차는 빈 칸(.mx-gst)을 작품 수만큼 깔아 두어, 6배 느린 폰에서 다시 그릴 때마다(정보 받는 중 10초에 한 번) 9천 편 4.5초·2만 편 9~14초 멈춤(종전 0.3~0.7초)
+    //     → 자리는 계산으로(칸 높이가 모두 같음 — 목록은 묶음 머리·끝 줄만 더함), 화면에는 가까운 카드만 두고 위아래는 빈 높이로. 몇만 편이어도 요소는 수백 개
+    function liveList(o) {   // o: box, n, html(i), after(), alive(), tall(i)(묶음 첫 줄 ' tall' — 위에 머리 줄, 끝 줄 ' tend' — 아래 테두리 1px), line()(붙은 위쪽 아래 끝), onSize()
+        const box = o.box, n = o.n, table = box.classList.contains('mx-table'), y0 = window.scrollY, tpl = document.createElement('template'), KEEP = 240;
+        box.classList.add('mx-live');
+        const mkPad = () => { const e = document.createElement('div'); e.className = 'mx-lpad'; e.setAttribute('aria-hidden', 'true'); box.appendChild(e); return e; };
+        const p1 = mkPad(), p2 = mkPad();
+        let cols = 1, rh = 1, gh = 0, gap = 0, a = 0, b = 0, raf = 0, hold = false, dead = false, w0 = 0, ro = null, focus = -1;
+        const cell = new Map();   // 번호 → {e: 카드·줄, h: 위에 붙은 묶음 머리 줄(없으면 null), g: 제목만 있는 칸}
+        let nh = null, ne = null;   // 앞쪽 묶음 머리·끝 줄 수(목록 보기)
+        if (o.tall) { nh = new Uint32Array(n + 1); ne = new Uint32Array(n + 1); for (let i = 0; i < n; i++) { const t = o.tall(i); nh[i + 1] = nh[i] + (t === ' tall' ? 1 : 0); ne[i + 1] = ne[i] + (t === ' tend' ? 1 : 0); } }
+        const yOf = (i) => table ? i * rh + (nh ? nh[i] * gh + ne[i] : 0) : Math.floor(i / cols) * (rh + gap);   // 첫 칸 위에서 i 번째 칸(머리 줄 포함) 위까지
+        const total = () => table ? yOf(n) : Math.ceil(n / cols) * (rh + gap) - gap;
+        const idx = (y) => {
+            if (!table) return Math.max(0, Math.min(Math.floor((n - 1) / cols), Math.floor(y / (rh + gap)))) * cols;
+            let lo = 0, hi = n - 1, v = 0; while (lo <= hi) { const m = (lo + hi) >> 1; if (yOf(m) <= y) { v = m; lo = m + 1; } else hi = m - 1; } return v;
+        };
+        const base = () => box.getBoundingClientRect().top + window.scrollY + (table ? box.clientTop + (box.firstElementChild.classList.contains('head') ? box.firstElementChild.offsetHeight : 0) : 0);   // 첫 칸 위(문서 기준)
+        const make = (f, t, ghost) => {   // f~t-1 번 칸을 만들어 조각으로
+            let h = '';
+            for (let i = f; i < t; i++) h += ghost ? '<div class="mx-gst' + (o.tall ? o.tall(i) : '') + '" aria-hidden="true" data-t="' + esc(o.title ? o.title(i) : '') + '"></div>' : o.html(i);
+            tpl.innerHTML = h;
+            const k = Array.prototype.slice.call(tpl.content.children); let c = 0;
+            for (let i = f; i < t; i++) { const hd = !ghost && nh && nh[i + 1] > nh[i] ? k[c++] : null, e = k[c++]; if (i === focus && !ghost && e) e.classList.add('mx-focus'); cell.set(i, { e, h: hd, g: ghost }); }
+            return tpl.content;
+        };
+        const drop = (f, t) => { for (let i = f; i < t; i++) { const c = cell.get(i); if (c) { if (c.h) c.h.remove(); if (c.e) c.e.remove(); cell.delete(i); } } };
+        const pad = (e, h) => { e.style.display = h > 0 ? '' : 'none'; e.style.height = h + 'px'; };   // 높이 0 이면 아예 뺌(그리드 줄은 최소 한 칸 높이라)
+        const pads = () => { const u = yOf(a), d = b >= n ? 0 : total() - yOf(b); pad(p1, u ? u - (table ? 0 : gap) : 0); pad(p2, d); };
+        const show = (na, nb, ghost) => {
+            if (!table) { na = Math.floor(na / cols) * cols; nb = Math.ceil(nb / cols) * cols; }
+            na = Math.max(0, na); nb = Math.min(n, nb);
+            let ch = false;
+            if (nb <= a || na >= b) { drop(a, b); box.insertBefore(make(na, nb, ghost), p2); a = na; b = nb; ch = true; }
+            else {
+                if (na > a) { drop(a, na); a = na; ch = true; } else if (na < a) { box.insertBefore(make(na, a, ghost), p1.nextSibling); a = na; ch = true; }
+                if (nb < b) { drop(nb, b); b = nb; ch = true; } else if (nb > b) { box.insertBefore(make(b, nb, ghost), p2); b = nb; ch = true; }
+            }
+            if (!ghost) {   // 끄는 동안 제목만 둔 칸을 카드로
+                for (let i = a; i < b; i++) { const c = cell.get(i); if (!c || !c.g) continue; let t = i + 1; while (t < b && cell.get(t) && cell.get(t).g) t++; const last = cell.get(t - 1).e.nextSibling; drop(i, t); box.insertBefore(make(i, t, false), last); ch = true; i = t - 1; }
+            }
+            if (ch) { pads(); if (o.after) o.after(); }
+        };
+        const update = () => {
+            if (dead) return;
+            const y = window.scrollY - base(), H = window.innerHeight;
+            if (hold) { show(idx(y), idx(y + H) + cols, true); return; }
+            const t = idx(y - 800), e = Math.min(n, idx(y + H + 1600) + cols);
+            if (e <= a || t >= b) show(t, e, false);
+            else show(Math.min(t, Math.max(a, t - KEEP)), Math.max(e, Math.min(b, e + KEEP)), false);   // 이어진 스크롤은 지나온 카드를 조금 남김
+        };
+        const measure = () => {   // 카드 하나·머리 줄 하나의 실제 높이
+            if (!table) { const cs = getComputedStyle(box); cols = Math.max(1, cs.gridTemplateColumns.split(' ').length); gap = parseFloat(cs.rowGap) || 0; }
+            box.style.gridAutoRows = '';
+            const c = Array.from(cell.values()).find((x) => !x.g && x.e); if (c) rh = c.e.getBoundingClientRect().height || rh;
+            const h = Array.from(cell.values()).find((x) => x.h); if (h) gh = h.h.getBoundingClientRect().height;
+            if (table) { box.style.setProperty('--mx-rh', rh + 'px'); box.style.setProperty('--mx-gh', gh + 'px'); } else box.style.gridAutoRows = 'minmax(' + rh + 'px, auto)';
+            w0 = box.clientWidth;
+        };
+        const start = () => {
+            drop(a, b); a = b = 0;
+            box.insertBefore(make(0, Math.min(n, 1), false), p2); a = 0; b = Math.min(n, 1);
+            let k = -1; if (nh && nh[n]) { k = 0; while (nh[k + 1] === nh[k]) k++; if (k > 0) box.insertBefore(make(k, k + 1, false), p2); }   // 머리 줄 높이를 실제로 재려고 하나
+            measure();
+            if (k > 0) drop(k, k + 1);
+            if (!table && b % cols) { drop(a, b); b = 0; }
+            pads();
+        };
+        const tick = () => { raf = 0; if (!o.alive() || !box.isConnected) { stop(); return; } update(); };
+        const onScroll = () => { if (!raf) raf = requestAnimationFrame(tick); };
+        function stop() { dead = true; window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onScroll); if (ro) ro.disconnect(); }
+        function sync() { if (dead) return; if (!box.isConnected) { stop(); return; } if (box.clientWidth === w0) return; const y = window.scrollY; start(); if (window.scrollY !== y) window.scrollTo(0, y); update(); if (o.onSize) o.onSize(); }   // 폭이 바뀌면(창 크기·돌리기·위치 줄이 붙음) 칸 높이를 다시 잼
+        start();
+        if (window.scrollY !== y0) window.scrollTo(0, y0);
+        if (!o.wait) update();
+        window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', onScroll);
+        if (window.ResizeObserver) { ro = new ResizeObserver(sync); ro.observe(box); }
+        return { yOf, base, update, sync, stop, at: (y) => idx(y - base()), rowEnd: (i) => table ? i : Math.min(n - 1, i + cols - 1), total,
+            setHold: (v) => { hold = v; },
+            setFocus: (i) => { focus = i; const c = cell.get(i); if (c && c.e && !c.g) c.e.classList.add('mx-focus'); },   // 마지막으로 본 작품 테두리 — 카드가 나중에 만들어져도
+            center: (i) => { const y = base() + yOf(i) + rh / 2; window.scrollTo(0, Math.max(0, y - window.innerHeight / 2)); update(); } };
+    }
+    const RAIL_SIZE = [20, 10, 5, 2, 1, .5, .1];
+    function posRail(o) {   // o: host, live, n, sort('name'|'year'|'added'|'size'), title(i), val(i)(연도·초·바이트), line(), label, alive()
+        const L = o.live, ini = (t) => initialOf(o.rawTitle ? String(t || '').trim().charAt(0) : t);
+        let num = 0;
+        if (o.sort === 'name') { for (let i = 0; i < o.n; i++) if (ini(o.title(i)) === '#') num++; num = num > o.n / 2; }   // 숫자·기호로 시작하는 제목이 절반을 넘으면 # 하나 대신 앞 두 글자로
+        const ym = (i) => { const d = new Date((o.val(i) || 0) * 1000); return o.val(i) ? d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') : '–'; };
+        const key = (i) => {
+            if (o.sort === 'name') { const t = String(o.title(i) || '').trim(), g = ini(t); return g === '#' && num ? (t.slice(0, 2).trim() || '#') : g; }
+            if (o.sort === 'year') return String(o.val(i) || '–');
+            if (o.sort === 'added') return ym(i);
+            const gb = (o.val(i) || 0) / 1073741824, b = RAIL_SIZE.find((x) => gb >= x);
+            return b ? (b >= 1 ? b + 'GB' : b * 1000 + 'MB') : '<100MB';
+        };
+        // 같은 표시가 여러 토막이면(묶음을 한데 모은 목록 등) 가장 긴 토막 자리에 하나만
+        const best = new Map();
+        for (let i = 0, s = 0, k = o.n ? key(0) : ''; i < o.n; i++) { const nk = i + 1 < o.n ? key(i + 1) : null; if (nk !== k) { const b = best.get(k); if (!b || i + 1 - s > b.n) best.set(k, { k, i: s, n: i + 1 - s }); s = i + 1; k = nk; } }
+        const G = Array.from(best.values()).sort((a, b) => a.i - b.i);
+        const rail = document.createElement('div');
+        rail.className = 'mx-rail'; rail.tabIndex = 0; rail.setAttribute('role', 'slider'); rail.setAttribute('aria-orientation', 'vertical'); rail.setAttribute('aria-label', o.label); rail.setAttribute('aria-valuemin', '1'); rail.setAttribute('aria-valuemax', String(o.n));
+        rail.innerHTML = '<div class="mx-railm" aria-hidden="true"></div><u></u><div class="mx-railb" hidden aria-hidden="true"><b></b><em></em><small></small></div>';
+        o.host.appendChild(rail);
+        L.sync(); L.update();   // 줄이 붙으며 목록 폭이 줄어 한 줄 장수가 바뀔 수 있음 — 바로 다시 재지 않으면 돌아온 자리가 어긋남(재현: 7장 → 6장, 9000 → 9141)
+        const mk = rail.firstChild, bar = rail.children[1], bub = rail.children[2], PAD = 10;
+        const y1 = () => L.base() - o.line();
+        const y2 = () => document.documentElement.scrollHeight - window.innerHeight;
+        const pos = (y) => { const a = Math.max(0, y1()), b = y2(); return PAD + (b > a ? Math.min(1, Math.max(0, (y - a) / (b - a))) : 0) * (rail.clientHeight - PAD * 2); };
+        const cur = () => L.at(window.scrollY + o.line() + 6);
+        const mon = (() => { try { const f = new Intl.DateTimeFormat(document.documentElement.lang || undefined, { month: 'short' }); return (m) => f.format(new Date(2020, m - 1, 15)); } catch (e) { return (m) => String(m); } })();
+        let raf = 0, lastH = 0;
+        const topGap = () => { const g = Math.max(0, Math.round(o.host.getBoundingClientRect().top - o.line())), v = g + 'px'; if (rail.style.getPropertyValue('--mx-railt') !== v) rail.style.setProperty('--mx-railt', v); };   // 음악처럼 제목이 같이 올라가는 화면 — 맨 위에서는 그만큼 짧게(아래쪽이 탭 뒤에 가렸음, 재현)
+        const layout = () => {
+            if (!rail.isConnected) return;
+            topGap();
+            rail.style.setProperty('--mx-railp', Math.max(0, Math.ceil(document.documentElement.scrollHeight - window.scrollY - o.host.getBoundingClientRect().bottom)) + 'px');   // 목록 아래 여백만큼 짧게 — 맨 끝에서 줄이 위로 밀려 제목 칸 밑에 들어가 못 끌었음(재현)
+            lastH = rail.clientHeight;
+            const f0 = y1(), a = Math.max(0, f0), b = y2(), H = lastH - PAD * 2;
+            rail.classList.toggle('mx-off', b <= a);
+            let py = '';
+            const its = G.map((g) => {
+                const y = PAD + Math.min(1, Math.max(0, (f0 + L.yOf(g.i) - a) / Math.max(1, b - a))) * H;
+                const yr = o.sort === 'added' ? g.k.slice(0, 4) : '', first = yr !== py; py = yr;
+                return { i: g.i, y, yr: first && !!yr, t: o.sort === 'added' ? (first || g.k.length < 7 ? yr : mon(Number(g.k.slice(5)))) : g.k, w: (first && yr ? 1e9 : 0) + g.n };
+            });
+            const put = [];   // 자리가 모자라면 연도 → 작품이 많은 것부터 글자, 나머지는 점
+            its.slice().sort((p, q) => q.w - p.w).forEach((x) => { if (put.every((p) => Math.abs(p.y - x.y) >= 15)) { x.on = true; put.push(x); } });
+            let dy = -9;
+            mk.innerHTML = its.map((x) => { if (x.on) return '<span data-i="' + x.i + '"' + (x.yr ? ' class="yr"' : '') + ' style="top:' + x.y.toFixed(1) + 'px">' + esc(x.t) + '</span>'; if (x.y - dy < 3) return ''; dy = x.y; return '<s style="top:' + x.y.toFixed(1) + 'px"></s>'; }).join('');
+            mark();
+        };
+        const mark = () => {
+            const c = cur(), ce = L.rowEnd(c); let on = null;   // 불은 그 줄 마지막 칸 기준 — 누른 연도가 줄 가운데서 시작하면 앞 연도에 불이 들어왔음(재현)
+            bar.style.top = pos(window.scrollY).toFixed(1) + 'px';
+            mk.querySelectorAll('span').forEach((s) => { s.classList.remove('on'); if (Number(s.dataset.i) <= ce) on = s; });
+            if (on) on.classList.add('on');
+            rail.setAttribute('aria-valuenow', String(c + 1)); rail.setAttribute('aria-valuetext', String(o.title(c) || ''));
+        };
+        const onScroll = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!o.alive() || !rail.isConnected) { window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onScroll); return; } topGap(); if (rail.clientHeight !== lastH) layout(); else mark(); }); };
+        const goTo = (i) => {   // 그 칸이 붙은 위쪽 바로 아래에
+            window.scrollTo(0, Math.max(0, y1() + L.yOf(i))); topGap(); L.update();
+            mark();
+        };
+        let drag = false, moved = false, sy = 0, rest = 0, hit = null;
+        const hitAt = (e) => { const y = e.clientY - rail.getBoundingClientRect().top; let h = null, d = 11; mk.querySelectorAll('span').forEach((s) => { const v = Math.abs(parseFloat(s.style.top) - y); if (v < d) { d = v; h = Number(s.dataset.i); } }); return h; };   // 누른 순간의 표시(옮기면 줄이 움직일 수 있어 떼기 전에 정함)
+        const move = (e) => {
+            let r, f;
+            for (let n = 0; n < 2; n++) {   // 옮기면서 줄 자리·길이가 바뀌면(음악 맨 위) 한 번 더 — 손가락과 파란 막대가 맞게
+                r = rail.getBoundingClientRect(); f = Math.min(1, Math.max(0, (e.clientY - r.top - PAD) / Math.max(1, r.height - PAD * 2)));
+                const a = Math.max(0, y1()); window.scrollTo(0, a + f * (y2() - a));
+                topGap(); if (rail.clientHeight === lastH) break; layout();
+            }
+            L.setHold(true); L.update(); mark();
+            clearTimeout(rest); rest = setTimeout(() => { if (rail.isConnected) { L.setHold(false); L.update(); } }, 180);   // 끌다 멈추면 그 자리 그림도
+            const i = f >= .999 ? o.n - 1 : cur(), t = String(o.title(i) || '');
+            bub.children[0].textContent = o.sort === 'name' && num ? t.trim().slice(0, 5) : key(i);
+            bub.children[1].textContent = t;
+            bub.children[2].textContent = (i + 1).toLocaleString() + ' / ' + o.n.toLocaleString();
+            bub.hidden = false;
+            bub.style.top = Math.min(r.height - 46, Math.max(46, e.clientY - r.top)) + 'px';
+        };
+        rail.addEventListener('pointerdown', (e) => { if (e.button) return; e.preventDefault(); try { rail.setPointerCapture(e.pointerId); } catch (x) {} drag = true; S.railDrag = rail; moved = false; sy = e.clientY; hit = hitAt(e); rail.classList.add('drag'); move(e); });
+        rail.addEventListener('pointermove', (e) => { if (!drag) return; if (Math.abs(e.clientY - sy) > 4) moved = true; if (moved) move(e); });
+        const end = (e) => {
+            if (!drag) return;
+            drag = false; S.railDrag = null; clearTimeout(rest); rail.classList.remove('drag'); bub.hidden = true; L.setHold(false);
+            if (!moved && e.type === 'pointerup' && hit !== null) goTo(hit); else { L.update(); mark(); }
+        };
+        rail.addEventListener('pointerup', end); rail.addEventListener('pointercancel', end);
+        rail.addEventListener('keydown', (e) => {
+            const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+            if (d) { const c = cur(); let s = 0; G.forEach((g, x) => { if (g.i <= c) s = x; }); goTo(G[Math.min(G.length - 1, Math.max(0, s + d))].i); }
+            else if (e.key === 'Home') goTo(0);
+            else if (e.key === 'End') { window.scrollTo(0, y2()); L.update(); mark(); }
+            else return;
+            e.preventDefault(); e.stopPropagation();
+        });
+        window.addEventListener('scroll', onScroll, { passive: true }); window.addEventListener('resize', onScroll);
+        layout();
+        return { layout };
     }
     function folderHtml(st, items, locOf, cardOf, gridCls, leaf, hrefOf) {
         const top = folderTree(items, locOf);
@@ -985,18 +1176,20 @@
             return '<div class="mx-tr head" role="row"><span role="columnheader"></span>' + b('name', T('mx_col_title')) + b('year', T('mx_col_year'), 'mx-c-year') + b('', T('mx_col_genre'), 'mx-c-genre')
                 + b('', L.type === 'tv' ? T('mx_col_eps') : T('mx_col_res'), 'mx-c-res') + b('size', T('mx_col_size'), 'mx-c-size') + b('added', T('mx_col_added'), 'mx-c-added') + '</div>';   // 680차: 재생 칸 머리도 뺌
         };
-        const appendMore = (upTo) => {
-            const target = Math.min(list.length, Math.max(upTo || 0, st.shown + PAGE));
-            const box = $(st.view === 'list' ? '#mx-table' : '#mx-grid');
-            if (!box) return;
-            let h = '';
+        // ★ (2026-12-23 13:03, 729차) 한 칸 그리기를 appendMore 밖으로(liveList 와 함께 씀) — 내용은 종전 그대로
             const lgRow = (it) => {   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내) 묶음 머리 줄 + 띠
                 const m = st.lgm && st.lgm.get(it.key);
                 if (!m) return rowHtml(it);
                 return (m.head ? '<div class="mx-tr mx-grph' + (m.alt ? ' mx-galt' : '') + '" role="row" data-gh="' + esc(m.gk) + '"><span class="mx-ghic" role="cell" aria-hidden="true"></span><a class="mx-ghtt" role="cell" href="#/item/' + lib.id + '/' + encodeURIComponent(m.first) + '"><b>' + esc(m.title) + '</b><i>' + esc(T('mx_lg_n', { n: m.n })) + '</i><small class="mx-ghsel">' + esc(T('mx_lg_pick')) + '</small></a></div>' : '')
                     + rowHtml(it).replace('<div class="mx-tr" role="row">', '<div class="mx-tr mx-ingrp' + (m.alt ? ' mx-galt' : '') /* 691차 */ + (m.end ? ' mx-grpend' : '') + '" role="row">');
             };
-            for (let i = st.shown; i < target; i++) h += st.pmode ? personHtml(list[i]) : (st.view === 'list' ? lgRow(list[i]) /* 종전: rowHtml(list[i]) */ : (list[i].is_grp ? grpCardHtml(lib, d.storage_id, list[i]) : cardHtml(lib, d.storage_id, list[i])));   // ★ (2026-12-16 15:35, 628차) 배우별 보기 카드   // ★ (2026-12-12 21:51, 559차) 묶은 시리즈 카드
+        const cellHtml = (i) => st.pmode ? personHtml(list[i]) : (st.view === 'list' ? lgRow(list[i]) /* 종전: rowHtml(list[i]) */ : (list[i].is_grp ? grpCardHtml(lib, d.storage_id, list[i]) : cardHtml(lib, d.storage_id, list[i])));   // ★ (2026-12-16 15:35, 628차) 배우별 보기 카드   // ★ (2026-12-12 21:51, 559차) 묶은 시리즈 카드
+        const appendMore = (upTo) => {
+            const target = Math.min(list.length, Math.max(upTo || 0, st.shown + PAGE));
+            const box = $(st.view === 'list' ? '#mx-table' : '#mx-grid');
+            if (!box) return;
+            let h = '';
+            for (let i = st.shown; i < target; i++) h += cellHtml(i);
             box.insertAdjacentHTML('beforeend', h);
             st.shown = target;
             if (st.sel) paintSel();   // ★ (2026-12-11 07:51, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리') 더 그린 것에도 고른 표시
@@ -1070,6 +1263,7 @@
             });
         };
         const render0 = (keepShown) => {
+            if (st.live) { st.live.stop(); st.live = null; }   // 729차
             if (isVid && !st.sel && st.q.trim()) { findRender(); return; }   // ★ (2026-12-16 15:35, 628차) ① 통합 찾기
             if (isVid && st.view === 'people') { peopleRender(keepShown); return; }   // ★ (2026-12-16 15:35, 628차) ② 배우별 보기
             ++fseq; st.pmode = false; $('#mx-sort').classList.remove('mx-off');   /* ★ (2026-12-16 17:22, 630차) 숨겨도 자리는 그대로(단추가 옮겨 다니지 않게) */   // ★ (2026-12-16 15:35, 628차) 받는 중이던 찾기·배우 결과가 늦게 와도 덮지 않게 · 정렬은 작품 보기에서만
@@ -1107,18 +1301,30 @@
                 const mo = $('#mx-more'); if (mo) mo.hidden = true;
                 return;
             }
-            const az = (st.view === 'poster' && st.sort === 'name' && !st.q && list.length >= 40) ? (() => {   // 몇 편 안 되면 첫 글자 줄은 쓸모가 없어 감춤
+            const az = '';   // ★ (2026-12-23 13:03, 729차) 글자 줄 → 위치 줄(posRail)로 바꿈. 아래 azMark·azClick 은 글자 줄이 없으면 아무 일도 안 함
+            /* 종전: const az = (st.view === 'poster' && st.sort === 'name' && !st.q && list.length >= 40) ? (() => {   // 몇 편 안 되면 첫 글자 줄은 쓸모가 없어 감춤
                 const have = {};
                 list.forEach((it) => { have[initialOf(it.title)] = 1; });
                 return '<nav class="mx-az" aria-label="A-Z">' + AZ_KEYS.map((k) => '<button type="button" data-az="' + esc(k) + '"' + (have[k] ? '' : ' disabled') + '>' + esc(k) + '</button>').join('') + '</nav>';
-            })() : '';
+            })() : ''; */
             body.innerHTML = (st.view === 'list'
                 ? '<div class="mx-table" id="mx-table" role="table">' + headHtml() + '</div>'
                 : '<div class="mx-grid' + (lib.type === 'home' ? ' wide' : '') + '" id="mx-grid"></div>' + az);
             let mw = $('#mx-more-wrap');
             if (!mw) { main.insertAdjacentHTML('beforeend', '<div class="mx-more-wrap" id="mx-more-wrap"><button type="button" class="mx-btn" id="mx-more">' + esc(T('mx_more')) + '</button></div>'); }
-            appendMore(want);
-            autoMore(appendMore);   // ★ (2026-12-08 15:46, 479차 펜닐 요청) 스크롤하면 저절로
+            // ★ (2026-12-23 13:03, 729차 펜닐 요청 '1만·2만 편이면 찾기 힘듦') 40편부터 보이는 곳만 그림(liveList) · 위치 줄(posRail). 종전: 늘 appendMore(want)
+            const bx = $(st.view === 'list' ? '#mx-table' : '#mx-grid'), alive = () => seq === S.renderSeq, rl = list;
+            const line = () => { const lh = $('#mx-libhead'), th = st.view === 'list' ? body.querySelector('.mx-tr.head') : null; return (lh ? lh.offsetHeight : 0) + (th ? th.offsetHeight : 8); };
+            if (list.length >= 40) {
+                let rail = null;
+                st.live = liveList({ box: bx, n: list.length, html: cellHtml, title: (i) => rl[i].title, alive, line, tall: st.lgm ? (i) => { const m = st.lgm.get(rl[i].key); return !m ? '' : (m.head ? ' tall' : (m.end ? ' tend' : '')); } : null, after: () => { if (st.sel) paintSel(); }, onSize: () => { if (rail) rail.layout(); } });
+                st.shown = list.length;
+                const mo = $('#mx-more'); if (mo) mo.hidden = true;
+                rail = posRail({ host: body, live: st.live, n: list.length, sort: st.sort, title: (i) => rl[i].title, val: (i) => st.sort === 'year' ? rl[i].year : (st.sort === 'size' ? rl[i].size : addedOf(rl[i])), line, label: T('mx_sort_' + st.sort), alive });
+            } else {
+                appendMore(want);
+                autoMore(appendMore);   // ★ (2026-12-08 15:46, 479차 펜닐 요청) 스크롤하면 저절로
+            }
             azSync();   // ★ (2026-12-20 01:29, 688차 펜닐 제보·화면 '첫 글자 줄(#·ㄱ~ㅎ·A~Z) — 스크롤하면 그 위치 글자에 불이 들어와야 하는데 마우스 올릴 때만 들어오고, 눌러서 그 위치로 가도 불이 안 들어옴')
         };
         // ★ (2026-12-11 07:51, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리')
@@ -1281,6 +1487,7 @@
             if (!ls || ls.lib !== String(id) || st.view === 'folder' || st.pmode) return;
             const ix = list.findIndex((x) => x && (x.key === ls.key || (x.is_grp && Array.isArray(x.eps) && x.eps.some((e) => e && e.key === ls.key))));
             if (ix < 0 || ix >= st.shown) return;
+            if (st.live) { st.live.setFocus(ix); return; }   // 730차: 카드가 아직 없을 수 있음 — 만들어질 때 테두리
             const box = $(st.view === 'list' ? '#mx-table' : '#mx-grid');
             const el = !box ? null : (st.view === 'list' ? box.querySelector('.mx-tr a.mx-tt[href$="/' + encodeURIComponent(ls.key) + '"]') : box.querySelector(':scope > [data-key="' + (window.CSS && CSS.escape ? CSS.escape(ls.key) : ls.key) + '"]') || box.children[ix]);
             const row = el ? (el.closest('.mx-tr') || el) : null;
@@ -1294,13 +1501,14 @@
             const ix = list.findIndex((x) => x && (x.key === fk || (x.is_grp && Array.isArray(x.eps) && x.eps.some((e) => e && e.key === fk))));
             if (ix >= 0) {
                 if (ix >= st.shown) appendMore(ix + 1);
+                if (st.live) requestAnimationFrame(() => { st.live.setFocus(ix); st.live.center(ix); });   // 730차: 자리를 계산해 가운데로
                 const box = $(st.view === 'list' ? '#mx-table' : '#mx-grid');
-                const el = !box ? null : (st.view === 'list' ? box.querySelector('.mx-tr a.mx-tt[href$="/' + encodeURIComponent(fk) + '"]') : box.querySelector(':scope > [data-key="' + (window.CSS && CSS.escape ? CSS.escape(fk) : fk) + '"]') || box.children[ix]);
+                const el = !box || st.live ? null : (st.view === 'list' ? box.querySelector('.mx-tr a.mx-tt[href$="/' + encodeURIComponent(fk) + '"]') : box.querySelector(':scope > [data-key="' + (window.CSS && CSS.escape ? CSS.escape(fk) : fk) + '"]') || box.children[ix]);
                 const row = el ? (el.closest('.mx-tr') || el) : null;
                 if (row) requestAnimationFrame(() => { row.scrollIntoView({ block: 'center' }); row.classList.add('mx-focus'); });   // 699차: 테두리 남김 — 종전 setTimeout(() => row.classList.remove('mx-focus'), 2500)
             }
         }
-        else if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => window.scrollTo(0, back.y)); seenMark(); }   // 699차: seenMark() 더함
+        else if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => { window.scrollTo(0, back.y); if (st.live) st.live.update(); /* 729차 */ }); seenMark(); }   // 699차: seenMark() 더함
         else render();
         S.leaveLib = () => { S.scroll['lib' + id] = { y: window.scrollY, shown: st.shown, q: st.q, fdir: st.fdir }; S.selKeep = (st.sel && !st.busy) ? { lib: String(id), seq, keys: Array.from(st.sel) } : null; };   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 보기 자리도   // ★ (2026-12-11 08:20, 516차 재점검 재현) 고른 것도(바로 다시 그릴 때만 이어받음)
     }
@@ -4344,7 +4552,7 @@
     const BASE_TITLE = document.title;
     if (window.MXMusic) {
         try {
-            MXMusic.init({ api, T, esc, ico, thumbUrl, fileUrl, folderHref, toast, store, S, main, fmtSize, fmtDate, hue, cmpText, b64, baseName, parentOf, addedOf,
+            MXMusic.init({ liveList, posRail /* 729차 */, api, T, esc, ico, thumbUrl, fileUrl, folderHref, toast, store, S, main, fmtSize, fmtDate, hue, cmpText, b64, baseName, parentOf, addedOf,
                 showError, renderChrome, libById, getLibData, baseTitle: BASE_TITLE, modalHidden: () => modal.hidden, folderHtml, bgRefresh, openModal, autoMore, reroute: route });   /* ★ (2026-12-15 18:46, 616차 펜닐 요청 '음악 앨범 연결 고치기' · 알아서 진행) reroute — 앨범 연결을 바꾼 뒤 지금 화면 다시 그리기 */   // ★ (2026-12-08 15:46, 479차) autoMore   // ★ (2026-12-07 22:51, 434차 펜닐 제보) 가사 창   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 보기·이어 읽기
         } catch (e) {}
     }

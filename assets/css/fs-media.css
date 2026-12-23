@@ -127,6 +127,34 @@ img.mx-wait { visibility: hidden; }   /* ★ (2026-12-23 10:23, 726차) 썸네�
 .mx-az button:hover, .mx-az button.on { color: var(--mx-accent); font-weight: 700; }
 .mx-az button:disabled { opacity: .3; cursor: default; }
 .mx-more-wrap { display: flex; justify-content: center; padding: 20px; }
+/* ★ (2026-12-23 13:03, 729차 펜닐 요청 '1만·2만 편이면 찾기 힘듦 · 모바일에도 PC 와 똑같이') 위치 줄(posRail)과 아직 안 채운 칸(liveList) — fs-media.js */
+.mx-rail { flex: none; width: 40px; position: sticky; top: calc(var(--mx-lhh, 0px) + 6px); align-self: flex-start; height: calc(100vh - var(--mx-lhh, 0px) - 12px - max(var(--mx-railx, 0px), var(--mx-railp, 0px)) - var(--mx-railt, 0px)); height: calc(100dvh - var(--mx-lhh, 0px) - 12px - max(var(--mx-railx, 0px), var(--mx-railp, 0px)) - var(--mx-railt, 0px)); min-height: 160px; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; font-size: 12px; color: var(--mx-muted); outline-offset: -2px; z-index: 3; }
+.mx-rail.mx-off { visibility: hidden; }
+.mx-railm span { position: absolute; right: 11px; line-height: 14px; transform: translateY(-50%); white-space: nowrap; }
+.mx-railm .yr { color: var(--mx-text); font-weight: 700; }
+.mx-railm span.on { color: var(--mx-accent); font-weight: 700; }
+.mx-railm s { position: absolute; right: 4px; width: 2px; height: 2px; border-radius: 1px; background: #4b5566; }
+.mx-rail u { position: absolute; right: 2px; width: 4px; height: 22px; border-radius: 2px; background: var(--mx-accent); transform: translateY(-50%); }
+.mx-rail:hover, .mx-rail.drag { color: var(--mx-text); }
+.mx-rail.drag u { width: 6px; height: 30px; }
+.mx-railb { position: absolute; right: 48px; width: max-content; max-width: min(240px, 60vw); transform: translateY(-50%); padding: 8px 14px; border-radius: 12px; border: 1px solid var(--mx-accent); background: #243049; color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.55); pointer-events: none; }
+.mx-railb b { display: block; font-size: 28px; line-height: 1.15; }
+.mx-railb em { display: block; font-style: normal; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-railb small { font-size: 12px; color: #b9c4d8; }
+.mx-libbody > .mx-table + .mx-rail { margin-left: -14px; }
+.mx-gst { position: relative; min-width: 0; }
+/* ★ (2026-12-23 13:46, 730차) 위아래 빈 높이(liveList) · 부제가 없는 카드도 한 줄 자리를 둬 칸 높이를 모두 같게(재현: 연도 없는 작품이 섞이면 다시 그린 뒤 자리가 밀림) */
+.mx-live { overflow-anchor: none; }
+.mx-lpad { grid-column: 1 / -1; min-width: 0; pointer-events: none; }
+.mx-live .mx-cs:empty::before { content: '\00a0'; }
+.mx-railm, .mx-rail u { pointer-events: none; }   /* 누른 글자가 끄는 중에 새로 그려져 없어져도 끌기가 이어지게 — 누름은 늘 줄(.mx-rail)이 받음 */
+.mx-grid > .mx-gst::before { content: ''; position: absolute; inset: 0 0 42px; border-radius: 6px; background: var(--mx-surface); }
+.mx-grid > .mx-gst::after { content: attr(data-t); position: absolute; left: 8px; right: 8px; bottom: 50px; max-height: 2.6em; overflow: hidden; font-size: 13px; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+.mx-table > .mx-gst { height: var(--mx-rh, 65px); border-top: 1px solid var(--mx-line); }
+.mx-table > .mx-gst.tall { height: calc(var(--mx-rh, 65px) + var(--mx-gh, 34px)); }
+.mx-table > .mx-gst.tend { height: calc(var(--mx-rh, 65px) + 1px); }
+.mx-table > .mx-gst::after { content: attr(data-t); position: absolute; left: 70px; right: 12px; bottom: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.mu-on { --mx-railx: 80px; }
 
 /* 목록형(표) */
 .mx-table { flex: 1 1 auto; min-width: 0; border: 1px solid var(--mx-line); border-radius: 10px; overflow: hidden; margin-right: 20px; }
@@ -551,6 +579,9 @@ body.mx-playing .mx-main { padding-bottom: 0; }
   .mx-strip.wide { grid-auto-columns: 220px; }
   .mx-libbody { padding: 0 16px; }
   .mx-az { display: none; }
+  .mx-rail { --mx-railx: calc(62px + env(safe-area-inset-bottom)); width: 34px; margin-right: -12px; }   /* 729차: 아래 탭 줄 위까지 */
+  body.mu-on .mx-rail { --mx-railx: calc(128px + env(safe-area-inset-bottom)); }
+  .mx-libbody > .mx-table + .mx-rail { margin-left: 0; }
   .mx-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 10px; }
   .mx-grid.wide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mx-poster .mx-ph { font-size: 12px; }

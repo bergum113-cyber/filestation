@@ -164,12 +164,13 @@
             else a.sort((x, y) => C.cmpText(x.title, y.title));
             return a;
         };
+        const cellHtml = (i) => st.tab === 'artists' ? artistCard(lib, d.storage_id, list[i]) : albumCard(lib, d.storage_id, list[i]);   // 729차: 한 칸 그리기(liveList 와 함께 씀)
         const appendMore = (upTo) => {
             const target = Math.min(list.length, Math.max(upTo || 0, st.shown + PAGE));
             const box = $('#mx-grid');
             if (!box) return;
             let h = '';
-            for (let i = st.shown; i < target; i++) h += st.tab === 'artists' ? artistCard(lib, d.storage_id, list[i]) : albumCard(lib, d.storage_id, list[i]);
+            for (let i = st.shown; i < target; i++) h += cellHtml(i);
             box.insertAdjacentHTML('beforeend', h);
             st.shown = target;
             const more = $('#mx-more');
@@ -249,6 +250,7 @@
             }).catch(() => { if (my === fseq && st.q.trim() === q) show(null); });
         };
         const render = (keep) => {
+            if (st.live) { st.live.stop(); st.live = null; }   // 729차
             if (st.q.trim()) { findRender(); return; }
             ++fseq;
             list = filtered();
@@ -267,6 +269,15 @@
             body.innerHTML = '<div class="mx-grid mu-grid" id="mx-grid"></div>';
             labelPlay();   // ★ (2026-12-15 10:27, 605차 펜닐 요청 '음악 폴더 재생·전체 재생 단추 디자인 개선' · 펜닐 결정: 글자 달린 알약 단추, 라이브러리 화면만)
             if (!$('#mx-more-wrap')) main.insertAdjacentHTML('beforeend', '<div class="mx-more-wrap" id="mx-more-wrap"><button type="button" class="mx-btn" id="mx-more">' + C.esc(C.T('mx_more')) + '</button></div>');
+            if (C.liveList && list.length >= 40) {   // ★ (2026-12-23 13:03, 729차 펜닐 요청 '미디어/음악 라이브러리 1만·2만 개면 찾기 힘듦') 영상과 같은 것 — 보이는 곳만 채우기 · 위치 줄. 종전: 늘 appendMore(want)
+                const rl = list, art = st.tab === 'artists', so = art ? 'name' : (st.sort === 'artist' ? 'name' : st.sort), alive = () => seq === C.S.renderSeq, line = () => 8;
+                let rail = null;
+                st.live = C.liveList({ box: $('#mx-grid'), n: rl.length, html: cellHtml, title: (i) => art ? rl[i].name : rl[i].title, alive, line, onSize: () => { if (rail) rail.layout(); } });
+                st.shown = rl.length;
+                const mo = $('#mx-more'); if (mo) mo.hidden = true;
+                rail = C.posRail({ host: body, live: st.live, n: rl.length, sort: so, rawTitle: true, title: (i) => art ? rl[i].name : (st.sort === 'artist' ? artistName(rl[i]) : rl[i].title), val: (i) => st.sort === 'year' ? rl[i].year : (C.addedOf ? C.addedOf(rl[i]) : rl[i].mtime), line, label: C.T(art ? 'mx_sort_name' : (st.sort === 'artist' ? 'mu_sort_artist' : 'mx_sort_' + st.sort)), alive });
+                return;
+            }
             appendMore(want);
             if (C.autoMore) C.autoMore(appendMore);   // ★ (2026-12-08 15:46, 479차 펜닐 요청) 스크롤하면 저절로(미디어와 같은 도우미)
         };
@@ -326,7 +337,7 @@
         $('#mx-q').oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => { st.q = e.target.value; render(); }, 250); };
         main.onkeydown = (e) => { const row = e.target.closest && e.target.closest('[data-fs]'); if (row && e.key === 'Enter') { e.preventDefault(); row.click(); } };   // ★ (2026-12-20 01:04, 687차 펜닐 요청 '음악에서도 검색 시 그 라이브러리에서만 됨 — 전체 라이브러리에서 노래·앨범·아티스트 찾게') 노래 줄 Enter
         const back = C.S.scroll['lib' + id];
-        if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => window.scrollTo(0, back.y)); /* ★ (687차) 종전: trackSearch(); — 찾기 화면이 곡까지 찾음 */ }
+        if (back) { st.shown = back.shown; st.q = back.q || ''; st.fdir = back.fdir || ''; $('#mx-q').value = st.q; render(true); requestAnimationFrame(() => { window.scrollTo(0, back.y); if (st.live) st.live.update(); /* 729차 */ }); /* ★ (687차) 종전: trackSearch(); — 찾기 화면이 곡까지 찾음 */ }
         else render();
         C.S.leaveLib = () => { C.S.scroll['lib' + id] = { y: window.scrollY, shown: st.shown, q: st.q, fdir: st.fdir }; };   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 보기 자리도
     }
