@@ -86,7 +86,7 @@
 
     // ===== 서버 =====
     async function api(action, params, method, body) {
-        const q = new URLSearchParams(Object.assign({ action }, /^media_(libs|home|items|item|play|refresh|search|tracks|find|people)$/.test(action) ? { section: SEC } : {}, params || {}));
+        const q = new URLSearchParams(Object.assign({ action }, /^media_(libs|home|items|item|play|refresh|search|tracks|find|people)$/.test(action) ? { section: SEC } : {}, /^media_(home|items)$/.test(action) ? { tsz: listThumbSz() } : {}, params || {}));   // 723차: tsz — 이 화면의 카드 그림 크기(표지 미리 만들기가 이 크기로)
         const go = () => fetch('api.php?' + q.toString(), {
             method: method || 'GET', credentials: 'same-origin',
             headers: Object.assign({ 'X-CSRF-Token': MX.csrf || '' }, body ? { 'Content-Type': 'application/json' } : {}),
@@ -124,24 +124,35 @@
     //   give: 바쁨이 아니거나 12번 넘으면 부름(그림마다 종전 실패 처리). 반환: 다시 받기를 맡았으면 true
     function thumbRetry(t, give) {
         const tsrc = (t && t.getAttribute('src')) || '';
+        if (t) t.classList.remove('mx-wait');
         if (tsrc.indexOf('action=thumbnail') < 0 || !t.isConnected || t.dataset.rtgo) return false;
         const base = tsrc.replace(/&rt=\d+$/, '');
-        const quit = () => { t.dataset.rtgo = '1'; delete t.dataset.rtw; give(); };
+        const quit = () => { t.dataset.rtgo = '1'; delete t.dataset.rtw; t.classList.remove('mx-wait'); give(); };
         t.dataset.rtw = '1';   // 다시 받는 중 — 같은 오류를 받는 다른 처리(음악 표지 대안 바꾸기)는 기다림
         // ★ (2026-12-20 15:27, 700차 재점검 재현 — 698차 큰 그림 바꿔 끼우기와 693차 다시 받기가 겹침)
         //   재현(카드 크기 장면 2번 503·큰 그림 정상): 16초 뒤 상세 배경·표지가 큰 그림(1280)이 아니라 카드 크기(400) — 큰 그림이 먼저 끼워진 뒤 다시 받은 작은 그림이 덮어씀.
         //   → 기다리는 사이 그림 주소가 바뀌었으면(다른 처리가 바꿈) 다시 받기를 그만둠. 종전: 연결만 봄(if (!t.isConnected) return;)
         const moved = () => (t.getAttribute('src') || '').replace(/&rt=\d+$/, '') !== base;
-        const ask = (n) => setTimeout(() => {
+        // ★ (2026-12-23 10:23, 726차 펜닐 제보 '기다리면 ? 가 표지로 바뀌는데 간혹 일부가 안 바뀌고 스크롤을 움직이면 바뀜')
+        //   재현: 다시 묻는 간격이 20초까지 늘어, 표지가 만들어진 뒤에도 보이는 카드가 최대 14.8초 그대로 → 지금 화면에 보이는 그림은 4초마다(화면 밖은 종전 간격 그대로 — 서버 부담 때문. 스크롤해 보이게 되면 바로 4초 기준).
+        //   또 사파리는 loading=lazy 그림의 주소를 바꿔도 스크롤할 때까지 안 받는 일이 있어(WebKit 237703) 다시 받은 그림은 lazy 를 풀고 끼움. 기다리는 동안 깨진 그림 표시(?)는 숨겨 자리표시(제목)만 보임(.mx-wait)
+        //   그만두는 때는 종전과 같게 기다린 시간으로(약 3분) — 종전: n < 11 (12번)
+        t.classList.add('mx-wait');
+        t.addEventListener('load', () => t.classList.remove('mx-wait'), { once: true });
+        const seen = () => { const b = t.getBoundingClientRect(); return !document.hidden && b.width > 0 && b.bottom > 0 && b.top < window.innerHeight && b.right > 0 && b.left < window.innerWidth; };
+        // ★ (2026-12-23 10:42, 727차 재점검 재현) 726차는 서버 대답을 기다린 시간까지 3분에 넣어, 대답이 8초씩 걸리면 종전(235초에 12장 모두 뜸)보다 일찍 포기해 12장 모두 빈 표지 → 쉰 시간만 더해 종전 12번이 쉬던 만큼(183초)과 12번을 모두 채워야 그만둠
+        let slept = 0; const more = (n) => n < 11 || slept < 183000;   // 726차: const t0 = Date.now(), more = () => Date.now() - t0 < 180000;
+        const later = (fn, ms) => { const s0 = Date.now(); const step = () => setTimeout(() => { const w = Date.now() - s0; if (!t.isConnected || w >= ms || (w >= 3500 && seen())) { slept += w; fn(); } else step(); }, Math.max(50, Math.min(1000, ms - (Date.now() - s0)))); step(); };
+        const ask = (n) => later(() => {   // 종전: setTimeout(() => {
             if (!t.isConnected) return;
             if (moved()) { delete t.dataset.rtw; return; }
             fetch(base, { credentials: 'same-origin', cache: 'no-store' }).then((r) => {
                 if (!t.isConnected) return;
                 if (moved()) { delete t.dataset.rtw; return; }
-                if (r.ok) { t.dataset.rtgo = '1'; delete t.dataset.rtw; t.src = base + '&rt=' + (n + 1); return; }
-                if ([503, 429, 502, 504].includes(r.status) && n < 11) { ask(n + 1); return; }
+                if (r.ok) { t.dataset.rtgo = '1'; delete t.dataset.rtw; t.loading = 'eager'; t.src = base + '&rt=' + (n + 1); return; }
+                if ([503, 429, 502, 504].includes(r.status) && more(n)) { ask(n + 1); return; }
                 quit();
-            }).catch(() => { if (t.isConnected) { if (n < 11) ask(n + 1); else quit(); } });
+            }).catch(() => { if (t.isConnected) { if (more(n)) ask(n + 1); else quit(); } });
         }, Math.min(20000, 3000 * (n + 1)) + Math.floor(Math.random() * 1500));
         ask(0);
         return true;

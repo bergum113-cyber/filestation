@@ -134,7 +134,7 @@ class MediaAuto {
         $ra = (string)($_SERVER['REMOTE_ADDR'] ?? '');
         $local = in_array($ra, ['127.0.0.1', '::1', (string)($_SERVER['SERVER_ADDR'] ?? '-')], true);
         $op = (string)($_GET['op'] ?? '');
-        if (strlen($tok) < 32 || !hash_equals($tok, $got) || !$local || !in_array($op, ['tick', 'shard'], true)) { http_response_code(404); exit; }
+        if (strlen($tok) < 32 || !hash_equals($tok, $got) || !$local || !in_array($op, ['tick', 'shard', 'thumb'], true)) { http_response_code(404); exit; }   // 723차: thumb 추가
         ignore_user_abort(true);
         @set_time_limit(0);
         $resp = 'ok';
@@ -163,9 +163,11 @@ class MediaAuto {
             MediaNet::bgRun($ml, $shard, $gen, $sec);
             exit;
         }
+        if ($op === 'thumb') { self::thumbRun($ml); exit; }   // 723차: 표지 미리 만들기
         $chain = bin2hex(random_bytes(8));   // ★ (2026-12-18 09:09, 651차 펜닐 요청 '30분 너무 길어 10분마다 · warmup.bat 같은 것 없이 문제없이 알아서') 이 사슬 표시 — 새 사슬이 생기면 이 사슬은 그만둠
         self::edit(function ($s) use ($chain) { $s['chain'] = $chain; return $s; });
         self::tick($ml);
+        self::thumbStart();   // 723차
         self::waitNext($chain);
         exit;
     }
@@ -187,6 +189,261 @@ class MediaAuto {
         }
         @touch($nf, time() + self::every());   // 부르는 동안 poke 가 겹쳐 부르지 않게
         self::fire('tick');
+    }
+
+    // ===== ★ (2026-12-23 08:22, 723차 펜닐 제보 '스크롤하면 이미지 없는 표시로 있다가 로딩·생성하네 — 원래 백그라운드로 자동으로 되라고 한 거 아니었나') 표지 그림 미리 만들기 =====
+    //   종전: 자동 받기는 정보(제목·포스터 주소)만 받고, 그림 파일(포스터 없는 영상의 장면·내 포스터 축소본·MetaTube·애니 표지)은 화면에 보이는 순간에야 만들거나 받았음.
+    //   10분 확인이 끝날 때마다 따로 한 요청(op=thumb)이 한 장씩 만듦 — 최근에 들어온 것부터, 사람이 부른 썸네일이 도는 중이면 비켜 줌, 한 장 만든 만큼 쉼.
+    //   크기는 실제로 화면을 연 기기의 것만(화면이 목록을 부를 때 tsz 로 알림 — seenSize, 30일). 마친 것은 thumbcache/.media_warm.json 에 적어 다시 보지 않음
+    //   (파일이 바뀌면 다시, 14일마다 다시 확인, 썸네일 캐시를 비우면 같이 지워져 처음부터). TMDB·Fanart 포스터는 보는 브라우저가 바로 받으므로 대상 아님
+    // ★ (2026-12-23 09:01, 724차 펜닐 요청 '홈/라이브러리 다 백그라운드에서 미리미리 되게 해줘') 723차는 목록·홈의 표지만 → 상세·홈 큰 배경(MetaTube·애니 배경, 연결 안 된 작품의 1280 장면),
+    //   이어 보기 그림, 드라마 회차 그림, 배우별 보기 사진, 음악 앨범·가수 그림, 사진 타일까지. 순서: 이어 보기 → 표지 → 배경·회차 → 인터넷 정보 대기 작품 → 배우 사진(하루 한 번 모음)
+    private const THUMB_RUN = 480;   // 한 요청이 도는 시간(초) — 남았으면 새 요청으로 이어감
+    private const THUMB_SIZES = [400, 640, 960, 1280];   // fs-media.js listThumbSz 와 같음
+    /** 화면이 쓰는 카드 그림 크기 기억(하루 한 번만 씀) */
+    public static function seenSize(int $sz, string $sec = 'video'): void {
+        if (!in_array($sz, self::THUMB_SIZES, true)) return;
+        $f = self::dir() . '/media_meta/tsz_' . (in_array($sec, ['music', 'photo'], true) ? $sec : $sz) . '.txt';   // 724차: 음악·사진은 화면을 열었는지만(크기는 늘 같음)
+        if (is_file($f) && time() - (int)@filemtime($f) < 86400) return;
+        if (!is_dir(dirname($f))) @mkdir(dirname($f), 0755, true);
+        @file_put_contents($f, "1\n");
+    }
+    private static function seenSizes(): array {
+        $o = [];
+        foreach (self::THUMB_SIZES as $s) { $f = self::dir() . '/media_meta/tsz_' . $s . '.txt'; clearstatcache(true, $f); if (is_file($f) && time() - (int)@filemtime($f) < 30 * 86400) $o[] = $s; }
+        return $o;
+    }
+    private static function seenSec(string $sec): bool { $f = self::dir() . '/media_meta/tsz_' . $sec . '.txt'; clearstatcache(true, $f); return is_file($f) && time() - (int)@filemtime($f) < 30 * 86400; }
+    private static function siteThumb(): array {
+        $s = @json_decode((string)@file_get_contents(self::dir() . '/site_settings.json'), true);
+        $s = is_array($s) ? $s : [];
+        return ['on' => !(isset($s['thumbnail_enabled']) && $s['thumbnail_enabled'] === false), 'size' => max(50, min(400, (int)($s['thumbnail_size'] ?? 200))), 'plain' => max(50, min(400, (int)($s['thumbnail_size'] ?? 400)))];   // 목록 보기의 작은 그림 크기(api.php thumbnail 과 같음)
+    }
+    private static function thumbStart(): void {
+        if ((!self::seenSizes() && !self::seenSec('music') && !self::seenSec('photo')) || !self::siteThumb()['on']) return;
+        $lh = @fopen(self::stFile() . '.thumb', 'c');
+        if (!$lh) return;
+        $free = flock($lh, LOCK_EX | LOCK_NB);
+        if ($free) flock($lh, LOCK_UN);
+        fclose($lh);
+        if ($free) self::fire('thumb');
+    }
+    /** 이어 보기에 나올 만한 파일 — 사용자마다 최근 60개('저장소|경로'). 화면은 그중 볼 수 있는 것 앞쪽만(MediaLibrary::continueWatching) */
+    private static function watching(): array {
+        $by = [];
+        foreach ((array)JsonDB::getInstance()->load('video_progress') as $r) if (is_array($r)) $by[(int)($r['user_id'] ?? 0)][] = [(string)($r['updated_at'] ?? ''), (int)($r['storage_id'] ?? 0) . '|' . ltrim((string)($r['path'] ?? ''), '/')];
+        $o = [];
+        foreach ($by as $l) { rsort($l); foreach (array_slice($l, 0, 60) as $x) $o[$x[1]] = true; }
+        return $o;
+    }
+    /** ★ (2026-12-23 09:47, 725차 재점검 재현) 그림을 바깥(MetaTube·AniList·음악 그림)에서 받아도 되는지 — '자동'을 껐거나 [멈춤] 뒤 하루 동안은 받지 않음(정보 자동 받기와 같은 기준). 724차까지는 꺼도 받았음 */
+    private static function netOk(string $sec): bool { return MediaNet::bgAutoOn($sec) && time() - (int)(self::state()['stop_' . $sec] ?? 0) >= self::STOP_HOLD; }
+    private static function thumbRun($ml): void {
+        $lh = @fopen(self::stFile() . '.thumb', 'c');
+        if (!$lh || !flock($lh, LOCK_EX | LOCK_NB)) { if ($lh) fclose($lh); return; }   // 이미 도는 중
+        $t0 = time();
+        $again = false;
+        $n = ['made' => 0, 'fail' => 0, 'left' => 0];
+        $note = '';
+        $df = self::dir() . '/thumbcache/.media_warm.json';
+        $save = function (array $done) use ($df) {
+            $tmp = $df . '.tmp' . getmypid();
+            if (@file_put_contents($tmp, json_encode($done)) === false || !@rename($tmp, $df)) @unlink($tmp);
+        };
+        try {
+            $sizes = self::seenSizes();
+            $site = self::siteThumb();
+            $secM = self::seenSec('music'); $secP = self::seenSec('photo');
+            if ((!$sizes && !$secM && !$secP) || !$site['on']) return;
+            $ml->allowStale = true;   // 폴더는 다시 읽지 않음(확인은 tick 이)
+            $ml->allowEmpty = true;
+            $ps = [];
+            foreach ($sizes as $s) { if ($s <= 640) $ps[] = 400; if ($s >= 640) $ps[] = 640; }   // 내 포스터 카드 크기 — 화면 배율 1.5 이하 400, 넘으면 640(배율 1~2 는 둘 다)
+            $fs = array_values(array_unique(array_merge($sizes, [$site['size']])));
+            $ps = array_values(array_unique(array_merge($ps, [$site['size']])));
+            $pl = [$site['plain']];   // 음악 폴더 그림·사진 타일(&bg=1 없이 400 을 부름)
+            $cw = $sizes ? self::watching() : [];   // 이어 보기에 나올 파일
+            $today = intdiv(time(), 86400);
+            $done = @json_decode((string)@file_get_contents($df), true);
+            $done = is_array($done) ? $done : [];
+            $n0 = count($done);
+            $done0 = $done;
+            $jobs = [];
+            $keep = [];
+            $netV = self::netOk('video'); $netM = self::netOk('music');
+            $push = function (int $at, array $x) use (&$done, &$keep, &$jobs, $today): void {
+                $js = json_encode($x, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+                $h = substr(md5($js . '|' . FileManager::THUMB_VER), 0, 12);
+                if (isset($done[$h]) && $today < (int)$done[$h]) { $keep[$h] = (int)$done[$h]; return; }
+                if (!isset($jobs[$h]) || $jobs[$h][0] < $at) $jobs[$h] = [$at, $js];
+            };
+            $netJ = function (string $url, int $sid = 0, string $path = '', array $sz = []) use ($netV): ?array {   // media_net_img 주소 → 할 일(못 받으면 만들 장면: sid·path·크기)
+                if (!$netV) return null;
+                parse_str((string)parse_url($url, PHP_URL_QUERY), $q);
+                if (($q['action'] ?? '') !== 'media_net_img' || !in_array($q['k'] ?? '', ['p', 'ap', 'b', 'ab', 'a'], true)) return null;
+                return ['n', (int)($q['lib'] ?? 0), (string)($q['key'] ?? ''), (string)$q['k'], (string)($q['v'] ?? ''), $path !== '' ? $sid : 0, $path, $path !== '' ? $sz : [], (int)($q['i'] ?? 0)];
+            };
+            foreach ($ml->allLibs() as $lib) {
+                $type = (string)($lib['type'] ?? '');
+                $id = (int)$lib['id'];
+                $sid = (int)$lib['storage_id'];
+                if ($type === 'photo' || $type === 'music') {
+                    if (!($type === 'photo' ? $secP : $secM)) continue;
+                    $its = (array)($ml->userItems($lib)['items'] ?? []);
+                    if ($type === 'music' && class_exists('MusicNet')) $its = MusicNet::applyCached($lib, $its);
+                    foreach ($its as $it) {
+                        $at = max((int)($it['mtime'] ?? 0), (int)($it['added'] ?? 0));
+                        $mt = (int)($it['mtime'] ?? 0);
+                        if ($type === 'photo') { if (!empty($it['path'])) $push($at, ['f', $sid, (string)$it['path'], $pl, $mt]); continue; }
+                        // 앨범 그림 — fs-media-music.js albumPick·artTag 와 같은 순서: 고른 그림 → 곡 안 그림 → 폴더 그림 → 인터넷 앨범 그림
+                        if (!empty($it['art_i'])) $push($at, ['f', $sid, (string)$it['art_i'], $pl, $mt]);
+                        else $push($at, ['a', $sid, (string)(($it['art_t'] ?? '') ?: ($it['first'] ?? '')), (string)($it['cover'] ?? ''), $pl, $id, (string)($it['key'] ?? ''), $netM ? (string)($it['wcov'] ?? '') : '', $mt]);
+                        if ($netM && !empty($it['wart'])) $push($at - 2000000000, ['w', $id, trim((string)($it['artist'] ?? '')), md5((string)$it['wart'])]);
+                    }
+                    continue;
+                }
+                if (!$sizes || !in_array($type, ['movie', 'tv', 'home'], true)) continue;
+                $wait = array_flip(MediaNet::bgAutoOn() && MediaNet::canFill($lib) ? MediaNet::fillKeys($ml, $lib) : []);   // 인터넷 정보를 아직 안 받은 작품 — 포스터가 올 수 있으니 맨 뒤로
+                $its = MediaLibrary::applyFrames($id, MediaNet::applyCached($lib, (array)($ml->userItems($lib)['items'] ?? [])));   // 화면 목록과 같은 순서로 붙임
+                $eps = [];
+                if ($type === 'tv') foreach ((array)($ml->scanned($lib)['items'] ?? []) as $it) if (!empty($it['eps'])) $eps[(string)($it['key'] ?? '')] = $it['eps'];
+                foreach ($its as $it) {
+                    $key = (string)($it['key'] ?? '');
+                    $mt = (int)($it['mtime'] ?? 0);
+                    $at = max($mt, (int)($it['added'] ?? 0)) - (isset($wait[$key]) ? 4000000000 : 0);
+                    $path = empty($it['is_series']) ? (string)($it['path'] ?? '') : '';
+                    $fr = $path !== '' && empty($it['cframe']);   // 자동 장면을 쓰는 작품
+                    $has = false;   // 카드에 쓸 포스터가 있는지(fs-media.js posterHtml 과 같은 순서)
+                    $j = null;
+                    if (!empty($it['poster'])) { $j = ['f', $sid, (string)$it['poster'], $ps, $mt]; $has = true; }
+                    elseif (!empty($it['tposter']) || !empty($it['fposter'])) $has = true;
+                    elseif (!empty($it['mposter'])) { $has = true; $j = $netJ((string)$it['mposter'], $sid, $fr ? $path : '', $fs); }
+                    if ($j) $push($at, $j);
+                    $bgNet = !empty($it['fanart']) || !empty($it['tbackdrop']) || !empty($it['fbackdrop']) || !empty($it['mbackdrop']);
+                    $bare = !$has && !$bgNet && empty($it['cframe']);   // 그림이 하나도 없음 — 상세 배경도 장면 그림(1280, 666차)
+                    if ($fr && (!$has || $type === 'home')) $push($at, ['f', $sid, $path, $bare ? array_values(array_unique(array_merge($fs, [1280]))) : $fs, $mt]);   // 홈 비디오 카드는 가로라 늘 장면 · 724차: 배경 크기도 같이(ffmpeg 한 번)
+                    if (!empty($it['mbackdrop']) && ($j = $netJ((string)$it['mbackdrop']))) $push($at - 2000000000, $j);   // 상세 배경·홈 큰 그림
+                    if ($path !== '' && isset($cw[$sid . '|' . $path])) {   // 이어 보기(가로 그림): 배경 파일 → 인터넷 배경 → 정한 장면 → 자동 장면
+                        if (!empty($it['fanart'])) $push(3000000000, ['f', $sid, (string)$it['fanart'], $sizes, $mt]);
+                        elseif (!empty($it['tbackdrop'])) {}
+                        elseif (!empty($it['mbackdrop'])) { if ($j = $netJ((string)$it['mbackdrop'], $sid, $fr ? $path : '', $sizes)) $push(3000000000, $j); }
+                        elseif ($fr) $push(3000000000, ['f', $sid, $path, $sizes, $mt]);
+                    }
+                    if (empty($eps[$key])) continue;
+                    // 드라마 회차 — 회차 그림 파일, 없으면 그 회차 장면. 시리즈에 그림이 하나도 없으면 첫 시즌 첫 회차가 상세 배경(1280, 622차)
+                    $bgE = -1;
+                    if ($bare) {
+                        $ss = [];
+                        foreach ($eps[$key] as $e) { $z = (int)($e['season'] ?? 0); if (!in_array($z, $ss, true)) $ss[] = $z; }
+                        usort($ss, function ($a, $b) { return [$a === 0, $a] <=> [$b === 0, $b]; });
+                        foreach ($eps[$key] as $n1 => $e) if ((int)($e['season'] ?? 0) === $ss[0]) { $bgE = $n1; break; }
+                    }
+                    foreach ($eps[$key] as $n1 => $e) {
+                        $ep = (string)($e['path'] ?? '');
+                        if ($ep === '') continue;
+                        $on = isset($cw[$sid . '|' . $ep]);
+                        if ($on && empty($e['thumb']) && !empty($it['fanart'])) $push(3000000000, ['f', $sid, (string)$it['fanart'], $sizes, $mt]);
+                        $th = (string)($e['thumb'] ?? '');
+                        $z = $th !== '' ? ($on ? array_merge([400], $sizes) : [400]) : $sizes;
+                        if ($n1 === $bgE) $z[] = 1280;
+                        $push($on ? 3000000000 : $at - 2000000000, ['f', $sid, $th !== '' ? $th : $ep, array_values(array_unique($z)), (int)($e['mtime'] ?? $mt)]);
+                    }
+                }
+                unset($its, $eps, $wait);
+            }
+            $done = $keep;   // 없어진 파일 것은 버림
+            unset($keep);
+            foreach ($done0 as $h => $d) if (strncmp((string)$h, 'q', 1) === 0 && $today < (int)$d) $done[$h] = (int)$d;   // 배우 사진 표시는 모으지 않는 날에도 남김
+            uasort($jobs, function ($a, $b) { return $b[0] <=> $a[0]; });
+            $n['left'] = count($jobs);
+            $ppl = [];   // 배우별 보기 사진을 모을 라이브러리(하루 한 번 — 배우 모으기가 무거움)
+            if ($sizes && $netV) foreach ($ml->allLibs() as $lib) {
+                if (!in_array((string)($lib['type'] ?? ''), ['movie', 'tv', 'home'], true)) continue;
+                $h = 'p' . (int)$lib['id'];
+                if (isset($done0[$h]) && $today < (int)$done0[$h]) $done[$h] = (int)$done0[$h]; else $ppl[$h] = $lib;
+            }
+            if (!$jobs && !$ppl) { if (count($done) !== $n0 || !is_file($df)) $save($done); return; }
+            if (!is_dir(dirname($df))) @mkdir(dirname($df), 0755, true);
+            $save($done);   // 표시 파일을 먼저 둠 — 도는 중에 없어지면 관리자가 썸네일 캐시를 비운 것
+            clearstatcache(true, $df);
+            if (!is_file($df)) { $note = 'write'; return; }   // 쓸 수 없는 폴더 — 끝없이 다시 부르지 않게 그만둠
+            $fm = new FileManager();
+            $noff = false;
+            $lastSave = time();
+            if ($jobs) self::edit(function ($s) use ($n, $t0) { $s['thumb'] = ['run' => true, 't' => $t0] + $n; return $s; });
+            $one = function (array $x) use ($fm, &$noff): string {
+                if (($x[0] === 'n' && !self::netOk('video')) || ($x[0] === 'w' && !self::netOk('music'))) return 'hold';   // 도는 중에 끄거나 멈춤
+                if ($x[0] === 'n') {
+                    if (MediaNet::warmImg($x[1], $x[2], $x[3], $x[8])) return 'have';
+                    if ($x[5] && $x[6] !== '' && !$noff) {   // 포스터를 못 받으면 화면이 장면 그림으로 바꿔 보여줌(data-alt) — 그것을 미리 만듦. 포스터는 내일 다시
+                        if ($fm->warmThumb($x[5], $x[6], $x[7]) === 'busy') return 'busy';
+                    }
+                    return 'fail';
+                }
+                if ($x[0] === 'a') {
+                    $r = $x[2] !== '' ? $fm->warmAudioCover($x[1], $x[2]) : 'none';
+                    if ($r !== 'none' && $r !== 'skip') return $r;
+                    if ($x[3] !== '') { $r = $fm->warmThumb($x[1], $x[3], $x[4]); if ($r !== 'fail' && $r !== 'slow' && $r !== 'skip') return $r; }
+                    if ($x[7] !== '' && !self::netOk('music')) return 'hold';
+                    return $x[7] === '' ? 'have' : (MusicNet::warmPic($x[5], $x[6]) ? 'have' : 'fail');
+                }
+                if ($x[0] === 'w') return MusicNet::warmPic($x[1], '', $x[2]) ? 'have' : 'fail';
+                return $noff ? 'noff' : $fm->warmThumb($x[1], $x[2], $x[3]);
+            };
+            $run = function (array $jobs) use ($one, $df, $save, $today, $t0, &$done, &$n, &$again, &$note, &$noff, &$lastSave): bool {   // 다 돌았으면 true
+                foreach ($jobs as $h => $jb) {
+                    $x = json_decode($jb[1], true);
+                    while (true) {
+                        if (time() - $t0 >= self::THUMB_RUN || self::opcWaiting()) { $again = true; return false; }
+                        if ((float)@disk_free_space(self::dir()) < 2147483648.0) { $note = 'disk'; return false; }   // 남은 자리 2GB 아래면 만들지 않음
+                        $t1 = microtime(true);
+                        $r = $one($x);
+                        if ($r !== 'busy') break;
+                        sleep(2);
+                    }
+                    if ($r === 'noff') { $noff = true; continue; }
+                    if ($r === 'hold') continue;
+                    $el = microtime(true) - $t1;
+                    $done[$h] = $today + ($r === 'slow' ? 7 : ($r !== 'fail' ? (in_array($x[0], ['f', 'a'], true) ? 1 : 14) : (($x[0] === 'f' || ($x[0] === 'n' && ($x[3] === 'p' || $x[3] === 'ap'))) ? 1 : 7)));   // 이날까지 다시 보지 않음(없는 배경·배우 사진은 7일) · 725차: 내 파일로 만든 그림은 14일 → 1일(재현: 포스터를 같은 이름으로 바꾸면 14일 동안 미리 안 만듦 — 있는지만 보므로 가벼움), 응답 없는 영상은 7일
+                    $n['left']--;
+                    if ($r === 'fail' || $r === 'slow') $n['fail']++;
+                    elseif ($r === 'made' || (in_array($x[0], ['n', 'w', 'a'], true) && $el > 0.05)) $n['made']++;
+                    if ($el > 0.02) usleep((int)(min(3.0, max(0.1, $el)) * 1000000));   // 만든 만큼 쉼(최대 3초) — 다른 일을 막지 않게
+                    if (time() - $lastSave >= 60) {
+                        clearstatcache(true, $df);
+                        if (!is_file($df)) { $again = true; $done = null; return false; }   // 비워짐 — 적지 않고 처음부터 다시
+                        $save($done); $lastSave = time(); self::edit(function ($s) use ($n) { $s['thumb'] = ['run' => true, 't' => time()] + $n; return $s; });
+                    }
+                }
+                return true;
+            };
+            $go = $run($jobs);
+            foreach ($ppl as $h => $lib) {
+                if (!$go) break;
+                if (self::opcWaiting()) { $again = true; break; }
+                $jobs = [];
+                $map = [];
+                foreach (MediaNet::applyCached($lib, (array)($ml->userItems($lib)['items'] ?? [])) as $it) $map[(string)($it['key'] ?? '')] = $it;
+                unset($map['']);
+                foreach ((array)(MediaNet::relPeople($ml, [[$lib, $map]], '', 5000)['people'] ?? []) as $pp) if (strpos((string)($pp['img'] ?? ''), 'api.php?') === 0 && ($j = $netJ((string)$pp['img']))) {
+                    $j[4] = '';   // 같은 배우 사진은 이름으로 한 장
+                    $k = 'q' . substr(md5(MediaNet::relNorm((string)$pp['name'])), 0, 12);
+                    if (isset($done0[$k]) && $today < (int)$done0[$k]) { $done[$k] = (int)$done0[$k]; continue; }
+                    $jobs[$k] = [0, json_encode($j)];
+                }
+                $n['left'] = count($jobs);
+                $go = $run($jobs);
+                if ($go) $done[$h] = $today + 1;
+            }
+            clearstatcache(true, $df);
+            if ($done !== null) { if (is_file($df)) $save($done); else $again = true; }
+        } catch (\Throwable $e) { $note = $e->getMessage(); }
+        finally {
+            if ($n['left'] || $n['made'] || $note !== '') self::edit(function ($s) use ($n, $note) { $s['thumb'] = ['run' => false, 't' => time(), 'note' => $note] + $n; return $s; });
+            flock($lh, LOCK_UN);
+            fclose($lh);
+        }
+        if ($again) self::fire('thumb');
     }
 
     private static function tick($ml): void {

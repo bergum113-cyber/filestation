@@ -2475,6 +2475,7 @@ class MediaNet {
             @unlink($f . '.err'); @unlink($f . '.miss');
             if (mt_rand(1, 50) === 1) self::cacheSweep($dir);
         } else self::cacheTouch($f);
+        if (self::$imgOnly) return true;   // 723차: 미리 받기 — 저장만
         while (ob_get_level()) ob_end_clean();
         header_remove('Pragma');
         header_remove('Expires');
@@ -2832,6 +2833,15 @@ class MediaNet {
         return ['ok' => true];
     }
 
+    private static bool $imgOnly = false;   // 723차: 켜져 있으면 위아래 그림 보내기 함수들이 받아서 저장만 하고 보내지 않음
+    /** ★ (2026-12-23 08:22, 723차 펜닐 제보 '스크롤하면 이미지 없는 표시로 있다가 로딩·생성하네 — 원래 백그라운드로 자동으로 되라고 한 거 아니었나') 표지 하나 미리 받아 두기(MediaAuto::thumbRun) — $k: p(MetaTube·R18.dev) · ap(애니) */
+    public static function warmImg(int $libId, string $key, string $k, int $i = 0): bool {   // 724차: 배경(b·ab)·배우 사진(a)도
+        self::$imgOnly = true;
+        try { return ($k === 'ap' || $k === 'ab') ? self::serveAnImg($libId, $key, $k) : self::serveImg($libId, $key, $k, $i); }
+        catch (\Throwable $e) { return false; }
+        finally { self::$imgOnly = false; }
+    }
+
     /**
      * 그림 보내기(권한은 부르는 쪽이 확인) — 받아 둔 것이 있으면 그것, 없으면 MetaTube 에서 받아 저장 후. 못 보내면 false.
      *   실패는 10분 동안 다시 묻지 않음(.err 표시). 500차: 그림은 폴더 256개에 나눠 두고 180일 동안 안 본 것만 지움(종전 4000장 넘으면 1000장).
@@ -2879,6 +2889,7 @@ class MediaNet {
             @unlink($f . '.err');
             if (mt_rand(1, 50) === 1) self::cacheSweep($dir);   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 4000장 한도(오래 받은 것부터 1000장) 대신 180일 안 본 것만
         } else self::cacheTouch($f);
+        if (self::$imgOnly) return true;   // 723차: 미리 받기 — 저장만
         while (ob_get_level()) ob_end_clean();
         header_remove('Pragma');
         header_remove('Expires');
@@ -2936,6 +2947,7 @@ class MediaNet {
             @unlink($f . '.err'); @unlink($f . '.miss');
             if (mt_rand(1, 50) === 1) self::cacheSweep($dir);   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게')
         } else self::cacheTouch($f);
+        if (self::$imgOnly) return true;   // 723차: 미리 받기 — 저장만
         while (ob_get_level()) ob_end_clean();
         header_remove('Pragma');
         header_remove('Expires');
@@ -3382,6 +3394,7 @@ class MediaNet {
         $r = self::fullRec('an', $libId, $key, self::anRec($libId, $key));
         if (!is_array($r) || empty($r['ok']) || !is_array($r['d'] ?? null)) return false;
         $skRef = (string)($r['d'][$k === 'ap' ? 'sk_p' : ($k === 'ab' ? 'sk_b' : '-')] ?? '');
+        if ($skRef !== '' && self::$imgOnly) return true;   // 723차: Shoko 는 같은 집 안 서버라 미리 받지 않음
         if ($skRef !== '') return self::serveSkImg($skRef);   // ★ (2026-12-12 10:34, 547차 펜닐 요청 '섞는 방식에 Shoko 도 쓸 수 있게') Shoko 에서 받은 작품 — 그림도 Shoko 에서
         $u = (string)($r['d'][$k === 'ap' ? 'au_p' : ($k === 'ab' ? 'au_b' : '-')] ?? '');
         if (!self::anImgOk($u)) return false;
@@ -3407,6 +3420,7 @@ class MediaNet {
             @unlink($f . '.err');
             if (mt_rand(1, 50) === 1) self::cacheSweep($dir);
         } else self::cacheTouch($f);
+        if (self::$imgOnly) return true;   // 723차: 미리 받기 — 저장만
         $head = (string)@file_get_contents($f, false, null, 0, 16);
         $ct = self::imgType($head);
         if ($ct === '') return false;

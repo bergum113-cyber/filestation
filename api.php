@@ -17601,6 +17601,7 @@ try {
             $mlUid = (int)$auth->getUserId();
             session_write_close();
             @set_time_limit(120);
+            if (isset($_GET['tsz'])) MediaAuto::seenSize((int)$_GET['tsz'], (string)($_GET['section'] ?? 'video'));   // 723차: 이 화면의 카드 그림 크기 — 미리 만들기(MediaAuto::thumbRun)가 씀
             $ml = new MediaLibrary($db, $storage, $auth);
             // ★ (2026-12-06 17:52, 414차 펜닐 요청) 음악은 미디어와 따로 — section=music 이면 음악 라이브러리만, section=video 면 음악 아닌 것만, 없으면 전부(예전 그대로)
             $mlSec = (string)($_GET['section'] ?? '');

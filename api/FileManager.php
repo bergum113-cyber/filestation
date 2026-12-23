@@ -4065,6 +4065,108 @@ class FileManager {
     //   (재현: 형식마다 만든 시험 파일 썸네일이 모두 404). 종전 ['mp4', 'webm', 'mkv', 'avi', 'mov', 'wmv', 'asf', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp']
     private const THUMB_VIDEO_EXTS = ['mp4', 'webm', 'mkv', 'avi', 'mov', 'wmv', 'asf', 'flv', 'ts', 'm2ts', 'mts', 'mpg', 'mpeg', 'm4v', '3gp', 'vob', 'ogv', '3g2', 'divx', 'xvid', 'rm', 'rmvb', 'f4v', 'tp', 'trp'];
 
+    /** 723차: 이 파일·크기의 썸네일 캐시 자리 — thumbnail() 의 캐시 이름과 똑같아야 함(그쪽을 고치면 여기도) */
+    private function warmPath(string $cacheDir, string $fullPath, int $size, string $side): string {
+        $k = md5(md5($fullPath . '|' . filemtime($fullPath) . '|' . $size) . '|tv' . self::THUMB_VER);
+        if ($side !== '') $k = md5($k . '|side|' . $side . '|' . (int)@filemtime($side) . '|' . (int)@filesize($side));
+        return $cacheDir . DIRECTORY_SEPARATOR . $k . '.jpg';
+    }
+    /**
+     * ★ (2026-12-23 08:22, 723차 펜닐 제보 '스크롤하면 이미지 없는 표시로 있다가 로딩·생성하네 — 원래 백그라운드로 자동으로 되라고 한 거 아니었나')
+     *   미디어 표지 미리 만들기(MediaAuto::thumbRun 만 부름 — 권한은 보지 않으므로 화면 요청에서 부르지 말 것). 그림·동영상 하나의 크기들을 만듦.
+     *   큰 크기부터: 동영상은 ffmpeg 를 가장 큰 크기 한 번만 돌리고 작은 크기는 그 그림을 줄임.
+     *   반환: have(다 있음) · made · fail(만들 수 없음) · slow(15초 넘게 걸려 안 됨 — 725차) · busy(사람이 부른 썸네일을 만드는 중 — 비켜 줌) · skip(원격·없는 파일) · noff(ffmpeg 없음)
+     */
+    public function warmThumb(int $sid, string $rel, array $sizes): string {
+        if ($this->isRemoteStorage($sid)) return 'skip';
+        $base = $this->storage->getRealPath($sid);
+        if (!$base) return 'skip';
+        $full = $this->buildPath($base, $rel);
+        if (!$this->isPathSafe($base, $full) || !is_file($full)) return 'skip';
+        $dir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'thumbcache';
+        if (!is_dir($dir)) @mkdir($dir, 0755, true);
+        if (!is_dir($dir) || !is_writable($dir)) return 'skip';
+        $ext = strtolower(pathinfo($full, PATHINFO_EXTENSION));
+        $vid = in_array($ext, self::THUMB_VIDEO_EXTS, true);
+        if (!$vid && !in_array($ext, ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'], true)) return 'skip';
+        $this->thumbPurgeOldVersions($dir);
+        $side = $vid ? $this->videoSideImage($base, $full) : '';
+        $sizes = array_values(array_unique(array_map(function ($s) { return max(50, min(1280, (int)$s)); }, $sizes)));
+        rsort($sizes);
+        $big = ''; $made = false; $bad = false;
+        foreach ($sizes as $size) {
+            $cp = $this->warmPath($dir, $full, $size, $side);
+            clearstatcache(true, $cp);
+            if (is_file($cp)) { if ($big === '') $big = $cp; continue; }
+            if ($vid && $side === '' && $big === '') {
+                if (is_file($cp . '.fail') && time() - (int)@filemtime($cp . '.fail') < 86400) { $bad = true; continue; }   // 724차: 종전 return 'fail' — 큰 크기가 안 되면 작은 크기도 따로 해 봄(화면이 부를 때 처음 해 보며 기다리지 않게)
+                if (!$this->findFfmpeg()) return 'noff';
+            }
+            $t0 = microtime(true);
+            $slot = $this->warmSlot($dir, ($vid && $side === '' && $big === '') ? 'ff' : 'im');
+            if ($slot === false) return 'busy';
+            try {
+                if ($vid && $side === '' && $big === '') $this->generateVideoThumbnail($full, $cp, $size);
+                else $this->generateImageThumbnail($big !== '' && $vid && $side === '' ? $big : ($side !== '' ? $side : $full), $cp, $size);
+            } catch (\Throwable $e) {} finally { $this->thumbSlotFree($slot); }
+            clearstatcache(true, $cp);
+            if (!is_file($cp)) {
+                if (microtime(true) - $t0 > 15) return 'slow';   // ★ (2026-12-23 09:47, 725차 재점검 재현) 응답 없는 영상을 크기마다 다시 해 보아 하나에 252초 붙잡힘(724차) → 오래 걸려 안 되면 작은 크기는 해 보지 않음
+                if ($vid && $side === '' && $big === '') { $bad = true; continue; }
+                return 'fail';
+            }
+            if ($big === '') $big = $cp;
+            $made = true;
+        }
+        return $bad && $big === '' ? 'fail' : ($made ? 'made' : 'have');
+    }
+    /**
+     * ★ (2026-12-23 09:00, 724차 펜닐 요청 '홈/라이브러리 다 백그라운드에서 미리미리 되게 해줘') 곡 안 표지 미리 꺼내기(MediaAuto::thumbRun 만 부름) — audioCover(sz=512) 와 같은 이름·같은 순서로 저장만.
+     *   그쪽 캐시 이름을 고치면 여기도. 반환: have · made · none(표지 없음 — 화면이 폴더 그림으로) · skip
+     */
+    public function warmAudioCover(int $sid, string $rel): string {
+        if ($this->isRemoteStorage($sid)) return 'skip';
+        $base = $this->storage->getRealPath($sid);
+        if (!$base) return 'skip';
+        $full = $this->buildPath($base, $rel);
+        if (!$this->isPathSafe($base, $full) || !is_file($full)) return 'skip';
+        $ext = strtolower(pathinfo($full, PATHINFO_EXTENSION));
+        $size = (int)@filesize($full);
+        if (!in_array($ext, ['mp3', 'flac', 'ogg', 'oga', 'opus', 'm4a', 'm4b'], true) || $size <= 0 || $size > 500 * 1024 * 1024) return 'none';
+        $dir = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'data' . DIRECTORY_SEPARATOR . 'thumbcache' . DIRECTORY_SEPARATOR . 'audio';
+        if (!is_dir($dir)) @mkdir($dir, 0755, true);
+        $f = $dir . DIRECTORY_SEPARATOR . md5($sid . '/' . $rel . '/' . (@filemtime($full) ?: 0) . '/' . $size);
+        if (is_file($f . '.w512.jpg') || (is_file($f . '.meta') && is_file($f . '.img'))) return 'have';   // 줄인 것은 첫 요청 때 원본에서 바로 만들어짐
+        if (is_file($f . '.nocover')) return 'none';
+        $cover = $ext === 'mp3' ? $this->extractID3v2Cover($full) : (class_exists('AudioTags') ? AudioTags::cover($full, $ext) : null);
+        if ($cover && !preg_match('/^image\/(jpe?g|pjpeg|png|x-png|gif|webp|bmp|x-ms-bmp|avif|heic|heif)$/i', (string)($cover['mime'] ?? ''))) $cover = null;
+        if (!$cover) { if ($h = @fopen($full, 'rb')) { fclose($h); @file_put_contents($f . '.nocover', '1'); } return 'none'; }   // 열 수 있을 때만 '표지 없음'(audioCover 와 같음)
+        $tmp = $f . '.img.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (@file_put_contents($tmp, $cover['data']) !== strlen($cover['data']) || !@rename($tmp, $f . '.img')) { @unlink($tmp); return 'skip'; }
+        $tmp = $f . '.meta.' . bin2hex(random_bytes(4)) . '.tmp';
+        if (@file_put_contents($tmp, $cover['mime']) === false || !@rename($tmp, $f . '.meta')) { @unlink($tmp); return 'skip'; }
+        self::resizedCover($cover['data'], $f . '.w512.jpg', 512);
+        return 'made';
+    }
+    /** 723차: 미리 만들기 차례 — 마지막 칸 하나만 쓰고, 사람이 부른 썸네일이 한 칸이라도 도는 중이면 false(칸 수는 thumbSlotTake 와 같음) */
+    private function warmSlot(string $dir, string $kind) {
+        $cpu = (int)getenv('NUMBER_OF_PROCESSORS');
+        if ($cpu < 1 && is_readable('/proc/cpuinfo')) $cpu = (int)preg_match_all('/^processor\s*:/m', (string)@file_get_contents('/proc/cpuinfo'));
+        $n = max(2, min(4, intdiv(max(1, $cpu), 2)));
+        $mine = @fopen($dir . DIRECTORY_SEPARATOR . '.' . $kind . 'slot_' . ($n - 1) . '.lock', 'c');
+        if (!$mine) return false;
+        if (!flock($mine, LOCK_EX | LOCK_NB)) { fclose($mine); return false; }
+        for ($i = 0; $i < $n - 1; $i++) {
+            $h = @fopen($dir . DIRECTORY_SEPARATOR . '.' . $kind . 'slot_' . $i . '.lock', 'c');
+            if (!$h) continue;
+            $free = flock($h, LOCK_EX | LOCK_NB);
+            if ($free) flock($h, LOCK_UN);
+            fclose($h);
+            if (!$free) { flock($mine, LOCK_UN); fclose($mine); return false; }
+        }
+        return $mine;
+    }
+
     /** ★ (2026-12-20 17:14, 707차 펜닐 요청 '폴더에 같은 파일명의 이미지가 있으면 동영상 썸네일을 대체해야' — 적용 범위 '전부'(탐색기·미디어 카드·상세 배경), 이름 '둘 다')
      *  동영상과 같은 이름의 그림 — '<이름.확장자>.jpg' 먼저(예 6.wmv.jpg), 없으면 '<이름>.jpg'(예 6.jpg). jpg·jpeg·png·webp·bmp·gif, 대소문자 무관.
      *  같은 폴더 파일만, 저장소 밖을 가리키면(바로가기 등) 쓰지 않음. 없으면 '' */

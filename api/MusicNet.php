@@ -336,6 +336,7 @@ class MusicNet {
             @unlink($f . '.err');
             if (mt_rand(1, 50) === 1) MediaNet::cacheSweep($dir);
         } else MediaNet::cacheTouch($f);
+        if (self::$imgOnly) return true;   // 724차: 미리 받기 — 저장만
         $head = (string)@file_get_contents($f, false, null, 0, 4);
         while (ob_get_level()) ob_end_clean();
         header_remove('Pragma');
@@ -760,6 +761,14 @@ class MusicNet {
         return $n;
     }
 
+    private static bool $imgOnly = false;   // 724차: 켜져 있으면 그림을 받아서 저장만 하고 보내지 않음(MediaNet::$imgOnly 와 같은 방식)
+    /** ★ (2026-12-23 09:00, 724차 펜닐 요청 '홈/라이브러리 다 백그라운드에서 미리미리 되게 해줘') 앨범 그림·가수 사진 미리 받기(MediaAuto::thumbRun) — 가수 사진이면 $name */
+    public static function warmPic(int $libId, string $alKey, string $name = ''): bool {
+        self::$imgOnly = true;
+        try { return $name !== '' ? self::serveArtist($libId, $name) : self::serveCover($libId, 'al:' . $alKey); }
+        catch (\Throwable $e) { return false; }
+        finally { self::$imgOnly = false; }
+    }
     public static function serveCover(int $libId, string $alKey): bool {
         $r = self::get($libId, $alKey);   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') · ★ (2026-12-08 14:28, 472차 펜닐 요청) 앨범('al:열쇠')·곡('rec:…') 받아 둔 것 모두
         $rg = is_array($r) && !empty($r['ok']) ? (string)($r['d']['rgid'] ?? '') : '';
@@ -788,6 +797,7 @@ class MusicNet {
             @unlink($f . '.err');
             if (mt_rand(1, 50) === 1) MediaNet::cacheSweep($dir);   // ★ (2026-12-09 07:27, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 4000장 한도 대신 180일 안 본 것만(하루 지난 실패 표시도)
         } else MediaNet::cacheTouch($f);
+        if (self::$imgOnly) return true;   // 724차: 미리 받기 — 저장만
         $head = (string)@file_get_contents($f, false, null, 0, 4);
         while (ob_get_level()) ob_end_clean();
         header_remove('Pragma');

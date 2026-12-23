@@ -78,6 +78,7 @@ svg.mx-i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentCol
 .mx-poster { position: relative; overflow: hidden; display: flex; align-items: flex-end; aspect-ratio: 2 / 3; border-radius: 6px; padding: 10px; background: #262d3b; box-shadow: inset 0 0 0 1px rgba(255,255,255,.05); }
 .mx-poster.wide { aspect-ratio: 16 / 9; }
 .mx-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+img.mx-wait { visibility: hidden; }   /* ★ (2026-12-23 10:23, 726차) 썸네일을 다시 받는 동안 깨진 그림 표시(사파리 ?)를 숨김 — 받으면 풀림(fs-media.js thumbRetry) */
 .mx-poster .mx-ph { position: relative; font-size: 15px; font-weight: 800; color: #fff; line-height: 1.25; text-shadow: 0 1px 3px rgba(0,0,0,.6); word-break: keep-all; overflow-wrap: anywhere; }
 .mx-poster.has-img .mx-ph { display: none; }
 .mx-poster .mx-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0,0,0,.55); }
