@@ -1990,6 +1990,119 @@ class MediaLibrary {
         if ($ok && $sweep) self::sweepEditImgs($libId, $key, $rec, $old);
         return $ok;
     }
+    /** ★ (2026-12-26 01:18, 740차 펜닐 승인 '개선이 필요한 것들은 알아서 안전하게') 웹하드에서 파일·폴더의 이름을 바꾸거나 옮기면 미디어에서 직접 한 것(연결·묶음·고친 글과 그림·정한 장면)도 새 자리로.
+     *  재현: 기록의 열쇠가 '경로'에서 나와, 이름 하나만 바꿔도 연결·묶음·고친 정보·올린 표지가 모두 풀림(기록은 옛 열쇠에 남아 있음). 폴더 이름을 바꾸면 그 안 전부.
+     *  - Storage::moveFolderPermissions(즐겨찾기가 따라가는 자리 — 이름 바꾸기·이동·작업 큐·끌어 옮기기·받은 공유)와 WebDAV 파일 이동이 부름. $oldPath·$newPath 는 스토리지 안 경로, $dstRoot 는 옮겨진 스토리지의 실제 폴더
+     *  - 직접 한 기록이 하나도 없으면 바로 끝(폴더를 읽지 않음). 자동으로 찾은 정보는 옮기지 않음 — 이름을 고쳐 제대로 찾게 하는 일이 있으므로 종전처럼 새 이름으로 다시 찾음
+     *  - 라이브러리 밖으로 나가면 옛 자리에 그대로 둠(되돌려 놓으면 다시 보임). 다른 라이브러리로 가면 그 라이브러리로. 실패해도 이름 바꾸기 결과에는 영향 없음. 결과: 옮긴 작품 수 */
+    public static function followPath(int $ss, string $oldPath, int $ds, string $newPath, ?string $dstRoot): int {
+        $old = trim(str_replace('\\', '/', $oldPath), '/'); $new = trim(str_replace('\\', '/', $newPath), '/');
+        if ($old === '' || $new === '' || !$dstRoot || ($ss === $ds && $old === $new)) return 0;
+        $in = function (string $p, string $f): bool { return $f === '' || strpos($p . '/', $f . '/') === 0; };   // p 가 f 안(또는 f 자신)
+        $libs = []; $src = [];
+        foreach ((array)JsonDB::getInstance()->load('media_libraries') as $l) {
+            if (!is_array($l) || (int)($l['id'] ?? 0) <= 0 || !in_array((string)($l['type'] ?? ''), ['movie', 'tv', 'home'], true)) continue;
+            $l['_f'] = array_map(function ($f) { return trim((string)$f, '/'); }, self::libFolders($l));
+            $libs[] = $l;
+            if ((int)($l['storage_id'] ?? 0) !== $ss) continue;
+            $hit = false;
+            foreach ($l['_f'] as $f) if ($in($old, $f) || $in($f, $old)) { $hit = true; break; }
+            if (!$hit) continue;
+            $ks = self::editIndex((int)$l['id']) + self::frameIndex((int)$l['id']);
+            if ($ks) $src[] = [$l, $ks];
+        }
+        if (!$src) return 0;
+        // 옮겨진 것들(새 자리에서 읽음) — 파일이면 그것 하나, 폴더면 자신 + 안의 폴더(TV 시리즈의 열쇠)와 영상
+        $abs = rtrim($dstRoot, '/\\') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $new);
+        $sub = [];
+        if (is_file($abs)) { if (in_array(self::extOf($new), self::VIDEO_EXT, true)) $sub[] = ''; }
+        elseif (is_dir($abs)) {
+            $sub[] = '';
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($abs, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::SELF_FIRST, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+            $t0 = microtime(true); $n = 0;
+            foreach ($it as $x) {
+                if ((++$n & 1023) === 0 && microtime(true) - $t0 > 20) { self::mlog('이름 바꾸기 따라가기 — 폴더가 커서 20초에서 멈춤: ' . $new); break; }
+                if (!$x->isDir() && !in_array(self::extOf($x->getFilename()), self::VIDEO_EXT, true)) continue;
+                $sub[] = '/' . str_replace('\\', '/', $it->getSubPathname());
+            }
+        }
+        $map = [];   // [옛 라이브러리][새 라이브러리][옛 열쇠] = 새 열쇠
+        $root = [];  // 라이브러리로 정한 폴더 자체(또는 그 위)를 옮긴 라이브러리 — 아래 $keep
+        foreach ($src as [$l, $ks]) foreach ($sub as $s) {
+            $k0 = self::keyOf($old . $s);
+            if (!isset($ks[$k0])) continue;
+            $to = 0; $p1 = $new . $s;
+            if ((int)$l['storage_id'] === $ds) foreach ($l['_f'] as $f) if ($in($p1, $f) || $in($f, $old)) { $to = (int)$l['id']; if (!$in($p1, $f)) $root[$to] = true; break; }   // 같은 라이브러리 안 · 라이브러리 폴더째 옮김(폴더 설정만 고치면 이어짐)
+            if (!$to) foreach ($libs as $l2) if ((int)($l2['storage_id'] ?? 0) === $ds) foreach ($l2['_f'] as $f) if ($in($p1, $f)) { $to = (int)$l2['id']; break 2; }
+            if ($to) $map[(int)$l['id']][$to][$k0] = self::keyOf($p1);
+        }
+        $done = 0;
+        foreach ($map as $a => $tos) foreach ($tos as $b => $m) $done += self::moveKeys($a, $b, $m, $a === $b && isset($root[$a]));
+        return $done;
+    }
+    /** 고친 기록 파일을 잠그고 바꿈 — $fn(array &$c) */
+    private static function editTx(int $libId, callable $fn): bool {
+        $f = self::editIndexFile($libId);
+        if (!is_dir(self::metaDir()) && !@mkdir(self::metaDir(), 0755, true) && !is_dir(self::metaDir())) return false;
+        $lh = @fopen($f . '.lock', 'c');
+        if (!$lh || !flock($lh, LOCK_EX)) { if ($lh) fclose($lh); return false; }
+        unset(self::$editMemo[$libId]);
+        $c = self::editIndex($libId);
+        $fn($c);
+        $tmp = $f . '.tmp' . getmypid();
+        $ok = @file_put_contents($tmp, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)) !== false && @rename($tmp, $f);
+        if (!$ok) @unlink($tmp);
+        flock($lh, LOCK_UN);
+        fclose($lh);
+        unset(self::$editMemo[$libId]);
+        return $ok;
+    }
+    /** followPath 의 뒷부분 — 열쇠들을 옮김. 새 자리에 먼저 쓴 뒤 옛 것을 지움(중간에 멈춰도 잃지 않게) */
+    //   ★ (2026-12-26 02:25, 741차 737~740차 재검토 재현) $keep: 라이브러리로 정한 폴더 자체를 옮긴 때는 옛 자리의 기록·그림도 남겨 둠 — 740차는 옮기기만 해서, 폴더 이름을 바꿨다가 되돌리면(라이브러리 설정은 그대로) 정보가 안 보였음(그전에는 보였음)
+    private static function moveKeys(int $a, int $b, array $m, bool $keep = false): int {
+        $ea = array_intersect_key(self::editIndex($a), $m); $n = 0;
+        if ($ea) {
+            $net = class_exists('MediaNet') ? MediaNet::takePins($a, $ea) : [];
+            $add = [];
+            foreach ($ea as $k0 => $r) {
+                if (!is_array($r)) continue;
+                $k0 = (string)$k0;
+                if (isset($r['cast']) && is_array($r['cast'])) foreach ($r['cast'] as &$p) if (is_array($p) && isset($p['u'])) $p['u'] = str_replace('&lib=' . $a . '&key=' . $k0, '&lib=' . $b . '&key=' . $m[$k0], (string)$p['u']);   // 출연 사진 주소에 든 열쇠
+                unset($p);
+                $add[$m[$k0]] = $r;
+            }
+            $heads = $a === $b ? $m : [];   // 묶음 머리 열쇠도 — 옛 이름에 다른 파일이 들어와 머리가 되면 두 묶음이 섞이지 않게
+            $was = [];
+            $ok = self::editTx($b, function (array &$c) use ($add, $a, $b, $m, $heads, $keep, &$was) {
+                foreach ($add as $k => $r) { if (isset($c[$k])) $was[] = (string)$k; $c[$k] = $r; }
+                if ($a !== $b || $keep) return;
+                foreach (array_keys($m) as $k) if (!isset($add[$k])) unset($c[$k]);
+                foreach ($c as &$r) if (is_array($r) && isset($r['grp']) && isset($heads[substr((string)$r['grp'], 2)])) $r['grp'] = 'k:' . $heads[substr((string)$r['grp'], 2)];
+                unset($r);
+            });
+            if (!$ok) return 0;
+            foreach ($add as $k1 => $r) {   // 올린 그림 폴더
+                $k0 = (string)array_search((string)$k1, $m, true); $d0 = self::editDir($a, $k0); $d1 = self::editDir($b, (string)$k1);
+                if (!is_dir($d0)) continue;
+                if ($keep) { if (!is_dir($d1)) @mkdir($d1, 0755, true); foreach (glob($d0 . '/*.jpg') ?: [] as $f) @copy($f, $d1 . '/' . basename($f)); continue; }
+                if (!is_dir(dirname($d1))) @mkdir(dirname($d1), 0755, true);
+                if (is_dir($d1)) { foreach (glob($d0 . '/*.jpg') ?: [] as $f) @rename($f, $d1 . '/' . basename($f)); @rmdir($d0); self::sweepEditImgs($b, (string)$k1, $r, null); }   // 덮어쓴 자리에 옛 그림이 있으면 합침(안 쓰는 것은 하루 뒤 정리)
+                else @rename($d0, $d1);
+            }
+            if ($net) MediaNet::putPins($a, $b, $m, $net, $keep);
+            if ($a !== $b) self::editTx($a, function (array &$c) use ($m) { foreach (array_keys($m) as $k) unset($c[$k]); });
+            $n = count($add);
+        }
+        foreach (array_intersect_key(self::frameIndex($a), $m) as $k0 => $r) {   // 정한 장면
+            $f0 = self::frameFile($a, (string)$k0);
+            if (!is_file($f0) || !is_array($r)) continue;
+            if ($keep) { if (@copy($f0, self::frameFile($b, $m[$k0]))) self::putFrame($b, $m[$k0], $r); continue; }
+            if (!@rename($f0, self::frameFile($b, $m[$k0]))) continue;
+            self::putFrame($b, $m[$k0], $r); self::putFrame($a, (string)$k0, null);
+            if (!isset($ea[$k0])) $n++;
+        }
+        return $n;
+    }
     /** ★ (2026-12-11 07:50, 515차 펜닐 요청 '잘못 연결이 많아 건건이 정보 고치기에서 인터넷 정보 안 씀을 해야 함 — 체크·선택해서 목록에서 일괄로 처리')
      *  여러 작품의 연결 표시를 한 번에(파일을 한 번만 씀) — off: 인터넷 정보 안 씀, auto: 안 씀·직접 고름을 풂. 다른 고친 것(글·그림·출연)은 그대로, 그림 정리 안 함(513차 [연결]과 같음) */
     /**
@@ -2032,7 +2145,7 @@ class MediaLibrary {
         foreach ($keys as $k) {
             $k = (string)$k;
             $r = isset($c[$k]) && is_array($c[$k]) ? $c[$k] : [];
-            unset($r['net'], $r['pin'], $r['pin_an'], $r['pin_mt']);   // ★ (2026-12-12 23:18, 562차) 직접 고른 AniList·MetaTube 도 풂
+            unset($r['pg'] /* 734차: 묶음을 따라 붙은 연결 표시 */, $r['net'], $r['pin'], $r['pin_an'], $r['pin_mt']);   // ★ (2026-12-12 23:18, 562차) 직접 고른 AniList·MetaTube 도 풂
             if ($mode === 'off') $r['net'] = 'off';
             if (!empty($r['f']) || !empty($r['poster']) || !empty($r['backdrop']) || isset($r['stills']) || isset($r['cast']) || isset($r['net']) || isset($r['grp']) || !empty($r['ft']) /* 676차 */ /* ★ (2026-12-13 00:49, 565차) 수동 묶음도 남김 */ || !empty($r['noset']) /* ★ (2026-12-13 10:16, 570차 569차 '결정 필요'·재현 — 일괄 [자동으로 다시 찾기]가 '시리즈 없음'만 있는 기록을 지웠음) */) { $r['t'] = $now; $c[$k] = $r; }
             else unset($c[$k]);
@@ -2251,6 +2364,9 @@ class MediaLibrary {
             $o = ['lib' => (int)$lib['id'], 'key' => $it['key'], 'title' => $it['title'], 'path' => $file, 'storage_id' => $sid,
                   'pos' => (float)($r['pos'] ?? 0), 'dur' => (float)($r['dur'] ?? 0), 'lib_type' => $lib['type']];
             if ($e) { $o['ep_title'] = $e['title']; $o['season'] = $e['season']; $o['episode'] = $e['episode']; if (!empty($e['thumb'])) $o['thumb'] = $e['thumb']; }
+            // ★ (2026-12-25 13:24, 733차 펜닐 제보 '묶음으로 되었을 때 이어보기 제목이 몇 화·파일명이 아니라 묶음 대표 제목으로만 나옴')
+            //   영화·홈 비디오의 회차 파일도 몇 화인지(eg)·시리즈 이름(es)을 같이 보냄(목록과 같은 MediaNet::markEp). 회차 표식은 '제목은 파일 이름으로'(fileTitleOf)가 목록과 같게 읽도록
+            if (!$e) { $m1 = \MediaNet::markEp([$it])[0]; foreach (['eg', 'es', 'epn', 'epp', 'ept', 'epo'] as $ek) if (isset($m1[$ek])) $o[$ek] = $m1[$ek]; }
             if (!empty($it['fanart'])) $o['fanart'] = $it['fanart'];
             if (!empty($it['poster'])) $o['poster'] = $it['poster'];
             $out[] = $o;

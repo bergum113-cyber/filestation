@@ -362,7 +362,7 @@
             const dir = parentOf(it2.path || '');
             if (!dir) return;
             if (it2.file_title !== undefined) { const t = String(it2.gt || it2.title || ''); if (t) uni(k, 'tf|' + t + '|' + dir); }
-            const es = String(it2.es || '').trim();
+            const es = String(it2.es || '').replace(/\s+/g, '');   // ★ (2026-12-25 23:54, 739차 펜닐 요청 '제목 표시·묶음·상세·정보 고치기 연결 — 더 수정할 만한 게 있는가') 같은 폴더에서 띄어쓰기만 다른 이름('그것이 알고싶다 1380회' · '그것이 알고 싶다 1381회')도 한 묶음 — 종전 .trim() 이라 따로였음(재현). 서버 grpCount·grpSizes 와 같은 규칙
             if (es.length >= 2) uni(k, 'ef|' + es + '|' + dir);
         });
         const first = new Map();
@@ -421,6 +421,12 @@
                 + '<b>' + (e.key === key ? '<i class="mx-epnow">' + esc(T('mx_ep_now')) + '</i>' : '') /* ★ (2026-12-13 11:13, 573차 펜닐 요청 '상세에서 지금 몇 화를 고르고 있는지 체크') */ + esc(Array.isArray(e.eg) ? epLabel(e) : (e.title || baseName(e.path))) + '</b><span>' + esc(baseName(e.path)) + '</span></a>';   // ★ (2026-12-13 00:52, 565차) 수동 묶음의 회차 번호 없는 것은 제목
         }).join('') + '</div>';
         box.hidden = false;
+        // ★ (2026-12-25 15:54, 736차 펜닐 제보 '자동은 해당 회차를 눌러야 연결이 늘어나고 다른 회차를 누르면 로딩 — 자동이 아닌 것은 모든 회차가 연결되어 로딩이 없음') 이 회차는 연결됐는데 묶음에 아직 연결 안 된 회차가 있으면 뒤에서 한 번에 받음(누르기 전에) — 같은 묶음은 1분에 한 번만
+        const sk = libId + '|' + k, st0 = (S.spread = S.spread || {});
+        if (me.file_title !== undefined && eps.some((e) => e.file_title === undefined && !e.enoff) && Date.now() - (st0[sk] || 0) > 60000) {
+            st0[sk] = Date.now();
+            api('media_net_fill', { lib: libId }, 'POST', { keys: eps.map((e) => e.key) }).then((r) => { if (r && r.got > 0) { delete S.libData[String(libId)]; delete S.libData[libId]; if (seq === S.renderSeq) grpEps(seq, libId, key, sid, prog); } }).catch(() => {});
+        }
         if (S.isAdmin) box.querySelector('.mx-grphd').insertAdjacentHTML('afterend', '<div class="mx-grphelpd" hidden>' + grpHelpHtml() + '</div>');   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지)')
         // ★ (2026-12-20 00:43, 685차 펜닐 요청 '상세에서 묶음에서 빼기 할 때 한 화 한 화 선택해서 빼야 하니 힘듦 — 개선')
         //   [묶음에서 빼기] → 고르기 모드(지금 회차는 미리 고름) · 회차 카드를 누르면 고르기/풀기 · 위 막대 'N편 고름 · [모두 선택] [빼기] [취소]' · [빼기] → 확인 창(고른 회차) → 한 번에(media_edit_link_bulk ungrp — 종전에도 여러 열쇠를 받음)
@@ -569,10 +575,17 @@
                 // ★ (2026-12-09 01:25, 498차 펜닐 제보 '홈에서 이어보기/골라보기/새로추가 등등 갱신이 안되네')
                 //   이어 보기(가로 그림)도 받은 정보로 — 내 회차 그림·배경 파일 → TMDB 배경 → MetaTube 표지 → 정한 장면 → 자동 장면(안 열리면 장면으로). 종전엔 인터넷 그림·정한 장면을 안 씀
                 const img = c.thumb ? thumbUrl(c.storage_id, c.thumb, listThumbSz()) + '&bg=1' : (c.fanart ? thumbUrl(c.storage_id, c.fanart, listThumbSz()) + '&bg=1' : (tmdbImg(c.tbackdrop, 'w780') || c.mbackdrop || ''));   // ★ (2026-12-19 02:49, 672차) 이어 보기 회차 그림·배경 파일 — 화면 배율 크기 + &bg=1(웹하드 '썸네일 크기' 설정 무시). 재현: 400 그림을 아이패드 1.40배·아이폰 1.65배, 설정 200이면 PC 1.40배·아이폰 3.30배로 늘림. 배율 1(PC)은 400 그대로
-                const name = c.ep_title ? (c.title + ' · ' + (c.season ? 'S' + c.season + ' ' : '') + (c.episode ? 'E' + c.episode : c.ep_title)) : c.title;
+                // ★ (2026-12-25 13:24, 733차 펜닐 제보 '묶음으로 되었을 때 이어보기 제목이 몇 화·파일명이 아니라 묶음 대표 제목으로만 나옴')
+                //   재현: 인터넷 정보가 붙은 회차는 제목이 모두 작품 제목이라 2화·3화가 똑같이 보임 → 상세 회차 목록과 같은 표기(epLabel — '3화')를 뒤에. 회차 번호가 없는 직접 묶음은 파일 이름.
+                //   제목에 이미 회차가 있으면(인터넷 정보 없는 '… 02화') 그대로. 제목이 길어도 회차는 잘리지 않게 따로 둠(.mx-ctep — TV 회차도 같음, 글은 종전 그대로)
+                let ep = '';
+                if (c.ep_title) ep = (c.season ? 'S' + c.season + ' ' : '') + (c.episode ? 'E' + c.episode : c.ep_title);
+                else if (c.grp !== '-' && Array.isArray(c.eg) && c.eg[1] > 0) { if ((c.file_title !== undefined || c.title === c.es) && !String(c.title).includes(T('mx_ep_label', { n: c.eg[1] }))) ep = epLabel(c); }
+                else if (/^k:/.test(String(c.grp || '')) && c.file_title !== undefined) { const fn = baseName(c.path || '').replace(/\.[A-Za-z0-9]{1,5}$/, ''); if (fn !== c.title) ep = fn; }
+                const name = c.title + (ep ? ' · ' + ep : '');   // 종전: c.ep_title ? (c.title + ' · ' + (c.season ? 'S' + c.season + ' ' : '') + (c.episode ? 'E' + c.episode : c.ep_title)) : c.title
                 h += '<a class="mx-card" href="' + esc(playHref(c.lib, c.key, c.path)) + '">'
                     + posterHtml(c.storage_id, { title: c.title, path: c.path, cframe: c.cframe }, { wide: true, pct, img: img || '', noFrame: false })
-                    + '<span class="mx-ct" title="' + esc(name) + '">' + esc(name) + '</span><span class="mx-cs">' + esc(T('mx_minutes', { n: left })) + '</span></a>';
+                    + '<span class="mx-ct' + (ep ? ' mx-cte' : '') + '" title="' + esc(name) + '">' + (ep ? '<span class="mx-ctt">' + esc(c.title) + '</span><span class="mx-ctep">' + esc(' · ' + ep) + '</span>' : esc(name)) + '</span><span class="mx-cs">' + esc(T('mx_minutes', { n: left })) + '</span></a>';
             });
             h += '</div></section>';
         }
@@ -1177,7 +1190,7 @@
             const sub = it.is_series ? T('mx_seasons', { n: it.seasons || 1 }) : (it.runtime ? T('mx_minutes', { n: it.runtime }) : baseName(it.path));
             return '<div class="mx-tr" role="row">'
                 + '<span class="mx-tthumb" role="cell">' + (img ? '<img data-mx="1" loading="lazy" alt="" src="' + esc(img) + '"' + (alt ? ' data-alt="' + esc(alt) + '"' : '') + (big ? ' data-big="' + esc(big) + '"' : '') /* 716차 */ + '>' : '') + '</span>'
-                + '<a class="mx-tt" role="cell" href="#/item/' + L.id + '/' + encodeURIComponent(it.key) + '"><b>' + esc(it.title) + '</b><span>' + (canSel && L === lib ? stateChips(it) : '') /* ★ (2026-12-13 11:13, 573차) 관리자: 인터넷 정보·묶음 상태 */ + esc(sub) + '</span></a>'
+                + '<a class="mx-tt" role="cell" href="#/item/' + L.id + '/' + encodeURIComponent(it.key) + '"><b>' + esc(it.title) + '</b><span>' + (canSel && L === lib ? stateChips(it) : (canSel && it._gn > 1 ? '<i class="mx-chip grp">' + esc(T(/^m\|/.test(grpKey(it)) ? 'mx_st_mgrp' : 'mx_st_grp', { n: it._gn })) + '</i>' : '')) /* 733차: 찾기 결과에도 묶음 표시(_gn — 서버 media_find) */ /* ★ (2026-12-13 11:13, 573차) 관리자: 인터넷 정보·묶음 상태 */ + esc(sub) + '</span></a>'
                 + '<span class="mx-tc mx-c-year" role="cell">' + esc(it.year || '') + '</span>'
                 + '<span class="mx-tc mx-c-genre" role="cell">' + esc(genre) + '</span>'
                 + '<span class="mx-tc mx-c-res" role="cell">' + (res ? '<span class="mx-res">' + esc(res) + '</span>' : '') + '</span>'
@@ -1236,6 +1249,17 @@
         //   ② [배우] 보기: 이 라이브러리 배우를 사진 카드로(작품 많은 순 · 누르면 배우 화면) — 서버 media_people, 1분 동안 받아 둔 것 씀
         const personHtml = (p) => { const im = relImg(p.img, 'w185'); return '<a class="mx-person mx-pcard" href="' + esc(relHref(lib.id, 'a', p.name)) + '"><span class="mx-face" data-i="' + esc(String(p.name || '').slice(0, 1)) + '" style="background:hsl(' + hue(p.name) + ' 25% 28%)">' + (im ? '<img loading="lazy" decoding="async" alt="" onerror="this.parentNode.textContent=this.parentNode.dataset.i" src="' + esc(im) + '">' : esc(String(p.name || '').slice(0, 1))) + '</span><b>' + esc(p.name) + '</b><span>' + esc(T(lib.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: Number(p.n || 0).toLocaleString() })) + '</span></a>'; };
         let fseq = 0;
+        // ★ (2026-12-25 13:24, 733차 펜닐 제보 '라이브러리 목록에서는 묶인 게 표시되는데 검색하면 표시가 안 됨')
+        //   종전: 찾기 결과 목록은 its.map(rowHtml) — 머리 줄·띠가 없고 회차도 뒤섞임(포스터 보기는 묶임). 이제 라이브러리 목록(lgRow)과 같은 모양: 같은 묶음을 처음 나온 자리에 회차 순서로 모으고 머리 줄·띠
+        const findRows = (L, sid, gs) => {
+            let gi = 0;
+            return gs.map((g) => {
+                if (g.length < 2) return rowHtml(g[0], L, sid);
+                const eps = g.slice().sort(epCmp), f = eps[0], alt = ++gi % 2 === 0 ? ' mx-galt' : '';
+                return '<div class="mx-tr mx-grph' + alt + '" role="row"><span class="mx-ghic" role="cell" aria-hidden="true"></span><a class="mx-ghtt" role="cell" href="#/item/' + L.id + '/' + encodeURIComponent(f.key) + '"><b>' + esc(f.file_title !== undefined ? f.title : (f.es || f.title)) + '</b><i>' + esc(T('mx_lg_n', { n: Math.max(eps.length, Number(f._gn) || 0) })) + '</i></a></div>'
+                    + eps.map((x, i) => rowHtml(x, L, sid).replace('<div class="mx-tr" role="row">', '<div class="mx-tr mx-ingrp' + alt + (i === eps.length - 1 ? ' mx-grpend' : '') + '" role="row">')).join('');
+            }).join('');
+        };
         const findHtml = (r) => {
             let h = '';
             if ((r.people || []).length) h += '<section class="mx-fsec"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">' + esc(T('mx_find_people', { n: Number(r.people_n || 0).toLocaleString() })) + '</h2></div></div><div class="mx-strip mx-cast">' + r.people.map((p) => personHtml(p)).join('') + '</div></section>';
@@ -1247,7 +1271,7 @@
                 h += '<section class="mx-fsec"><div class="mx-relhead"><div class="mx-reltt"><h2 class="mx-h2">' + esc((String(l.id) === String(lib.id) ? T('mx_find_here') + ' · ' : '') + l.name) + '</h2><span class="mx-relnote">' + esc(T(l.type === 'tv' ? 'mx_items_tv' : 'mx_items', { n: (asList ? its.length : gs.length).toLocaleString() })) + '</span></div>'
                     /* ★ (2026-12-19 13:32, 679차 펜닐 요청 '라이브러리 열기 제거') 다른 라이브러리 묶음 오른쪽 '라이브러리 열기' 지름길 뺌 — 종전: (String(l.id) === String(lib.id) ? '' : '<a href="#/lib/…">mx_find_open</a>') */
                     + '</div>'
-                    + (asList ? '<div class="mx-table" role="table">' + headHtml(L, true) + its.map((x) => rowHtml(x, L, l.storage_id)).join('') + '</div></section>'
+                    + (asList ? '<div class="mx-table" role="table">' + headHtml(L, true) + findRows(L, l.storage_id, gs) /* 733차 — 종전: its.map((x) => rowHtml(x, L, l.storage_id)).join('') */ + '</div></section>'
                         : '<div class="mx-grid' + (l.type === 'home' ? ' wide' : '') + '">' + relCardsHtml(L, l.storage_id, its, Infinity, null, gs) + '</div></section>');
             });
             if ((r.items || []).length < Number(r.n || 0)) h += '<div class="mx-note">' + esc(T('mx_find_more', { n: (r.items || []).length.toLocaleString() })) + '</div>';
@@ -1449,7 +1473,7 @@
             }
             if (e.target.closest('[data-grphelp]')) { const hp = main.querySelector('#mx-grphelp'); if (hp) { hp.hidden = !hp.hidden; e.target.closest('[data-grphelp]').setAttribute('aria-expanded', String(!hp.hidden)); } return; }   // ★ (2026-12-20 01:44, 689차 펜닐 요청 '묶는 방법·해제·묶인 것끼리 묶는 방법 설명(어디서 되는지) · 목록에서 어디부터 어디까지 한 묶음인지 알기 쉽게 · 더 쉽고 간단하게' · 펜닐 결정: 목록 묶음 경계 표시 + 묶음 통째로 고르기 + 어디서 하는지 안내)
             const sb = e.target.closest('[data-sel]');
-            if (sb) { if (st.sel) { if (!st.busy) selAct('end'); return; } st.sel = new Set(); st.arm = ''; sb.setAttribute('aria-pressed', 'true'); if (st.view === 'poster') render(true); else paintSel(); return; }   /* ★ (2026-12-13 01:49, 567차 펜닐 제보 '선택을 닫을 수가 없음' — 재현: [선택]을 다시 누르면 단추만 꺼지고 고르기 막대·고르기 상태는 그대로(포스터 보기에서 다시 그린 뒤 막대를 안 닫음)) 다시 누르면 [끝내기]와 같게 */   // ★ (2026-12-12 21:51, 559차) 포스터 보기는 고르는 동안 묶음을 풀어 한 편씩
+            if (sb) { if (st.sel) { if (!st.busy) selAct('end'); return; } st.sel = new Set(); st.arm = ''; sb.setAttribute('aria-pressed', 'true'); if (st.view === 'poster' || (isVid && st.q.trim()) /* ★ (2026-12-25 13:24, 733차 펜닐 제보 '라이브러리 목록에서는 묶인 게 표시되는데 검색하면 표시가 안 됨') 시험 재현: 목록 보기로 찾은 뒤 [선택]을 누르면 다른 라이브러리 줄이 남아 골라짐 → 포스터 보기처럼 이 라이브러리 것만 다시 그림(끝낼 때는 원래 다시 그림) */) render(true); else paintSel(); return; }   /* ★ (2026-12-13 01:49, 567차 펜닐 제보 '선택을 닫을 수가 없음' — 재현: [선택]을 다시 누르면 단추만 꺼지고 고르기 막대·고르기 상태는 그대로(포스터 보기에서 다시 그린 뒤 막대를 안 닫음)) 다시 누르면 [끝내기]와 같게 */   // ★ (2026-12-12 21:51, 559차) 포스터 보기는 고르는 동안 묶음을 풀어 한 편씩
             const fd = e.target.closest('[data-fdir]');   // ★ (2026-12-07 17:57, 430차 펜닐 요청) 폴더 들어가기·위치 줄
             if (fd) { st.fdir = fd.dataset.fdir; render(); const lb = $('#mx-libbody'), lh = $('#mx-libhead'); if (lb && lh) { const y = lb.getBoundingClientRect().top + window.scrollY - lh.offsetHeight; if (window.scrollY > y) window.scrollTo(0, Math.max(0, y)); } return; }   // ★ (2026-12-13 11:44, 575차 펜닐 요청 '목록에 스크롤해도 상단 고정') 위쪽이 붙어 있어 도구 줄 대신 목록 첫머리로 맞춤
             const v = e.target.closest('[data-view]');
@@ -1990,7 +2014,7 @@
         hlsLoading = new Promise((ok, bad) => {
             const sc = document.createElement('script');
             sc.src = 'assets/js/hls.min.js?v=' + encodeURIComponent(MX.assetV || '');
-            sc.onload = () => (window.Hls ? ok(window.Hls) : bad(new Error('hls')));
+            sc.onload = () => { if (window.Hls && window.fsHlsStart) fsHlsStart.tune(window.Hls); return window.Hls ? ok(window.Hls) : bad(new Error('hls')); };   // 737차 tune — 변환 목록 다시 묻기
             sc.onerror = () => { hlsLoading = null; bad(new Error('hls')); };
             document.head.appendChild(sc);
         });
@@ -2229,7 +2253,16 @@
             h.attachMedia(v);
             return true;
         }
+        // ★ (2026-12-25 16:44, 737차 펜닐 제보 '탐색기·미디어 동영상이 처음 잠깐 재생되었다가 로딩 중처럼 되었다가 재생됨 — 준비한 뒤 계속 재생되어야')
+        //   hls.js 로 재생할 때(원본 스트리밍·변환) 첫 조각이 오면 잠깐 세워 두고(E.hold — 화면은 '로딩 중' 그대로) 이어서 재생될 만큼 받은 뒤 시작. play() 를 먼저 부르는 것은 종전 그대로(아이폰은 누른 직후의 play 만 허락)
+        function holdStart() {
+            if (!E.hold || !E.hls || !window.fsHlsStart || v.paused) { E.hold = null; drawPlay(); return; }
+            const tok = E.hold;
+            v.pause(); busy(true);
+            fsHlsStart.wait(v, E.mode === 'hls' ? { h: E.hls } : {}, () => !E.dead && E.hold === tok, () => { E.hold = null; v.play().catch(() => { busy(false); drawPlay(); }); });
+        }
         async function startDirect(at) {   // 일반 재생(원본 파일 그대로)
+            E.hold = null;
             saveProgress(true);   // 바꾸기 직전 자리를 남기고(처음 시작이면 아무것도 안 함) 새 방식이 재생될 때까지 저장 멈춤
             E.canSave = false;
             detachMedia();
@@ -2249,6 +2282,7 @@
             const url = 'api.php?action=direct_stream&ds=playlist&storage_id=' + encodeURIComponent(sid) + '&path=' + encodeURIComponent(file) + '&a=' + ai;
             const ok = await attachHls(url, at, () => { if (!E.tried.ds) { E.tried.ds = true; fallbackFrom('ds'); } });
             if (!ok) { fallbackFrom('ds'); return; }
+            E.hold = {};   // 737차
             try { await v.play(); } catch (e) {}
         }
         async function startHls(at) {   // 변환 재생(서버 실시간 변환 — 탐색기 스트리밍과 같은 hls_stream)
@@ -2271,6 +2305,7 @@
             E.offset = at > 0 ? at : 0;
             const ok = await attachHls(d.playlist, 0, () => { busy(false); failMsg(); });
             if (!ok) { busy(false); failMsg(); return; }
+            E.hold = {};   // 737차
             try { await v.play(); } catch (e) {}
         }
         function fallbackFrom(m) {   // 원본 스트리밍 실패 → 일반 재생(브라우저가 여는 형식) → 변환
@@ -2343,12 +2378,13 @@
             drawSub(t);
         }
         function drawPlay() {
-            const paused = v.paused;
+            const paused = v.paused && !E.hold;   // 737차: 시작 준비로 잠깐 세운 동안은 재생 중 모양
             const html = paused ? XPLAY : XPAUSE;
             $('#mx-ptoggle').innerHTML = html;
             $('#mx-ptoggle').setAttribute('aria-label', T(paused ? 'mx_play' : 'mx_pause'));
             $('#mx-pbig').innerHTML = html;
             box.classList.toggle('paused', paused);
+            box.classList.toggle('prep', !!E.hold);   // 737차: 시작 준비 중엔 가운데 큰 단추를 숨겨 '로딩 중' 표시와 겹치지 않게
         }
         // ★ (2026-12-06 15:33, 408차 펜닐 요청) 음량 표시 — 탐색기 플레이어(fs-video-skin.js showVolOsd)와 같게: 위쪽 가운데에 스피커 그림 + 퍼센트(음소거면 '음소거') 1초.
         //   음량 막대(마우스·터치·키보드), 스피커 단추, ↑↓ 키, M 키로 바꿀 때 띄움
@@ -2783,13 +2819,14 @@
             E.startAt = 0;
             drawTime();
             iosSubTrack();
+            holdStart();   // 737차
         });
         on(v, 'timeupdate', drawTime);
         on(v, 'play', drawPlay);
         on(v, 'pause', () => { drawPlay(); saveProgress(false); });
         on(v, 'waiting', () => busy(true));
         on(v, 'playing', () => { busy(false); setMsg(''); if (!E.startAt) E.canSave = true; });   // 이어 볼 자리로 옮긴 뒤(startAt 을 쓴 뒤)부터 저장
-        on(v, 'canplay', () => busy(false));
+        on(v, 'canplay', () => { if (!E.hold) busy(false); });   // 737차: 시작 준비 중엔 '로딩 중' 그대로
         on(v, 'volumechange', drawVol);
         on(v, 'webkitbeginfullscreen', () => { if (E.iosTrack) E.iosTrack.mode = (E.subIdx >= 0 && E.subOn) ? 'showing' : 'hidden'; });
         on(v, 'webkitendfullscreen', () => { if (E.iosTrack) E.iosTrack.mode = 'hidden'; });
@@ -2867,7 +2904,8 @@
             }
             wake();
             const p = b.dataset.p;
-            if (p === 'toggle') { v.paused ? v.play().catch(() => {}) : v.pause(); }
+            if (p === 'toggle' && E.hold) { E.hold = null; v.pause(); busy(false); drawPlay(); }   // 737차: 시작 준비 중에 누르면 멈춤
+            else if (p === 'toggle') { v.paused ? v.play().catch(() => {}) : v.pause(); }
             else if (p === 'rew') skip(true);
             else if (p === 'fwd') skip(false);
             else if (p === 'mute') { v.muted = !v.muted; vprefSave(IS_IOS ? { m: v.muted } : { v: Math.round(v.volume * 100) / 100, m: v.muted }); showVolOsd(); }
@@ -2928,7 +2966,7 @@
             if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range') return;
             if (!modal.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
             const k = e.key, c = e.code;
-            if (k === ' ' || c === 'Space' || c === 'KeyK') { e.preventDefault(); if (e.repeat) return; v.paused ? v.play().catch(() => {}) : v.pause(); }
+            if (k === ' ' || c === 'Space' || c === 'KeyK') { e.preventDefault(); if (e.repeat) return; if (E.hold) { E.hold = null; v.pause(); busy(false); drawPlay(); return; } /* 737차 */ v.paused ? v.play().catch(() => {}) : v.pause(); }
             else if (k === 'ArrowLeft') { e.preventDefault(); skip(true, KEY_STEP); }
             else if (k === 'ArrowRight') { e.preventDefault(); skip(false, KEY_STEP); }
             else if (k === 'ArrowUp' || k === 'ArrowDown') {
@@ -3531,7 +3569,7 @@
                 const axTag = ax && ax.use ? '<small class="mx-elax' + (ax.on ? ' ok' : '') + '" title="' + esc(T('mx_ed_l_aux_' + ax.p + (ax.on ? '' : '_off'))) + '">' + dot(ax.on, T(ax.on ? 'mx_ns_on' : 'mx_ed_l_tag_off')) + esc(PN[ax.p]) + '</small>' : '';   // ★ (2026-12-15 21:44, 620차 펜닐 요청·화면 '공통 설정 연결 줄처럼 정보 고치기 연결에도 어떤 게 켜져 있는지 보이게') 돕는 곳도 점으로(글 '켬·안 씀' 대신)
                 const tags = '<i>' + (L.p === used ? '<em class="on">' + esc(T('mx_ed_l_used')) + '</em>' : '') + (e.pin_p === L.p ? '<em>' + esc(T('mx_ed_l_pinned')) + '</em>' : '') + '</i>';
                 return '<div class="mx-elink' + (L.p === used ? ' on' : '') + (L.on ? '' : ' dim') + '"><b>' + dot(L.on, T(L.on ? 'mx_ns_on' : 'mx_ed_l_st_off')) + esc(PN[L.p] || L.p) + (url ? ' <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(what) + '">↗</a>' : '') + axTag + '</b><span title="' + esc(what) + '">' + esc(what) + '</span>' + tags + '</div>';
-            }).join('') + '<span class="mx-hint">' + esc(T('mx_ed_l_order')) + '</span></div>';
+            }).join('') + '</div>';   // 736차: 아래 '연결 방식' 설명 줄로 옮김 — 종전 '<span class="mx-hint">' + esc(T('mx_ed_l_order')) + '</span></div>'
             if (ED.grp.length && !it.has_nfo) h += '<label class="mx-elall"><input type="checkbox" data-el="all"' + (ED.all ? ' checked' : '') + (ED.busy ? ' disabled' : '') + '><span><b>' + esc(T('mx_ed_l_all', { n: ED.grp.length + 1 })) + '</b><small>' + esc(T(ED.all ? 'mx_ed_l_all_on' : 'mx_ed_l_all_off')) + '</small></span></label>';   // ★ (2026-12-13 00:36, 564차 펜닐 요청 '눈에 안 띔 · 한 회차만 바꾸면 표지만 바뀌나, 묶음에서 빠지나 — 설명') 강조 상자 + 켬/끔 설명   // ★ (2026-12-13 00:20, 563차) 묶음 회차 모두에
             // ★ (2026-12-15 18:24, 615차 펜닐 요청 '연결이 자동인지 수동으로 골라서 선택인지 커스텀 상태인지 표시가 되나' → 알아서 개선)
             //   '지금 연결된 정보' 옆에 연결 상태 한 단어 — 안 씀 · NFO · 직접 고름(정보처) · 자동, 그리고 다른 탭에서 직접 고친 칸이 있으면 '직접 고침'(제목·그림·출연 등 — 인터넷 정보보다 먼저 보임). 줄은 늘지 않음
@@ -3539,8 +3577,15 @@
             const stH = ' <em class="mx-elst ' + stK + '" title="' + esc(T('mx_ed_l_s_' + stK + '_t', { p: PN[e.pin_p] || '' })) + '">' + esc(T('mx_ed_l_s_' + stK)) + '</em>'
                 + (it.edited ? ' <em class="mx-elst ed" title="' + esc(T('mx_ed_l_s_ed_t')) + '">' + esc(T('mx_ed_l_s_ed')) + '</em>' : '');
             h += '<div class="mx-field"><span class="mx-flabel">' + esc(T('mx_ed_l_now')) + stH + '</span>' + nowH
-                + '<div class="mx-eact"><button type="button" class="mx-btn" data-e="l-auto"' + (ED.busy ? ' disabled' : '') + '>' + esc(T(e.net === 'off' ? 'mx_ed_l_onbtn' : 'mx_ed_l_auto')) + '</button>'
-                + (e.net === 'off' ? '' : '<button type="button" class="mx-btn" data-e="l-off"' + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_offbtn')) + '</button>') + '</div></div>';
+                + (!it.has_nfo && links.length ? (() => {
+                    // ★ (2026-12-25 15:54, 736차 펜닐 요청·화면 '중간에 있는 건 자동 연결할지 구분 및 버튼 개선 — 선택하는 것')
+                    //   종전: [자동으로 다시 찾기][인터넷 정보 안 씀] / 안 쓰면 [인터넷 정보 다시 씀] — 지금 어느 상태인지 단추로는 모르고, 바꾸는 것과 다시 하는 것이 섞임
+                    //   → 셋 중 하나를 고르는 단추(자동 · 직접 고름 · 안 씀 — 지금 것이 눌린 모양) + 그 상태 한 줄 설명. [다시 찾기]는 자동일 때만. 직접 고름을 누르면 지금 연결된 작품에 고정, 연결이 없으면 아래 찾기 칸으로
+                    const sb = (k, a) => '<button type="button"' + (stK === k ? '' : ' data-e="' + a + '"') + ' aria-pressed="' + (stK === k) + '" title="' + esc(T('mx_ed_l_s_' + k + '_t', { p: PN[e.pin_p] || PN[used] || '' })) + '"' + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_s_' + k)) + '</button>';
+                    return '<div class="mx-eact mx-elmode"><div class="mx-seg" role="group" aria-label="' + esc(T('mx_ed_l_mode')) + '">' + sb('auto', 'l-auto') + (ED.lp ? sb('pin', 'l-pin') : '') + sb('off', 'l-off') + '</div>'
+                        + (stK === 'auto' ? '<button type="button" class="mx-btn" data-e="l-auto"' + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_re')) + '</button>' : '') + '</div><span class="mx-hint">' + esc(T('mx_ed_l_h_' + stK)) + '</span></div>';
+                })() : '<div class="mx-eact"><button type="button" class="mx-btn" data-e="l-auto"' + (ED.busy ? ' disabled' : '') + '>' + esc(T(e.net === 'off' ? 'mx_ed_l_onbtn' : 'mx_ed_l_auto')) + '</button>'
+                + (e.net === 'off' ? '' : '<button type="button" class="mx-btn" data-e="l-off"' + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_offbtn')) + '</button>') + '</div></div>');
             // ★ (2026-12-19 11:35, 676차 펜닐 요청 '세부 제목이 다른 작품을 연결하면 그 제목이 굵은 제목으로 — 개선') '제목은 파일 이름으로' — 누르면 바로 저장(묶음 회차 모두를 켰으면 묶음 전체), 인터넷 정보 안 씀이면 숨김(원래 파일 이름)·NFO 작품도 숨김(제목은 NFO)
             if (e.net !== 'off' && !it.has_nfo) h += '<label class="mx-elall mx-elft"><input type="checkbox" data-el="ft"' + (e.ft ? ' checked' : '') + (ED.busy ? ' disabled' : '') + '><span><b>' + esc(T('mx_ed_l_ft')) + '</b><small>' + esc(T('mx_ed_l_ft_h')) + '</small></span></label>';
             if (it.has_nfo) {
@@ -3553,26 +3598,35 @@
                     + '<div class="mx-elq' + (P === 'tmdb' ? '' : ' noy') + '"><input class="mx-input" id="mx-e-lq" data-el="q" value="' + esc(ED.lq) + '" maxlength="200">'
                     + (P === 'tmdb' ? '<input class="mx-input" data-el="y" value="' + esc(ED.ly || '') + '" placeholder="' + esc(T('mx_ed_f_year')) + '" inputmode="numeric" maxlength="4" aria-label="' + esc(T('mx_ed_f_year')) + '">' : '')
                     + '<button type="button" class="mx-btn primary" data-e="l-find"' + (ED.busy ? ' disabled' : '') + '>' + esc(T(ED.lfinding ? 'mx_ed_l_finding' : 'mx_ed_l_find')) + '</button></div>';
+                // ★ (2026-12-25 14:16, 734차 펜닐 요청 '한번 연결되면 연결을 취소했다가 다시 연결할 수 없음 · 작품 연결 검색에 연결 상태인지도 표시')
+                //   재현: 지금 연결된 작품 줄은 [지금 연결] 단추가 눌리지 않는 모양뿐 — ① 풀 수 없고 ② '묶음 회차 모두'를 켜도 연결 안 된 회차에 줄 수 없었음(자동으로 붙은 1화에서 3화로).
+                //   → 상태는 글(지금 연결 · 묶음이면 몇 편 중 몇 편)로, 단추는 늘 눌림: 연결돼 있으면 [연결 취소](인터넷 정보 안 씀과 같음 — 목록은 남아 바로 다시 [이것으로]), 묶음에 연결 안 된 회차가 있으면 [이것으로](모두에 적용)
+                const gAll = ED.all && ED.grp.length ? ED.grp.length + 1 : 1;
+                const linkBtn = (id, cur, attr) => {
+                    const n = gAll > 1 && ED.gl ? Number(ED.gl[id] || 0) : (cur ? gAll : 0), full = cur && n >= gAll;   // 735차 ED.gl 이 없으면(연결을 바꾼 뒤 아직 다시 못 받음) 묶음 편수는 말하지 않음
+                    const tag = cur || n ? '<em class="mx-elst ' + (full ? 'auto' : 'ed') + '">' + esc(gAll > 1 && ED.gl ? T(full ? 'mx_ed_l_curn' : 'mx_ed_l_curp', { n, m: gAll }) : T('mx_ed_l_cur')) + '</em>' : '';
+                    return [tag, full ? '<button type="button" class="mx-btn" data-e="l-cut" title="' + esc(T('mx_ed_l_cut_t')) + '"' + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_cut')) + '</button>'
+                        : '<button type="button" class="mx-btn" ' + attr + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_pick')) + '</button>'];
+                };
                 if (Array.isArray(ED.lres) && P === 'tmdb') {
                     // ★ (2026-12-11 23:18, 538차 펜닐 제보 '같은 이름 다른 영화 — TMDB 에서 검색해도 같은 이름이 쭉 뜸') 같은 이름끼리 가르게 원래 언어(한국어·영어…)·줄거리 한 줄,
                     //   지금 연결된 작품은 [이것으로] 대신 '지금 연결' 표시(줄 높이는 그대로 — 포스터 높이 안에 세 줄)
                     const curId = it.from_tmdb && e.net !== 'off' ? String(it.tmdb_id || '') : '';
-                    h += ED.lres.length ? '<div class="mx-elist">' + ED.lres.map((x) => '<div class="mx-elrow">'
+                    h += ED.lres.length ? '<div class="mx-elist">' + ED.lres.map((x) => { const lb = linkBtn(String(x.id), !!curId && String(x.id) === curId, 'data-lid="' + Number(x.id) + '"'); return '<div class="mx-elrow' + (lb[0] ? ' cur' : '') + '">'
                         + (tmdbImg(x.poster, 'w92') ? '<img src="' + esc(tmdbImg(x.poster, 'w92')) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="mx-elnoimg"></span>')
-                        + '<span><b>' + esc(x.title || x.original_title || '') + '</b><span>' + esc([x.original_title && x.original_title !== x.title ? x.original_title : '', x.en || '', x.year, langName(x.lang)].filter(Boolean).join(' · ')) + '</span>'
+                        + '<span><b>' + esc(x.title || x.original_title || '') + '</b>' + lb[0] + '<span>' + esc([x.original_title && x.original_title !== x.title ? x.original_title : '', x.en || '', x.year, langName(x.lang)].filter(Boolean).join(' · ')) + '</span>'
                         + (x.ov ? '<span title="' + esc(x.ov) + '">' + esc(x.ov) + '</span>' : '') + '</span>'
-                        + (curId && String(x.id) === curId ? '<button type="button" class="mx-btn" disabled>' + esc(T('mx_ed_l_cur')) + '</button>'
-                            : '<button type="button" class="mx-btn" data-lid="' + Number(x.id) + '"' + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_pick')) + '</button>') + '</div>').join('') + '</div>'
+                        + lb[1] + '</div>'; }).join('') + '</div>'   // 734차 — 종전: 지금 연결된 작품은 눌리지 않는 [지금 연결] 단추, 나머지는 [이것으로]
                         : '<span class="mx-hint">' + esc(T('mx_ed_l_noresult')) + '</span>';
                 } else if (Array.isArray(ED.lres)) {   // ★ (2026-12-12 23:22, 562차) MetaTube·AniList 결과 — 그림 없이 글자만(정보처 그림 주소를 화면이 바로 부르지 않음)
                     const L = links.find((x) => x.p === P) || {};
                     h += ED.lres.length ? '<div class="mx-elist">' + ED.lres.map((x) => {
-                        const cur = L.st === 'ok' && (P === 'an' ? String(L.id) === String(x.id) : (String(L.pv) === String(x.prov) && String(L.id) === String(x.id)));
+                        const cur = used === P && e.net !== 'off' /* 734차: 받아 두기만 한 것(지금 안 보이는 정보)은 [이것으로]로 고를 수 있게 */ && L.st === 'ok' && (P === 'an' ? String(L.id) === String(x.id) : (String(L.pv) === String(x.prov) && String(L.id) === String(x.id)));
                         const name = P === 'mt' ? [x.num, x.title].filter(Boolean).join(' ') : (x.title || x.romaji || x.native || '');
                         const sub = P === 'mt' ? [x.prov, x.year].filter(Boolean).join(' · ') : [x.native && x.native !== name ? x.native : '', x.romaji && x.romaji !== name ? x.romaji : '', x.year, x.format, x.eps ? T('mx_episodes', { n: x.eps }) : ''].filter(Boolean).join(' · ');
-                        return '<div class="mx-elrow noi"><span><b>' + esc(name) + '</b><span>' + esc(sub) + '</span></span>'
-                            + (cur ? '<button type="button" class="mx-btn" disabled>' + esc(T('mx_ed_l_cur')) + '</button>'
-                                : '<button type="button" class="mx-btn"' + (P === 'an' ? ' data-aid="' + Number(x.id) + '"' : ' data-mpv="' + esc(x.prov) + '" data-mid="' + esc(x.id) + '"') + (ED.busy ? ' disabled' : '') + '>' + esc(T('mx_ed_l_pick')) + '</button>') + '</div>';
+                        const lb = linkBtn(P === 'an' ? String(x.id) : x.prov + '/' + x.id, cur, P === 'an' ? 'data-aid="' + Number(x.id) + '"' : 'data-mpv="' + esc(x.prov) + '" data-mid="' + esc(x.id) + '"');
+                        return '<div class="mx-elrow noi' + (lb[0] ? ' cur' : '') + '"><span><b>' + esc(name) + '</b>' + lb[0] + '<span>' + esc(sub) + '</span></span>'
+                            + lb[1] + '</div>';   // 734차 — 종전: cur 면 눌리지 않는 [지금 연결], 아니면 [이것으로]
                     }).join('') + '</div>' : '<span class="mx-hint">' + esc(T('mx_ed_l_noresult')) + '</span>';
                 }
                 h += '<span class="mx-hint">' + esc(T(P === 'mt' ? 'mx_ed_l_hint_mt' : (P === 'an' ? 'mx_ed_l_hint_an' : 'mx_ed_l_hint'))) + '</span></div>';
@@ -3666,11 +3720,11 @@
         if (ED.busy || !String(ED.lq || '').trim()) return;
         const it0 = ED.it;
         ED.busy++; ED.lfinding = true; drawEdit();
-        const r = await api('media_edit_find', { lib: ED.lib }, 'POST', { key: ED.it.key, q: String(ED.lq).trim(), year: String(ED.ly || '').trim(), prov: ED.lp || 'tmdb' });   // ★ (2026-12-12 23:22, 562차) 고른 정보처로
+        const r = await api('media_edit_find', { lib: ED.lib }, 'POST', { key: ED.it.key, q: String(ED.lq).trim(), year: String(ED.ly || '').trim(), prov: ED.lp || 'tmdb', keys: ED.grp && ED.grp.length ? ED.grp : [] /* 734차: 묶음에서 몇 편이 연결됐는지(gl) */ });   // ★ (2026-12-12 23:22, 562차) 고른 정보처로
         if (ED.it !== it0) return;
         ED.busy = Math.max(0, ED.busy - 1); ED.lfinding = false;
         if (!r || !r.success) { toast((r && r.error) || T('mx_load_fail'), true); if (edShown()) drawEdit(); return; }
-        ED.lres = r.list || [];
+        ED.lres = r.list || []; ED.gl = r.gl || {};
         if (edShown()) drawEdit();
     }
     async function edLink(mode, id, pv) {   // ★ (2026-12-12 23:22, 562차) mode an(AniList 번호)·mt(MetaTube 정보처 pv + 번호)
@@ -3682,9 +3736,12 @@
         if (ED.it !== it0) return;
         ED.busy = Math.max(0, ED.busy - 1);
         if (!r || !r.success) { toast((r && r.error) || T('mx_load_fail'), true); if (edShown()) drawEdit(); return; }
-        ED.lres = null;
+        // 734차: 찾아 둔 목록은 그대로 두고(종전 ED.lres = null — 연결을 취소하면 목록이 사라져 다시 찾아야 했음) 연결 상태만 새로 받음(아래 edFind)
+        const again = Array.isArray(ED.lres) && mode !== 'fton' && mode !== 'ftoff';
+        // ★ (2026-12-25 15:09, 735차 재검토 재현) 옛 편수를 바로 버림 — 종전엔 다시 받기(edFind)가 실패하면 취소한 작품에 '4편 중 4편 연결'이 남았음. 묶음 모두에 한 일은 결과를 알고, 그 밖엔 다시 받을 때까지 모름(null)
+        if (again) ED.gl = keys.length && mode !== 'auto' ? (mode === 'off' ? {} : { [pv ? pv + '/' + id : id]: r.n }) : null;
         await edAfterSave(r.n > 1 ? T('mx_ed_l_donen', { n: r.n }) : T(mode === 'fton' || mode === 'ftoff' ? 'mx_ed_saved' : mode === 'tmdb' || mode === 'an' || mode === 'mt' ? 'mx_ed_l_done' : (mode === 'off' ? 'mx_ed_l_offdone' : 'mx_ed_l_autodone')));
-        if (ED.it && ED.it.key === it0.key && edShown()) { ED.st = keep; drawEdit(); }
+        if (ED.it && ED.it.key === it0.key && edShown()) { ED.st = keep; drawEdit(); if (again && ED.tab === 'link') edFind(); }
     }
     $('#mx-modal-body').addEventListener('keydown', (e) => {
         if (modal.dataset.kind === 'edit' && e.key === 'Enter' && e.target && e.target.dataset && e.target.dataset.el && e.target.dataset.el !== 'all') { e.preventDefault(); edFind(); }
@@ -3803,7 +3860,12 @@
         const a = b.dataset.e;
         if (a === 'l-find') { edFind(); return; }
         if (a === 'l-auto') { edLink('auto'); return; }
-        if (a === 'l-off') { edLink('off'); return; }
+        if (a === 'l-pin') {   // ★ (2026-12-25 15:54, 736차 펜닐 요청·화면 '중간에 있는 건 자동 연결할지 구분 및 버튼 개선 — 선택하는 것') [직접 고름] — 지금 보이는 작품에 고정, 없으면 찾기 칸으로
+            const it = ED.it, p = it.from_mt ? 'mt' : (it.from_an ? 'an' : (it.from_tmdb ? 'tmdb' : '')), L = ((it.edit || {}).links || []).find((x) => x.p === p && x.st === 'ok');
+            if (L && L.id && (it.edit || {}).net !== 'off') { edLink(p, L.id, L.pv || ''); return; }
+            toast(T('mx_ed_l_pickhow'), 'info'); const q = $('#mx-e-lq'); if (q) q.focus(); return;
+        }
+        if (a === 'l-off' || a === 'l-cut' /* 734차 [연결 취소] */) { edLink('off'); return; }
         if (a === 'cancel') closeModal();
         else if (a === 'save') edSave();
         else if (a === 'cast-add') { ED.st.cast.push({ n: '', r: '', p: '', u: '', url: '' }); drawEdit(); const ins = $('#mx-modal-body').querySelectorAll('[data-cn]'); if (ins.length) ins[ins.length - 1].focus(); }

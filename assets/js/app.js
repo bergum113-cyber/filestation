@@ -46212,6 +46212,8 @@ const App = {
                                     // console.log('[HLSDebug] FRAG_BUFFERED #' + hlsFragBufferedCount + ' at ' + t_ms + 'ms, buffered=' + bufEnd + 's, paused=' + video.paused);
                                 }
                                 // ★ 1초 이상 버퍼 확보되면 재생 가능 상태로 전환
+                                // ★ (2026-12-25 16:44, 737차 펜닐 제보 '탐색기·미디어 동영상이 처음 잠깐 재생되었다가 로딩 중처럼 되었다가 재생됨 — 준비한 뒤 계속 재생되어야') 1초 → 이어서 재생될 만큼 받은 뒤(assets/js/fs-hls-start.js, 최대 8초). 조각이 더 안 와도 시간이 차면 풀리게 0.12초마다 다시 봄
+                                const _readyNow = () => {
                                 if (!video._isReady && video.buffered.length > 0) {
                                     const bufEnd = video.buffered.end(0);
                                     if (bufEnd >= 1.0) {
@@ -46225,6 +46227,12 @@ const App = {
                                         }
                                     }
                                 }
+                                };
+                                if (video._isReady) return;
+                                if (!window.fsHlsStart) { _readyNow(); return; }
+                                if (hls._fsWaiting || !(video.buffered.length > 0 && video.buffered.end(0) >= 1.0)) return;
+                                hls._fsWaiting = true;
+                                fsHlsStart.wait(video, { h: hls }, () => !video._isReady && video.isConnected && video._hlsInstance === hls, _readyNow);
                             });
                             
                             // ★ 사용자가 직접 일시정지한 상태는 추적 (자동 play 방지용)
@@ -47476,7 +47484,14 @@ const App = {
                 else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) { try { hls.recoverMediaError(); } catch (e) { later(d.details); } }
                 else later(d.details);
             });
-            video.addEventListener('loadedmetadata', () => { if (fellBack) return; started = true; markReady(); afterReady(); }, { once: true });
+            // ★ (2026-12-25 16:44, 737차 펜닐 제보 '탐색기·미디어 동영상이 처음 잠깐 재생되었다가 로딩 중처럼 되었다가 재생됨 — 준비한 뒤 계속 재생되어야')
+            //   종전: 영상 정보만 오면(loadedmetadata) '준비됨' → 바로 누르면 0.5~2.8초 멈춤(재현). 이제 이어서 재생될 만큼 받은 뒤 준비됨(assets/js/fs-hls-start.js — 최대 8초)
+            video.addEventListener('loadedmetadata', () => {
+                if (fellBack) return;
+                started = true;
+                const go = () => { markReady(); afterReady(); };
+                if (window.fsHlsStart) fsHlsStart.wait(video, {}, () => !fellBack && video.isConnected && video._hlsInstance === hls, go); else go();
+            }, { once: true });
             video.addEventListener('loadeddata', checkVideoDims, { once: true });
             // ★ (2026-10-01) 아이폰(ManagedMediaSource): 버퍼가 차면 브라우저가 endstreaming 을 보내 hls.js 가 받기를 멈추는데(pauseBuffering → stopLoad),
             //   그 상태로 받아 둔 범위 밖으로 옮기면 startstreaming 이 오지 않아 조각을 하나도 요청하지 않고 멈췄다(펜닐 로그 11:33 — 버퍼 34.6초 뒤

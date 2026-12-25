@@ -6029,7 +6029,7 @@ AuthNegotiateDelegateAllowlist: *.your.domain.com</pre>
         window.EMOJI_ICONS = <?= json_encode($_emojiIcons, JSON_UNESCAPED_UNICODE) ?>;
     </script>
     <script src="assets/lib/viewerjs/viewer.min.js?v=1.15.2"></script>
-    <script src="assets/vendor/hls.min.js?v=1.7.4"></script><!-- ★ (2026-10-30 11:30) hls.js 1.5.17 → 1.7.4 -->
+    <script src="assets/vendor/hls.min.js?v=1.7.4"></script><script src="assets/js/fs-hls-start.js?v=<?php echo substr(md5_file(__DIR__ . '/assets/js/fs-hls-start.js'), 0, 10); ?>"></script><!-- 737차 재생 시작 준비 --><!-- ★ (2026-10-30 11:30) hls.js 1.5.17 → 1.7.4 -->
     <script src="assets/js/e2e-crypto.js?v=<?php echo substr(md5_file(__DIR__ . '/assets/js/e2e-crypto.js'), 0, 10); ?>"></script>
     <script src="assets/js/fs-eq.js?v=<?php echo substr(md5_file(__DIR__ . '/assets/js/fs-eq.js'), 0, 10); ?>"></script><!-- ★ (2026-10-11) 이퀄라이저 — app.js 가 시작할 때(계정 설정 불러오기) 이미 있어야 해 앞에 둔다 -->
     <script src="assets/js/app.js?v=<?php echo substr(md5_file(__DIR__ . '/assets/js/app.js'), 0, 10); ?>"></script>

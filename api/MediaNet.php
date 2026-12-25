@@ -557,6 +557,7 @@ class MediaNet {
             $tr = self::tmRec((int)$lib['id'], $key);
             if (self::tmdbOn() && self::epWrong($lib, $it, $tr)) return true;   // ★ (2026-12-12 12:43, 550차) 회차 파일에 영화가 붙은 옛 기록
             if (self::tmdbOn() && self::studioMiss($it, $tr)) return true;   // ★ (2026-12-12 21:51, 559차)
+            if (self::tmdbOn() && self::spaceMiss($lib, $it, $tr)) return true;   // 734차 붙여 쓴 한글 제목의 옛 못 찾음 — 한 번
             if (self::tmdbOn() && self::dirMiss($lib, $it, $tr)) return true;   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요')
             if (self::tmdbOn() && self::requalify($lib, $it, $tr)) { $tr['qv'] = self::TMDB_QV; $tr['sv'] = self::SEL_V; }   // ★ (2026-12-11 09:54, 518차 펜닐 요청 '인터넷 정보 전체 받기는 처음부터 다시 받는 건가 — 이미 받았다면 더 받을 필요가 없게 개선' · '신규 파일이 갱신되면 메타정보도 자동으로 같이 갱신') 받아 둔 것이 새 규칙에도 맞으면 다시 묻지 않음
             return self::tmdbOn() && $due($tr, true);   // ★ (2026-12-09 07:25, 500차 펜닐 요청 '파일이 수백만 개여도 문제없게') 한 항목은 그 조각만
@@ -566,6 +567,7 @@ class MediaNet {
         $tr = $mt ? self::mtRec((int)$lib['id'], $key) : self::tmRec((int)$lib['id'], $key);
         if ($mt && (self::mtStale($it, $tr) || self::r18Miss($it, $tr))) return true;   // ★ (2026-12-14 13:51, 585차 펜닐 요청 'MetaTube 가 일본 지역 제한으로 못 가져오는 JAV 정보를 보완' · 결정: R18.dev 공개 JSON 을 직접(다른 프로젝트 코드는 안 씀) r18Miss   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번이 바뀐 옛 기록
         if (!$mt && self::tmdbOn() && self::epWrong($lib, $it, $tr)) return true;   // ★ (2026-12-12 12:43, 550차) 회차 파일에 영화가 붙은 옛 기록
+        if (!$mt && self::tmdbOn() && self::spaceMiss($lib, $it, $tr)) return true;   // 734차 붙여 쓴 한글 제목의 옛 못 찾음 — 한 번
         if (!$mt && self::tmdbOn() && self::studioMiss($it, $tr)) return true;   // ★ (2026-12-12 21:51, 559차) 제작사 이름이 앞에 붙은 이름의 옛 못 찾음
         if (!$mt && self::tmdbOn() && self::dirMiss($lib, $it, $tr)) return true;   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요')
         if (!$mt && self::requalify($lib, $it, $tr)) { $tr['qv'] = self::TMDB_QV; $tr['sv'] = self::SEL_V; }   // ★ (2026-12-11 09:54, 518차 펜닐 요청 '인터넷 정보 전체 받기는 처음부터 다시 받는 건가 — 이미 받았다면 더 받을 필요가 없게 개선' · '신규 파일이 갱신되면 메타정보도 자동으로 같이 갱신') 받아 둔 것이 새 규칙에도 맞으면 다시 묻지 않음
@@ -712,6 +714,7 @@ class MediaNet {
                     if (!self::needFetch($lib, $d)) continue;
                     $mtCalls0 = self::$mtCalls;   // ★ (2026-12-10 22:51, 511차 펜닐 제보 '받는 중 · 남은 11편이 계속' · 로그 media_2026-12-10.log) 바퀴 처음에 고른 뒤 그사이 받아진 것(상세를 열었거나 같은 품번)은 건너뜀 — 1초 쉬기를 쓰지 않게
                     self::enrich($lib, $d);
+                    if (!self::hasInfo($lib, $key)) self::adoptOne($lib, $d);   // 734차: 직접 묶음 회차는 묶음의 작품을 따라감
                     $did++; $done++;
                     if (self::hasInfo($lib, $key)) $got++;
                     $hb((int)$lib['id']);
@@ -845,6 +848,7 @@ class MediaNet {
                 if (!empty($d['has_nfo']) || !self::needFetch($lib, $d)) continue;   // 이미 받은 것·NFO·안 씀은 건너뜀
                 $mt0 = self::$mtCalls;
                 self::enrich($lib, $d);
+                if (!self::hasInfo($lib, $key)) self::adoptOne($lib, $d);   // 734차
                 $n++;
                 if (self::hasInfo($lib, $key)) $got++;
                 if (self::lastErr($lib, $key)) { self::autoQueue($libId, array_slice($keys, $i + 1)); $stop = true; break; }
@@ -1198,11 +1202,35 @@ class MediaNet {
             if ($dir === '') continue;
             if (array_key_exists('file_title', $it)) { $t = self::jsOr($it['gt'] ?? null, $it['title'] ?? null); if ($t !== '') $uni($k, 'tf|' . $t . '|' . $dir); }
             $es = trim((string)($it['es'] ?? ''));
+            $es = (string)preg_replace('/\s+/u', '', $es);   // 739차 띄어쓰기만 다른 이름도 같은 시리즈(화면 grpMark 와 같게)
             if (mb_strlen($es, 'UTF-8') >= 2) $uni($k, 'ef|' . $es . '|' . $dir);
         }
         $roots = [];
         foreach ($ks as $k) $roots[strncmp($k, 'm|', 2) === 0 ? $k : $find($k)] = 1;
         return $n + count($roots);
+    }
+    /** ★ (2026-12-25 13:24, 733차 펜닐 제보 '라이브러리 목록에서는 묶인 게 표시되는데 검색하면 표시가 안 됨')
+     *  작품마다 그 작품이 든 묶음의 편수(열쇠 → N, 2편 이상만) — 화면 grpMark·위 grpCount 와 같은 규칙. 찾기 결과는 일부만 화면에 가므로 라이브러리 전체로 셈 */
+    public static function grpSizes(array $items): array {
+        $par = [];
+        $find = function (string $x) use (&$par): string { $r = $x; while ($par[$r] !== $r) $r = $par[$r]; while ($par[$x] !== $r) { $nx = $par[$x]; $par[$x] = $r; $x = $nx; } return $r; };
+        $uni = function (string $a, string $b) use (&$par, $find): void { if (!isset($par[$b])) $par[$b] = $b; $ra = $find($a); $rb = $find($b); if ($ra !== $rb) $par[$rb] = $ra; };
+        $ks = [];
+        foreach ($items as $it) {
+            if (!is_array($it) || ($k = self::grpKey0($it)) === '') continue;
+            if (!isset($par[$k])) $par[$k] = $k;
+            $ks[(string)($it['key'] ?? '')] = $k;
+            if (strncmp($k, 'm|', 2) === 0 || ($dir = self::grpDir($it)) === '') continue;
+            if (array_key_exists('file_title', $it)) { $t = self::jsOr($it['gt'] ?? null, $it['title'] ?? null); if ($t !== '') $uni($k, 'tf|' . $t . '|' . $dir); }
+            $es = trim((string)($it['es'] ?? ''));
+            $es = (string)preg_replace('/\s+/u', '', $es);   // 739차 띄어쓰기만 다른 이름도 같은 시리즈(화면 grpMark 와 같게)
+            if (mb_strlen($es, 'UTF-8') >= 2) $uni($k, 'ef|' . $es . '|' . $dir);
+        }
+        $n = [];
+        foreach ($ks as $i => $k) { $ks[$i] = $find($k); $n[$ks[$i]] = ($n[$ks[$i]] ?? 0) + 1; }
+        $o = [];
+        foreach ($ks as $i => $k) if ($n[$k] > 1) $o[$i] = $n[$k];
+        return $o;
     }
     /** 화면 parentOf(path) — 마지막 '/' 앞 */
     private static function grpDir(array $it): string { $p = (string)($it['path'] ?? ''); $i = strrpos($p, '/'); return $i === false ? '' : substr($p, 0, $i); }
@@ -1275,6 +1303,52 @@ class MediaNet {
         unset($it);
         return $items;
     }
+    /** ★ (2026-12-25 14:16, 734차 펜닐 제보·화면 '천원짜리 변호사.E01 은 찾는데 천원짜리변호사.E03 은 못 찾음 — 차이가 뭔가')
+     *  재현: TMDB 검색은 띄어쓰기까지 맞아야 찾음 — '천원짜리 변호사' 1개 · '천원짜리변호사' 0개. 찾은 뒤 고르기(sameName·bestHit)는 원래 띄어쓰기를 빼고 비교하지만 결과가 없어 쓸 일이 없었음.
+     *  붙여 쓴 한글 제목(4~14글자, 빈칸 없음)을 못 찾았을 때만 한 칸을 띄운 검색어들('천원 짜리변호사'·'천원짜리 변호사' …)로 더 물음 — 띄어쓰기를 빼면 글자가 똑같은 작품만 붙이므로 다른 작품이 붙지 않음.
+     *  두 칸 이상 띄는 제목('이상한 변호사 우영우')은 못 찾을 수 있음(경우의 수가 많아 묻지 않음) */
+    /*  ★ (2026-12-25 15:54, 736차 펜닐 요청 '이제 작품 검색에 문제 없는 거지? 띄어쓰기 같은 걸로 못 찾았으니')
+     *  734차는 '다 붙여 쓴 제목에 한 칸'만 — 남은 경우(재현: 가짜 TMDB): ① 두 칸 띄는 제목을 붙여 씀('이상한변호사우영우') ② 일부만 띔('이상한 변호사우영우') ③ 파일이 더 띔('택시 운전사' ↔ '택시운전사').
+     *  → 띄어 쓴 제목도: 다 붙인 것 → 지금에서 한 칸 더하거나 뺀 것. 다 붙여 쓴 제목: 한 칸 → ($deep) 두 칸(10글자까지 — 최대 36번). 글자가 똑같은 작품만 붙이는 규칙은 그대로.
+     *  $deep 은 뒤에서 받을 때와 손으로 [찾기]만 — 상세를 열 때는 기다리지 않게 뺌 */
+    public static function spaceSplits(string $t, bool $deep = false): array {
+        $t = trim((string)preg_replace('/[^\p{L}\p{N}]+/u', ' ', $t));
+        $w = $t === '' ? [] : explode(' ', $t); $j = implode('', $w);
+        if (!preg_match('/^[\x{AC00}-\x{D7A3}0-9]{4,14}$/u', $j) || !preg_match('/[\x{AC00}-\x{D7A3}]{3}/u', $j)) return [];
+        $n = mb_strlen($j, 'UTF-8');
+        $cut = function (array $at) use ($j, $n): string { sort($at); $o = []; $p = 0; foreach (array_merge($at, [$n]) as $i) { $o[] = mb_substr($j, $p, $i - $p, 'UTF-8'); $p = $i; } return implode(' ', $o); };
+        $has = []; $p = 0; foreach (array_slice($w, 0, -1) as $x) { $p += mb_strlen($x, 'UTF-8'); $has[] = $p; }
+        $all = array_merge(range(2, $n - 1), [1]); $o = [];
+        if ($has) $o[] = $j;
+        foreach ($has as $i) $o[] = $cut(array_diff($has, [$i]));
+        foreach ($all as $i) if (!in_array($i, $has, true)) $o[] = $cut(array_merge($has, [$i]));
+        if ($deep && !$has && $n <= 10) for ($a = 1; $a < $n - 1; $a++) for ($b = $a + 1; $b < $n; $b++) $o[] = $cut([$a, $b]);
+        return array_values(array_unique(array_filter($o, function ($q) use ($t) { return $q !== $t; })));
+    }
+    /** 띄어쓰기를 바꿔 묻기 전(734차 전)의 '못 찾음' 기록 — 한 번만 바로 다시 물음(ws 표시 — 736차: 1 상세를 열 때 짧게 · 2 뒤에서 두 칸까지. 뒤에서 받을 때는 2 가 될 때까지) */
+    private static function spaceMiss(array $lib, array $it, $rec, bool $open = false): bool {
+        if (!is_array($rec) || !empty($rec['ok']) || !empty($rec['err']) || !empty($rec['junk']) || (int)($rec['ws'] ?? 0) >= ($open ? 1 : 2)) return false;
+        return (bool)self::spaceSplits((string)($lib['type'] ?? '') === 'movie' && self::epFile($it) ? self::epTitle($it) : (string)($it['title'] ?? ''));
+    }
+    /** 띄어쓰기만 다른 작품 찾기 — 결과 줄 하나(없으면 null). 회차마다 같은 제목이라 답을 하루 기억. 연도를 알면 1년 안의 것만 */
+    private static bool $spOpen = false;   // 736차: 상세를 여는 중(짧게만 물음)
+    private static function spaceHit(bool $tv, string $title, string $year, bool &$err): ?array {
+        $deep = !self::$spOpen;
+        $sp = self::spaceSplits($title, $deep);
+        if (!$sp) return null;
+        $mk = md5('ws|' . $title . '|' . (int)$tv . '|' . $year);
+        $mm = self::storeGet('anq_0', $mk);
+        if (is_array($mm) && array_key_exists('x', $mm) && time() - (int)($mm['t'] ?? 0) < self::MISS_TTL && (is_array($mm['x']) || !$deep || !empty($mm['dp']))) return is_array($mm['x']) ? $mm['x'] : null;
+        $hit = null;
+        foreach ($sp as $q) {
+            $r = self::tmdbGet('/search/' . ($tv ? 'tv' : 'movie'), ['query' => $q, 'language' => 'ko-KR', 'include_adult' => 'false'], $err);
+            if ($err) return null;
+            $same = array_values(array_filter((array)($r['results'] ?? []), function ($x) use ($title, $tv, $year) { return is_array($x) && is_numeric($x['id'] ?? null) && self::sameName($x, $title, $tv) && (!preg_match('/^\d{4}$/', $year) || self::yearDist($x, $tv, $year) <= 1); }));
+            if ($same) { $hit = self::bestHit($same, $title, $tv, preg_match('/^\d{4}$/', $year) ? $year : ''); break; }
+        }
+        self::storePut('anq_0', $mk, ['t' => time(), 'x' => is_array($hit) ? $hit : 0, 'dp' => $deep ? 1 : 0]);
+        return is_array($hit) ? $hit : null;
+    }
     const STUDIO_RE = "/^(?:marvel[ ]+studios(?:'?s)?|marvel'?s|walt[ ]+disney(?:[ ]+pictures)?(?:'?s)?|disney[ ]+pixar(?:'?s)?|disney'?s|pixar'?s|dreamworks(?:[ ]+animation)?(?:'?s)?|lucasfilm(?:'?s)?)[ ]+(\\S+[ ]+\\S.*)$/iu";   // ★ (2026-12-12 21:51, 559차) 앞에 붙은 제작사 이름(tmdbQueries 가 뗀 검색어를 더함)
     /** ★ (2026-12-12 21:51, 559차 펜닐 제보·화면 'Marvel.Studios.Guardians.of.the.Galaxy.2014… — 인터넷 정보 없음') 제작사 이름이 앞에 붙은 이름의 옛 '못 찾음' 기록 — 한 번만 바로 다시 물음(sp 표시, 하루를 기다리지 않음) */
     private static function studioMiss(array $it, $rec): bool {
@@ -1306,6 +1380,9 @@ class MediaNet {
         $t = trim((string)MediaLibrary::parseName($b)[0], " \t-_.([");
         $t = trim((string)preg_replace('/\s*[\(\[]\s*(?:bd|bluray|web|dvd|tv|uncut|uncensored|ver|version|\d{3,4}p|[\s.]|무삭제판?|감독판|확장판)+\s*(?:[\)\]]|$)/iu', ' ', $t));   // '( BD.ver )' 같은 판 표시 괄호
         $t2 = trim((string)preg_replace('/[\s._-]+(?:\d{1,2}\s*기|시즌\s*\d{1,2}|season\s*\d{1,2}|s\d{1,2}|\d{1,2}(?:st|nd|rd|th)\s+season)$/iu', '', $t));   // TMDB 는 시즌이 한 작품 안 — '진격의 거인 3기' → '진격의 거인'
+        if ($t2 !== '') $t = $t2;
+        // ★ (2026-12-25 23:54, 739차 펜닐 요청 '제목 표시·묶음·상세·정보 고치기 연결 — 더 수정할 만한 게 있는가') 회차 표시 앞에 방송 날짜가 있는 이름('무한도전 20050423 제1회') — 날짜가 시리즈 이름에 남아 회차마다 다른 시리즈(안 묶임)이고 TMDB 도 못 찾았음(재현). 끝의 여덟·여섯 자리 날짜만 뗌
+        $t2 = trim((string)preg_replace('/[\s._-]+(?:(?:19|20)\d{2}|\d{2})(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/u', '', $t));
         if ($t2 !== '') $t = $t2;
         return $t !== '' ? $t : (string)($it['title'] ?? '');
     }
@@ -1362,20 +1439,29 @@ class MediaNet {
             || (!empty($rec['ok']) && empty($rec['d']['img_v']) && ($now - (int)($rec['t'] ?? 0)) > self::ERR_TTL)
             || (empty($rec['err']) && (int)($rec['qv'] ?? 0) < self::TMDB_QV)
             || (!empty($rec['ok']) && empty($rec['err']) && (int)($rec['sv'] ?? 0) < self::SEL_V)   // ★ (2026-12-12 15:14, 556차 펜닐 제보·화면 '실제 파일은 숫자.mp4(…/초코커플/영상/9.mp4)인데 TMDB TV 영상연에는 손대지 마!(2020)로 연결')
+            || self::spaceMiss($lib, $it, $rec, $open)   // 734차 붙여 쓴 한글 제목의 옛 못 찾음 — 한 번
             || self::studioMiss($it, $rec)   // ★ (2026-12-12 21:51, 559차) 제작사 이름이 앞에 붙은 이름의 옛 못 찾음 — 한 번
             || self::dirMiss($lib, $it, $rec)   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요') 날짜 폴더 이름으로 찾았던 옛 기록 — 한 번
             || self::epWrong($lib, $it, $rec)) {   // ★ (2026-12-12 12:43, 550차 펜닐 제보·화면 '파일이랑 연결이랑 안 맞아 — 25살의 여고생 ( BD.ver ) 12화.ts 가 TMDB 영화 여배우 노출 오디션: 삼순위(2021)로') 회차 파일에 영화가 붙은 옛 기록   // ★ (2026-12-09 01:22, 497차 펜닐 제보 '노바디 Nobody,2020 을 노바디 웍스(Nobody Walks)로 잘못 연결') 받은 기록도 옛 판이면   // ★ (2026-12-08 23:12, 484차 펜닐 요청) 스틸컷 없이 받아 둔 것은 한 번 다시(실패하면 10분 뒤)
             $ep = $type === 'movie' && self::epFile($it);   // ★ (2026-12-12 12:43, 550차 펜닐 제보·화면 '파일이랑 연결이랑 안 맞아 — 25살의 여고생 ( BD.ver ) 12화.ts 가 TMDB 영화 여배우 노출 오디션: 삼순위(2021)로') 회차 파일은 TV 로, 검색어는 회차 앞까지
             $isTv = !empty($it['is_series']) || $type === 'tv' || $ep;
-            $rec = $pin > 0 ? self::tmdbDetail($isTv, $pin) : self::fetchTmdb($isTv, $ep ? self::epTitle($it) : (string)($it['title'] ?? ''), (string)($it['year'] ?? ''), $lib, $it);   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야') 직접 고른 작품은 검색하지 않고 그 번호로
+            self::$spOpen = $open;   // 736차
+            $rec = $pin > 0 ? self::tmdbDetail(self::pinTv($libId, $key, $c[$key] ?? null, $pin, $isTv), $pin) : self::fetchTmdb($isTv, $ep ? self::epTitle($it) : (string)($it['title'] ?? ''), (string)($it['year'] ?? ''), $lib, $it);   // ★ (2026-12-10 23:09, 512차 펜닐 요청 '잘못 매칭된 것들은 정보 고치기에서 초기화한다든가 뭔가 있어야') 직접 고른 작품은 검색하지 않고 그 번호로
             $rec['t'] = $now;
             $rec = self::markMiss($rec, $c[$key] ?? null);   // ★ (2026-12-11 09:54, 518차 펜닐 요청 '인터넷 정보 전체 받기는 처음부터 다시 받는 건가 — 이미 받았다면 더 받을 필요가 없게 개선' · '신규 파일이 갱신되면 메타정보도 자동으로 같이 갱신')
             if (empty($rec['err'])) { $rec['qv'] = self::TMDB_QV; $rec['sv'] = self::SEL_V; }   // 497차: 받은 것에도 판을 적음   // ★ (2026-12-09 01:13, 495차 펜닐 제보 'TMDB 정보 갱신에서 존윅4 는 되고 나머지는 안 됨 — 파일명 개선')
             if (!empty($it['epn']) && empty($rec['err'])) $rec['en'] = 1;   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네') 폴더 이름으로 찾은 기록
             if (!empty($it['ndt']) && empty($rec['err'])) $rec['nd'] = 1;   // ★ (2026-12-13 12:59, 577차 펜닐 제보·화면 '상세·목록 제목 표시가 아직도 개선 필요') 새 제목으로 물었음
             if (empty($rec['ok']) && empty($rec['err']) && preg_match(self::STUDIO_RE, (string)($it['title'] ?? ''))) $rec['sp'] = 1;   // ★ (2026-12-12 21:51, 559차) 새 검색어로 물었음 — 또 못 찾으면 종전처럼 횟수대로
+            if (empty($rec['ok']) && empty($rec['err']) && self::spaceSplits($ep ? self::epTitle($it) : (string)($it['title'] ?? ''))) $rec['ws'] = $open ? 1 : 2;   // 736차(종전 1) · 734차: 띄어쓰기를 바꿔서도 물었음 — 또 못 찾으면 종전처럼 횟수대로
             if (!empty($rec['ok'])) $rec['yk'] = 1;   // ★ (2026-12-11 23:18, 538차 펜닐 제보 'Remember.2022.KOREAN… 이 같은 이름의 다른 영화(2015)로 연결') 새 규칙(같은 제목이면 파일 연도에 가까운 것)으로 찾았음 — 아래 연도 확인을 다시 하지 않음
-            if (!empty($rec['err']) && is_array($c[$key] ?? null) && !empty($c[$key]['ok'])) {
+            // ★ (2026-12-25 15:09, 735차 재검토 재현) 여기서 찾는 동안(느리면 몇 초~십여 초) 사람이 [이것으로]로 연결했으면 그 기록을 씀 — 종전엔 늦게 끝난 '못 찾음'·다른 작품이 방금 한 연결을 덮어 목록이 파일 이름으로 돌아갔음
+            $pinN = MediaLibrary::netPin($libId, $key);
+            if ($pinN > 0 && $pinN !== $pin) {
+                unset(self::$idxMemo[self::storeFile('tmdb_' . $libId, $key)]);
+                $now2 = self::tmRec($libId, $key);
+                $rec = is_array($now2) && !empty($now2['ok']) ? $now2 : $rec;
+            } elseif (!empty($rec['err']) && is_array($c[$key] ?? null) && !empty($c[$key]['ok'])) {
                 $rec = $c[$key];   // 접속이 잠깐 안 될 때는 예전에 받은 것을 그대로 씀 — 10분 뒤 다시 묻게 시각만 당김(종전 모양이면 여는 때마다 다시 접속)
                 $rec['t'] = $now - self::OK_TTL + self::ERR_TTL;
                 self::putCache($libId, $key, $rec);
@@ -1784,6 +1870,13 @@ class MediaNet {
             }
             if (is_array($hit)) break;
         }
+        if (!is_array($hit)) {   // 734차: 붙여 쓴 한글 제목 — 띄어쓰기를 바꿔 한 번 더(spaceSplits 주석)
+            $e4 = false;
+            $hit = self::spaceHit($tv, $title, $hasYear ? $year : '', $e4);
+            if ($e4) return ['ok' => false, 'err' => true];
+            if (is_array($hit) && isset($bad[(int)$hit['id']])) $hit = null;
+            if (is_array($hit) && !$tv && $lib !== null && $it !== null) { $det = self::tmdbDetail(false, (int)$hit['id']); return empty($det['ok']) || !self::runtimeBad($lib, $it, (array)($det['d'] ?? [])) ? $det : ['ok' => false]; }
+        }
         if (!is_array($hit) || !isset($hit['id']) || !is_numeric($hit['id'])) return ['ok' => false];
         return self::tmdbDetail($tv, (int)$hit['id']);
     }
@@ -1868,6 +1961,11 @@ class MediaNet {
             $q3 = $qq; unset($q3[$tv ? 'first_air_date_year' : 'year']);
             $pages($q3, true);
         }
+        if (!$all) {   // 734차: 붙여 쓴 한글 제목 — 띄어쓰기만 다른 작품(spaceSplits 주석). 못 찾았을 때만
+            $e5 = false;
+            $sx = self::spaceHit($tv, $q, $hasY ? $year : '', $e5) ?? ($hasY && !$e5 ? self::spaceHit($tv, $q, '', $e5) : null);
+            if ($sx) $take([$sx], true);
+        }
         $rows = array_values($all);
         usort($rows, function ($a, $b) use ($isSame, $hasY, $year, $dk) {
             $sa = $isSame($a[0]) ? 0 : 1; $sb = $isSame($b[0]) ? 0 : 1;
@@ -1908,6 +2006,25 @@ class MediaNet {
             foreach (['tmdb', 'mt', 'an'] as $kind) { self::storePut(($kind === 'mt' ? 'mt_' : ($kind === 'an' ? 'an_' : 'tmdb_')) . $libId, $key, null); @unlink(self::detFile($kind, $libId, $key)); }   // ★ (2026-12-12 10:04, 546차) 애니 기록도
         }
         foreach (glob(self::dataDir() . '/media_meta/left_' . $libId . '_*.json') ?: [] as $x) @unlink($x);
+    }
+    /** ★ (2026-12-25 23:54, 739차 펜닐 요청 '제목 표시·묶음·상세·정보 고치기 연결 — 더 수정할 만한 게 있는가') 고정한 작품을 다시 받을 때 영화인지 TV 인지 —
+     *  재현: 묶음 회차 모두를 드라마로 연결하면 회차 번호 없는 파일('… 스페셜 메이킹')에도 드라마 번호가 고정되는데, 다시 받을 때(30일 뒤·전체 다시 받기) 파일 이름만 보고 영화로 물어
+     *  같은 번호의 전혀 다른 영화로 바뀌었음(TMDB 는 영화와 TV 번호가 따로). → 받아 둔 기록이 그 번호면 그때의 종류로 */
+    private static function pinTv(int $libId, string $key, $rec, int $pin, bool $isTv): bool {
+        $d = is_array($rec) && !empty($rec['ok']) ? (self::fullRec('tmdb', $libId, $key, $rec)['d'] ?? null) : null;
+        return is_array($d) && (int)($d['tmdb_id'] ?? 0) === $pin && in_array($d['tmdb_type'] ?? '', ['tv', 'movie'], true) ? $d['tmdb_type'] === 'tv' : $isTv;
+    }
+    /** ★ (2026-12-25 23:54, 739차 펜닐 요청 '제목 표시·묶음·상세·정보 고치기 연결 — 더 수정할 만한 게 있는가') MetaTube·AniList 도 735차(TMDB)와 같게 — 뒤에서 찾는 동안(몇 초~수십 초) 사람이 [이것으로]로 연결했으면 늦게 끝난 결과로 덮지 않음.
+     *  재현: 찾는 4초 사이에 연결 → 끝나면 목록이 파일 이름으로 돌아감(상세를 열어야 다시 보임). $pin0: 찾기 시작할 때의 고정. 결과: 쓸 기록 */
+    private static function putLate(string $kind, int $libId, string $key, array $rec, $pin0): array {
+        $pn = $kind === 'an' ? MediaLibrary::netPinAn($libId, $key) : MediaLibrary::netPinMt($libId, $key);
+        if ($pn && $pn !== $pin0) {
+            unset(self::$idxMemo[self::storeFile($kind . '_' . $libId, $key)]);
+            $now = self::storeGet($kind . '_' . $libId, $key);
+            if (is_array($now) && !empty($now['ok'])) return $now;
+        }
+        self::putRec($kind, $libId, $key, $rec);
+        return $rec;
     }
     /** 이 작품을 TMDB 작품 번호로 받아 저장(직접 고름) — 결과: ['ok'=>bool,'err'=>bool] */
     public static function pinTmdb(array $lib, string $key, bool $tv, int $id): array {
@@ -2186,8 +2303,8 @@ class MediaNet {
             //   찾으면 그 기록으로, 못 찾으면 옛 기록에 r1 만 더함(시각·횟수 그대로), 쉬는 중·실패면 그대로 둠
             $num = self::mtNum($it);
             $nr = self::r18Fill($num);
-            if (!empty($nr['ok'])) { $nr['t'] = $now; $nr['nk'] = self::numKey($num); $rec = $nr; self::mtPut($libId, $key, $rec); }
-            elseif (!empty($nr['r1'])) { $rec['r1'] = 1; self::mtPut($libId, $key, $rec); }
+            if (!empty($nr['ok'])) { $nr['t'] = $now; $nr['nk'] = self::numKey($num); $rec = self::putLate('mt', $libId, $key, $nr, $pm); }   // 739차
+            elseif (!empty($nr['r1'])) { $rec['r1'] = 1; $rec = self::putLate('mt', $libId, $key, $rec, $pm); }   // 739차
         }
         elseif (!is_array($rec) || !empty($rec['pin']) || ($now - (int)($rec['t'] ?? 0)) > self::ttlOf($rec) || self::mtStale($it, $rec)) {   // ★ (2026-12-11 09:54, 518차 펜닐 요청 '인터넷 정보 전체 받기는 처음부터 다시 받는 건가 — 이미 받았다면 더 받을 필요가 없게 개선' · '신규 파일이 갱신되면 메타정보도 자동으로 같이 갱신') 못 찾음은 횟수에 따라·품번 없음은 30일   // ★ (2026-12-12 00:19, 541차 펜닐 제보·화면 'DVMM-228 폴더에 18+游戏大全(996gg.cc)-七龍珠H版….mp4(광고 2MB)·hhd800.com@DVMM-228.mp4(진짜) — MetaTube 가 엉뚱한 파일(광고)에 품번 정보를 붙임, 이런 게 엄청 많을 것') 품번이 바뀐 옛 기록도
             $stale = self::mtStale($it, $rec);
@@ -2201,7 +2318,7 @@ class MediaNet {
                 $rec = $c[$key];   // 잠깐 안 될 때는 예전 것을 쓰고 10분 뒤 다시(TMDB 와 같음)
                 $rec['t'] = $now - self::OK_TTL + self::ERR_TTL;
             }
-            self::mtPut($libId, $key, $rec);
+            $rec = self::putLate('mt', $libId, $key, $rec, $pm);   // 739차 — 종전 self::mtPut($libId, $key, $rec);
         }
         $rec = self::fullRec('mt', $libId, $key, $rec);   // ★ (2026-12-09 01:50, 499차 펜닐 요청 '파일이 수만 개인데 언제 될지 모르겠네 — 개선 필요')
         if (empty($rec['ok']) || !is_array($rec['d'] ?? null)) return $it;
@@ -2604,6 +2721,136 @@ class MediaNet {
             $out[] = ['p' => 'sk', 'aux' => 1, 'use' => $anUse ? 1 : 0, 'on' => self::skOn() ? 1 : 0];
         }
         return $out;
+    }
+    /** ★ (2026-12-25 14:16, 734차 펜닐 요청 '한번 연결되면 연결을 취소했다가 다시 연결할 수 없음 · 작품 연결 검색에 연결 상태인지도 표시')
+     *  이 작품에 지금 보이는 연결 — ['p' => tmdb·mt·an, 'id' => 번호(mt 는 정보처/번호), 'tv' => 0·1] · 없으면 []. 고르는 차례는 목록(applyCached·anApplyCached)과 같음. 바깥 접속 없음 */
+    public static function linkOf(array $lib, string $key, ?array $fl = null): array {
+        $libId = (int)$lib['id'];
+        $fl = $fl ?? MediaLibrary::netFlags($libId);
+        if ($key === '' || isset($fl['off'][$key])) return [];
+        $src = self::srcOf($lib);
+        $ok = function ($r) { return is_array($r) && !empty($r['ok']); };
+        $mr = in_array($src, ['mt', 'both'], true) && !isset($fl['pin'][$key]) && !isset($fl['pan'][$key]) /* 739차 */ ? self::mtRec($libId, $key) : null;
+        $tr = in_array($src, ['tmdb', 'both'], true) && !$ok($mr) ? self::tmRec($libId, $key) : null;
+        $ar = self::anLib($lib) && !isset($fl['pin'][$key]) && !$ok($mr) && (!$ok($tr) || self::anFirst($lib) || isset($fl['pan'][$key])) ? self::anRec($libId, $key) : null;
+        if ($ok($ar)) { $d = (array)(self::fullRec('an', $libId, $key, $ar)['d'] ?? []); return (int)($d['an_id'] ?? 0) > 0 ? ['p' => 'an', 'id' => (int)$d['an_id'], 'tv' => 1] : []; }
+        if ($ok($mr)) { $d = (array)(self::fullRec('mt', $libId, $key, $mr)['d'] ?? []); return ['p' => 'mt', 'id' => (string)($d['provider'] ?? '') . '/' . (string)($d['id'] ?? ''), 'tv' => 0]; }
+        if ($ok($tr)) { $d = (array)(self::fullRec('tmdb', $libId, $key, $tr)['d'] ?? []); return (int)($d['tmdb_id'] ?? 0) > 0 ? ['p' => 'tmdb', 'id' => (int)$d['tmdb_id'], 'tv' => ($d['tmdb_type'] ?? '') === 'tv' ? 1 : 0] : []; }
+        return [];
+    }
+    /** 이 작품들이 정보처 $p 의 어느 작품에 연결돼 있는지 — [번호 => 편수] */
+    public static function linkCount(array $lib, array $keys, string $p): array {
+        $fl = MediaLibrary::netFlags((int)$lib['id']); $o = [];
+        foreach ($keys as $k) { $L = self::linkOf($lib, (string)$k, $fl); if ($L && $L['p'] === $p) $o[(string)$L['id']] = ($o[(string)$L['id']] ?? 0) + 1; }
+        return $o;
+    }
+    /** ★ (2026-12-25 14:16, 734차 펜닐 제보·화면 '직접 묶음인데 3화가 연결이 안 되고 제목도 다르게 표시됨')
+     *  직접 묶음의 회차가 스스로는 못 찾았으면 같은 묶음 다른 회차의 연결을 따라감(파일 이름이 달라도 직접 묶었으니 같은 작품).
+     *  - 회차 파일끼리만(TV·애니 작품) — 영화 여러 편을 한 묶음으로 둔 것은 작품이 서로 달라 건드리지 않음
+     *  - 묶음의 연결된 회차가 모두 한 작품일 때만(둘 이상이면 어느 것인지 모르니 그대로) · 인터넷 정보 안 씀·직접 고름·NFO 는 그대로
+     *  - 직접 고른 것과 같게 적어(다시 받을 때 또 못 찾지 않게) pg 표시 → 묶음에서 빼거나 자동 묶음으로 돌리면 함께 풀림(dropAdopt) */
+    public static function adoptOne(array $lib, array $it, ?array &$ctx = null): bool {   // 735차 $ctx: adoptAll 이 한 번 만들어 함께 쓰는 것(묶음 → 회차 열쇠, 연결 표시)
+        $libId = (int)$lib['id']; $key = (string)($it['key'] ?? '');
+        if ($key === '' || (string)($lib['type'] ?? '') !== 'movie' || !empty($it['has_nfo']) || !self::epFile($it)) return false;
+        $c = MediaLibrary::editIndex($libId);
+        $r = $c[$key] ?? null; $g = is_array($r) ? (string)($r['grp'] ?? '') : '';
+        if (strncmp($g, 'k:', 2) !== 0 || isset($r['net']) || (empty($r['pg']) && (!empty($r['pin']) || !empty($r['pin_an']) || !empty($r['pin_mt'])))) return false;   // pg 인데 연결이 없으면(뒤에서 찾던 작업이 늦게 끝나 '못 찾음'으로 덮은 때 — 시험 재현) 다시 붙임
+        $fl = $ctx['fl'] ?? MediaLibrary::netFlags($libId);
+        if (self::linkOf($lib, $key, $fl)) return false;
+        $hit = null; $hk = '';
+        foreach ($ctx['m'][$g] ?? array_keys($c) as $k) {   // 735차 — 종전: 회차마다 고친 기록 전체($c)를 훑음
+            $x = $c[$k] ?? null;
+            if ((string)$k === $key || !is_array($x) || (string)($x['grp'] ?? '') !== $g) continue;
+            $L = self::linkOf($lib, (string)$k, $fl);
+            if (!$L || !$L['tv']) continue;
+            if ($hit !== null && ($hit['p'] !== $L['p'] || $hit['id'] !== $L['id'])) return false;
+            $hit = $L; $hk = (string)$k;
+        }
+        if ($hit === null) return false;
+        $rec = self::fullRec($hit['p'], $libId, $hk, $hit['p'] === 'an' ? self::anRec($libId, $hk) : self::tmRec($libId, $hk));
+        if (empty($rec['ok']) || !empty($rec['lite'])) return false;
+        if ($hit['p'] === 'an') { $rec['pin'] = 1; $rec['pa'] = $hit['id']; unset($r['pin']); $r['pin_an'] = $hit['id']; } else { unset($r['pin_an']); $r['pin'] = $hit['id']; }
+        $r['pg'] = 1; $r['t'] = time();
+        if (!MediaLibrary::putEdit($libId, $key, $r, false)) return false;
+        self::copyPin($hit['p'], $libId, $key, $rec);
+        if ($ctx !== null) $ctx['fl'][$hit['p'] === 'an' ? 'pan' : 'pin'][$key] = $hit['id'];
+        return true;
+    }
+    /** ★ (2026-12-25 15:54, 736차 펜닐 제보 '자동은 해당 회차를 눌러야 연결이 늘어나고 다른 회차를 누르면 로딩 — 자동이 아닌 것은 모든 회차가 연결되어 로딩이 없음')
+     *  재현: [자동으로 다시 찾기]는 누른 회차만 다시 찾고 나머지는 받아 둔 기록을 지우기만 함 → 4편 중 1편 연결, 회차를 누를 때마다 TMDB 에 2번씩 물음(직접 고름은 0번 — 받은 기록을 모든 회차에 옮겨 적음).
+     *  → 자동도 한 회차를 찾으면 작품 이름이 같은(띄어쓰기·기호 빼고) 회차에 그 기록을 옮겨 적음(고정은 아님 — 자동 그대로). 이름이 다른 회차는 따로 찾고, 그래도 못 찾은 직접 묶음 회차는 묶음을 따라감(adoptOne).
+     *  8초까지(남은 것은 라이브러리·상세를 열 때 이어서). 이미 받은 회차는 묻지 않음. 결과: 새로 연결된 편수 */
+    public static function spreadAuto(array $lib, $ml, array $keys): int {
+        $libId = (int)$lib['id']; $t0 = microtime(true); $n = 0; $src = []; $late = [];
+        $nm = function (array $d) { return (string)preg_replace('/[^\p{L}\p{N}]+/u', '', mb_strtolower(self::epTitle($d), 'UTF-8')); };
+        $its = [];
+        foreach ($keys as $k) {   // 이미 연결된 회차를 먼저 — 그 기록을 옮기면 물을 일이 없음
+            $d = $ml->detail($lib, (string)$k);
+            if ($d === null || !empty($d['has_nfo'])) continue;
+            $its[(string)$k] = $d;
+            if (!self::epFile($d) || self::needFetch($lib, $d)) continue;
+            $L = self::linkOf($lib, (string)$k);
+            if ($L && $L['tv'] && !isset($src[$nm($d)]) && MediaLibrary::netPin($libId, (string)$k) <= 0 && MediaLibrary::netPinAn($libId, (string)$k) <= 0) $src[$nm($d)] = (string)$k;
+        }
+        foreach ($its as $k => $d) {
+            $k = (string)$k;
+            if (!self::needFetch($lib, $d)) { if (!self::linkOf($lib, $k)) $late[$k] = $d; continue; }
+            $ep = self::epFile($d); $s = $ep ? ($src[$nm($d)] ?? '') : '';
+            if ($s !== '' && !(in_array(self::srcOf($lib), ['mt', 'both'], true) && self::mtNum($d) !== '')) {
+                foreach (['tmdb' => self::tmRec($libId, $s), 'an' => self::anRec($libId, $s)] as $kd => $r) { $r = self::fullRec($kd, $libId, $s, $r); if (is_array($r) && empty($r['lite']) && empty($r['pin'])) self::putRec($kd, $libId, $k, $r); }
+                if (self::linkOf($lib, $k)) { $n++; continue; }
+            }
+            if (microtime(true) - $t0 > 8) continue;
+            self::enrich($lib, $d);
+            $L = self::linkOf($lib, $k);
+            if (!$L) { $late[$k] = $d; continue; }
+            $n++;
+            if ($ep && $L['tv'] && !isset($src[$nm($d)])) $src[$nm($d)] = $k;
+        }
+        foreach ($late as $d) if (self::adoptOne($lib, $d)) $n++;
+        if ($n) foreach (glob(self::dataDir() . '/media_meta/left_' . $libId . '_*.json') ?: [] as $x) @unlink($x);
+        return $n;
+    }
+    /** 라이브러리의 직접 묶음 회차 모두에 adoptOne — 따라간 편수. $nfo: NFO 가 있는 열쇠, $only: 이 열쇠들만 */
+    public static function adoptAll(array $lib, array $items, array $nfo = [], ?array $only = null): int {
+        $c = MediaLibrary::editIndex((int)$lib['id']); $n = 0;
+        // ★ (2026-12-25 15:09, 735차 재검토 재현) 작품 2만·연결 안 된 직접 묶음 3,000편에서 6.8초 — 회차마다 고친 기록 2만 개를 두 번 훑었음 → 묶음별 열쇠와 연결 표시를 한 번만 만들어 씀
+        $ctx = ['m' => [], 'fl' => null];
+        foreach ($c as $k => $x) { $g = is_array($x) ? (string)($x['grp'] ?? '') : ''; if (strncmp($g, 'k:', 2) === 0) $ctx['m'][$g][] = $k; }
+        if (!$ctx['m']) return 0;
+        $ctx['fl'] = MediaLibrary::netFlags((int)$lib['id']);
+        foreach ($items as $it) {
+            $k = (string)($it['key'] ?? '');
+            if (!isset($c[$k]) || !is_array($c[$k]) || strncmp((string)($c[$k]['grp'] ?? ''), 'k:', 2) !== 0 || isset($nfo[$k]) || ($only !== null && !isset($only[$k]))) continue;
+            if (self::adoptOne($lib, $it, $ctx)) $n++;
+        }
+        return $n;
+    }
+    /** 묶음에서 빼거나 묶음을 바꿀 때 — 묶음을 따라 붙었던 연결(pg)만 풂. 직접 고른 연결은 그대로 */
+    public static function dropAdopt(int $libId, array $keys): void {
+        foreach ($keys as $k) {
+            $r = MediaLibrary::editRecord($libId, (string)$k);
+            if (!is_array($r) || empty($r['pg'])) continue;
+            unset($r['pg'], $r['pin'], $r['pin_an'], $r['pin_mt']);
+            if (MediaLibrary::putEdit($libId, (string)$k, array_diff_key($r, ['t' => 1]) ? $r : null, false)) self::forgetRec($libId, (string)$k);
+        }
+    }
+    /** ★ (2026-12-26 01:18, 740차 펜닐 승인 '개선이 필요한 것들은 알아서 안전하게') 이름 바꾸기·이동 따라가기(MediaLibrary::moveKeys) — 직접 연결한 작품의 받아 둔 기록. 옮기지 않으면 새 이름에서 다시 물어야 하고, 회차 번호 없는 파일은 드라마 번호를 영화로 물음(739차 pinTv) */
+    public static function takePins(int $libId, array $edits): array {
+        $o = [];
+        foreach ($edits as $k => $r) {
+            if (!is_array($r)) continue;
+            $kd = !empty($r['pin']) ? 'tmdb' : (!empty($r['pin_an']) ? 'an' : (!empty($r['pin_mt']) ? 'mt' : ''));
+            if ($kd === '') continue;
+            $rec = self::fullRec($kd, $libId, (string)$k, self::storeGet($kd . '_' . $libId, (string)$k));
+            if (is_array($rec) && !empty($rec['ok']) && empty($rec['lite'])) $o[(string)$k] = [$kd, $rec];
+        }
+        return $o;
+    }
+    public static function putPins(int $a, int $b, array $m, array $net, bool $keep = false): void {   // 741차 $keep: 옛 자리의 것도 남김
+        if (!$keep) self::forgetMany($a, array_keys($net));
+        foreach ($net as $k0 => [$kd, $rec]) self::putRec($kd, $b, (string)$m[$k0], $rec);
+        foreach (glob(self::dataDir() . '/media_meta/left_' . $b . '_*.json') ?: [] as $x) @unlink($x);
     }
     /** AniList 작품 번호로 자세히(anPick 과 같은 모양) */
     private static function anById(int $id): array {
@@ -3288,7 +3535,7 @@ class MediaNet {
             if (!empty($it['epn']) && empty($rec['err'])) $rec['en'] = 1;   // ★ (2026-12-12 14:05, 552차 펜닐 제보·화면 '파일명이 06.ts 인데 연결이 잘못되어 있네')
             $rec = self::markMiss($rec, $old);
             if (!empty($rec['err']) && is_array($old) && !empty($old['ok'])) { $rec = $old; $rec['t'] = time() - self::OK_TTL + self::ERR_TTL; }
-            self::anPut($libId, $key, $rec);
+            $rec = self::putLate('an', $libId, $key, $rec, $pa);   // 739차 — 종전 self::anPut($libId, $key, $rec);
         }
         $rec = self::fullRec('an', $libId, $key, $rec);
         if (!is_array($rec) || empty($rec['ok']) || !is_array($rec['d'] ?? null)) return $it;
@@ -3370,7 +3617,7 @@ class MediaNet {
             $r = $ac[$k] ?? null;
             if (!is_array($r) || empty($r['ok']) || !is_array($r['d'] ?? null) || isset($fl['off'][$k]) || isset($fl['pin'][$k]) || !empty($it['nofold'])) continue;
             $mr = $mtC[$k] ?? null;
-            if (is_array($mr) && !empty($mr['ok']) && !self::mtStale($it, $mr)) continue;
+            if (is_array($mr) && !empty($mr['ok']) && !self::mtStale($it, $mr) && !isset($fl['pan'][$k])) continue;   // ★ (2026-12-25 23:54, 739차 펜닐 요청 '제목 표시·묶음·상세·정보 고치기 연결 — 더 수정할 만한 게 있는가') 직접 고른 AniList 는 MetaTube 를 받아 둔 작품(품번 있는 파일)에도 — 종전엔 상세만 AniList, 목록은 MetaTube(재현)
             $got = isset($it['file_title']) || isset($it['tposter']) || isset($it['mposter']);
             if ($got && !$first && !isset($fl['pan'][$k])) continue;   // ★ (2026-12-12 23:18, 562차 펜닐 요청 '정보 고치기에서 다른 것(MetaTube·AniList)도 직접 바꾸게') 직접 고른 AniList 는 늘 입힘
             if (isset($it['file_title'])) $it['title'] = $it['file_title'];

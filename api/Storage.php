@@ -1190,7 +1190,11 @@ class Storage {
         // 지금 사용자 기록만 — 개인 폴더(home)는 스토리지 번호가 같아도 사람마다 다른 폴더라 남의 같은 이름 경로를 바꾸면 안 됨(공용 스토리지의 남 기록은 종전처럼 그대로)
         $uid = (int)($this->auth->getUserId() ?? 0);
         if ($uid <= 0) return;
-        foreach (['favorites', 'recent_files'] as $tbl) {
+        // ★ (2026-12-26 02:25, 741차 737~740차 재검토 재현) 이어 보기 표는 바뀔 것이 있을 때만 씀 — 740차는 관계없는 파일을 옮길 때도 매번 다시 써서 여러 개 옮기기가 느려졌음(기록 2,500개·100개 옮기기 0.32초 → 1.28초)
+        $vpHit = false;
+        foreach ((array)$this->db->load('video_progress') as $r) if (is_array($r) && (int)($r['user_id'] ?? 0) === $uid && (int)($r['storage_id'] ?? 0) === $srcStorageId && is_string($r['path'] ?? null) && $match(trim(preg_replace('#/{2,}#', '/', str_replace('\\', '/', $r['path'])), '/')) !== null) { $vpHit = true; break; }
+        foreach (['favorites', 'recent_files', 'video_progress' /* ★ (2026-12-26 01:18, 740차 펜닐 승인 '개선이 필요한 것들은 알아서 안전하게') 이어 보기 위치도(재현: 보던 영상의 이름을 바꾸면 처음부터) */] as $tbl) {
+            if ($tbl === 'video_progress' && !$vpHit) continue;
             $this->db->atomicUpdate($tbl, function ($rows) use ($srcStorageId, $dstStorageId, $new, $match, $uid) {
                 if (!is_array($rows)) return $rows;
                 foreach ($rows as &$r) {
@@ -1223,6 +1227,7 @@ class Storage {
         // ★ (2026-11-17 14:58, 336차 — 247차 기록 '결정 필요 E', 펜닐 '전부 알아서') 이름 바꾸기·이동 때 즐겨찾기·최근 파일의 경로도 따라감(종전엔 옛 경로로 남아 눌러도 열리지 않았음).
         //   복사(keepSource)는 원본이 그대로라 바꾸지 않음. 지우기는 휴지통에서 되살리면 같은 자리라 그대로 둠. 실패해도 이동 결과에는 영향 없음
         if (!$keepSource) { try { $this->movePathRefs($srcStorageId, $dstStorageId, $new, $match); } catch (\Throwable $e) {} }
+        if (!$keepSource) { try { MediaLibrary::followPath($srcStorageId, $old, $dstStorageId, $new, $this->getRealPath($dstStorageId)); } catch (\Throwable $e) {} }   // ★ (2026-12-26 01:18, 740차 펜닐 승인 '개선이 필요한 것들은 알아서 안전하게') 미디어에서 직접 한 연결·묶음·고친 정보도 따라감
         $changed = false;
         $this->db->atomicUpdate('folder_permissions', function ($all) use ($srcStorageId, $dstStorageId, $new, $match, $keepSource, &$changed) {
             $all = is_array($all) ? $all : [];

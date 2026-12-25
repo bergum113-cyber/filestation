@@ -1889,6 +1889,7 @@ class WebDAV {
                 $this->cleanupSharesForPath($mdSid, $mdRel, true,
                     function ($fp) use ($owBase) { return $owBase !== '' && !file_exists($owBase . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $fp)); });
             }
+            if ($isMove && is_file($destRealPath)) { try { MediaLibrary::followPath((int)$mcSid, (string)$mcRel, (int)$mdSid, (string)$mdRel, $this->storage->getRealPath((int)$mdSid)); } catch (\Throwable $e) {} }   // ★ (2026-12-26 01:18, 740차 펜닐 승인 '개선이 필요한 것들은 알아서 안전하게') 네트워크 드라이브에서 영상 파일 이름을 바꿔도 미디어 정보가 따라감(폴더는 아래 줄에서). 즐겨찾기까지 넓히지 않음 — 오피스가 저장할 때 임시 이름으로 바꾸는 것을 따라가게 됨
             if ($isMove && is_dir($destRealPath)) { try { $this->storage->moveFolderPermissions($mcSid, $mcRel, $mdSid, $mdRel); } catch (\Throwable $e) {} }   // ★ (2026-10-30 01:52, 26차 점검) 폴더 권한 규칙도 옮긴 자리로(탐색기 이름 바꾸기 = MOVE)
             // ★ (2026-11-01 07:20, 37차 기능 점검) 숨김 표시도 옮긴 자리로(웹 이동·이름 바꾸기와 같게, 대상에 남은 옛 표시는 지움) — 종전엔 옛 이름에 남고 옮긴 항목은 웹에서 보이게 됐음
             if ($isMove) { try { if (class_exists('HiddenItems')) HiddenItems::movePath($mcSid, $mcRel, $mdSid, $mdRel, true); } catch (\Throwable $e) {} }

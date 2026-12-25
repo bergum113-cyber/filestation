@@ -94,6 +94,10 @@ img.mx-wait { visibility: hidden; }   /* ★ (2026-12-23 10:23, 726차) 썸네�
 }
 .mx-card .mx-ct { font-size: 13px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mx-card .mx-cs { font-size: 12px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ★ (2026-12-25 13:24, 733차 펜닐 제보 '묶음으로 되었을 때 이어보기 제목이 몇 화·파일명이 아니라 묶음 대표 제목으로만 나옴') 이어 보기 제목 — 한 줄·크기는 그대로, 길면 제목 쪽만 줄이고 회차(파일 이름)는 보이게 */
+.mx-card .mx-cte { display: flex; }
+.mx-cte .mx-ctt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mx-cte .mx-ctep { flex: none; max-width: 65%; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 /* ★ (2026-12-12 21:51, 559차 펜닐 요청 '드라마·애니·시리즈물 포스터 보기 개선' · 펜닐 결정: 시리즈 하나로 묶기) 묶은 시리즈 카드 — 뒤에 한 장 더 겹친 모양 · 회차 수 표시 크게 */
 .mx-grpcard .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22); }
 .mx-grpcard:hover .mx-poster { box-shadow: 5px -5px 0 -1px var(--mx-bg, #0f1115), 6px -6px 0 0 rgba(255,255,255,.22), inset 0 0 0 2px var(--mx-accent); }
@@ -382,6 +386,7 @@ body.mx-playing .mx-main { padding-bottom: 0; }
 .mx-player:not(.paused):not(.idle):hover .mx-pcenter { opacity: .9; }
 .mx-player:not(.paused):not(.idle):hover .mx-pcenter:hover { opacity: 1; }
 @media (hover: none) { .mx-player:not(.paused):not(.idle) .mx-pcenter { opacity: .9; } }
+.mx-player.prep .mx-pcenter, .mx-player.prep:not(.paused):not(.idle):hover .mx-pcenter { opacity: 0; pointer-events: none; }   /* 737차 시작 준비 중 */
 .mx-pspin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; pointer-events: none; }
 
 /* ★ (2026-12-06 15:54, 409차 펜닐 요청) 자막 글자를 탐색기(style.css .subtitle-overlay)와 같게 — 크기·위치는 스크립트가 탐색기와 같은 저장값으로 넣음(applySub),
@@ -1490,6 +1495,7 @@ textarea.mx-input.mx-etext { height: auto; min-height: 84px; padding: 7px 10px; 
 .mx-elrow img, .mx-elnoimg { width: 34px; height: 51px; object-fit: cover; border-radius: 4px; background: var(--mx-surface); border: 1px solid var(--mx-line-2); display: block; }
 .mx-elrow > span { min-width: 0; }
 .mx-elrow b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-elrow .mx-elst { display: inline-block; margin: 1px 0; }   /* ★ (2026-12-25 14:16, 734차 펜닐 요청 '한번 연결되면 연결을 취소했다가 다시 연결할 수 없음 · 작품 연결 검색에 연결 상태인지도 표시') 찾은 작품 줄의 연결 상태 */
 .mx-elrow > span > span { display: block; font-size: 12px; color: var(--mx-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mx-etabs button { padding-left: 4px; padding-right: 4px; }
 /* ★ (2026-12-11 07:52, 515차 펜닐 요청 '체크·선택해서 목록에서 일괄로 처리') 목록에서 골라 한 번에 — 위 줄(내려도 위에 붙음)·고른 작품 표시 */

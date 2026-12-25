@@ -736,6 +736,9 @@ ob_start('fs_icon_convert_html');
         .transcode-status.active { display: block; }
         .transcode-status .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #ccc; border-top-color: #667eea; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 6px; }
         @keyframes spin { to { transform: rotate(360deg); } }
+        /* ★ (2026-12-25 22:03, 738차 펜닐 요청 '공유 페이지도 개선') 재생 시작 준비 중 — 가운데 큰 단추 대신 도는 원(미디어와 같음) */
+        .fs-holding::after { content: ''; position: absolute; left: 50%; top: 50%; width: 32px; height: 32px; margin: -16px 0 0 -16px; box-sizing: border-box; border: 3px solid rgba(255,255,255,0.3); border-top-color: #fff; border-radius: 50%; animation: spin 0.8s linear infinite; z-index: 6; pointer-events: none; }
+        .fs-holding .video-play-overlay:not(.video-seek-btn) { opacity: 0 !important; }
         .play-overlay { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; background: rgba(0,0,0,0.4); transition: background 0.2s; }
         .play-overlay:hover { background: rgba(0,0,0,0.25); }
         .play-overlay svg { filter: drop-shadow(0 2px 8px rgba(0,0,0,0.5)); transition: transform 0.15s; }
@@ -2129,7 +2132,7 @@ $fastNative = !empty($isVideo) && empty($needsTranscode) && !empty($canPlayNativ
     </script>
     <?php endif; ?>
     <?php if (!empty($isStreamable)): ?>
-    <script src="assets/vendor/hls.min.js?v=1.7.4"></script><!-- ★ (2026-10-30 11:30) 따로 쓰던 hls.js 1.5.7 → 탐색기와 같은 1.7.4 -->
+    <script src="assets/vendor/hls.min.js?v=1.7.4"></script><script src="assets/js/fs-hls-start.js?v=<?= substr(md5_file(__DIR__ . '/assets/js/fs-hls-start.js'), 0, 10) ?>" data-gate></script><!-- 738차 재생 시작 준비 --><!-- ★ (2026-10-30 11:30) 따로 쓰던 hls.js 1.5.7 → 탐색기와 같은 1.7.4 -->
     <script nonce="<?= $cspNonce ?>">
     // === hls.js 정리(destroy) 시점 보정 ★ (2026-10-15) ===
     // hls.js 의 오류(ERROR)·기타 알림 처리 '안에서' hls.destroy() 를 부르면, hls.js 가 그 알림을 보낸 함수의 나머지를 이어서 실행하다
@@ -2369,6 +2372,7 @@ $fastNative = !empty($isVideo) && empty($needsTranscode) && !empty($canPlayNativ
                 const _nowTP = Date.now();
                 if (player._lastToggleAt && _nowTP - player._lastToggleAt < 300) return;
                 player._lastToggleAt = _nowTP;
+                if (player._fsHold) { player._fsHold(); return; }   // 738차: 재생 시작 준비 중에 누르면 멈춤
                 if (player.paused || player.ended) {
                     player.play().catch(() => {});
                 } else {
@@ -2380,7 +2384,7 @@ $fastNative = !empty($isVideo) && empty($needsTranscode) && !empty($canPlayNativ
             playPauseOverlay.addEventListener('touchend', togglePlay);
             
             player.addEventListener('play', () => showPauseIcon());
-            player.addEventListener('pause', () => { if (!player.ended) showPlayIcon(); });
+            player.addEventListener('pause', () => { if (!player.ended && !player._fsHold) showPlayIcon(); });   // 738차: 시작 준비 중엔 재생 중 모양
             player.addEventListener('ended', () => showPlayIcon());
         }
 
@@ -4655,6 +4659,7 @@ $fastNative = !empty($isVideo) && empty($needsTranscode) && !empty($canPlayNativ
                 }
                 // Space: 재생/일시정지
                 if (e.key === ' ' || e.code === 'Space') {
+                    if (player._fsHold) { player._fsHold(); e.preventDefault(); return; }   // 738차
                     if (player.paused || player.ended) {
                         player.play().catch(() => {});
                     } else {

@@ -319,7 +319,7 @@
         on(sheetBg, 'click', (e) => { stop(e); setMenuOpen(false); render(); });
 
         // ── 재생·음량 ────────────────────────────────────────────────────────
-        const togglePlay = () => { if (video.paused || video.ended) { const p = video.play(); if (p && p.catch) p.catch(() => {}); } else video.pause(); };
+        const togglePlay = () => { if (video._fsHold) { video._fsHold(); return; } /* ★ (2026-12-25 22:03, 738차 펜닐 요청 '공유 페이지도 개선') 재생 시작 준비 중에 누르면 멈춤 */ if (video.paused || video.ended) { const p = video.play(); if (p && p.catch) p.catch(() => {}); } else video.pause(); };
         // ★ (2026-10-22) 음량·음소거·재생 속도 기억 — 펜닐 요청(음악 플레이어처럼 껐다 켜도 유지, PC·휴대폰, 탐색기·공유 공통).
         //   음악 플레이어(fap-volume 등)와 같은 방식 — 계정이 아니라 이 기기·이 브라우저(localStorage 'fs_video_prefs' = { v: 음량 0~1, m: 음소거, r: 속도 }),
         //   음악과는 따로(음악은 작게·영상은 크게 듣는 경우가 많아). 저장은 사람이 바꿀 때만(이 막대·스피커·⚙ 음소거/속도·↑↓ 키 — 아래) — 'volumechange' 로
@@ -1328,7 +1328,7 @@
         //   (탐색기의 pause 처리가 '사용자가 멈춤(_userPaused)'으로 기록해 자동 이어 재생을 막으므로 다른 동작이 바뀐다).
         //   아이콘 표시 값('' / 'none')과 'playing' 제거는 기존 showPlayIcon·pause 처리와 같다. 달라졌을 때만 바꾼다.
         function syncCenter() {
-            const stopped = video.paused || video.ended;
+            const stopped = (video.paused && !video._fsHold) || video.ended;   // 738차: 재생 시작 준비로 잠깐 세운 동안(공유)은 재생 중 모양
             wrap.querySelectorAll('.video-play-overlay').forEach((ov) => {
                 if (ov.classList.contains('video-seek-btn')) return;
                 const ip = ov.querySelector('.icon-play'), ipa = ov.querySelector('.icon-pause');
@@ -1364,7 +1364,7 @@
             time.textContent = fmt(dragging && ok ? dragRatio * d : cur) + ' / ' + (ok ? fmt(d) : '--:--');
             prog.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
 
-            const paused = video.paused || video.ended;
+            const paused = (video.paused && !video._fsHold) || video.ended;   // 738차 위와 같음
             // ★ (2026-09-23) 자막이 조작 줄 뒤로 숨지 않도록 조작 줄 높이를 알려 준다(CSS 가 자막을 그만큼 올림).
             //   자막 위치 조절은 bottom(!important) 이라 transform 과 겹치지 않는다.
             const _barH = bar.offsetHeight || 0;
@@ -1563,7 +1563,7 @@
         oneAudio();
         // ★ (2026-09-23) emptied·loadstart 추가 — 음성·화질을 바꿔 주소를 새로 넣으면 영상이 멈추지만 pause 신호가 오지 않는다(HTML 규칙).
         //   그 순간 곧바로 다시 그려 재생 버튼·가운데 버튼(syncCenter)을 실제 상태에 맞춘다.
-        ['play', 'pause', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'volumechange', 'ratechange', 'seeked', 'emptied', 'loadstart'].forEach((ev) => on(video, ev, render));
+        ['play', 'pause', 'fshold', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'volumechange', 'ratechange', 'seeked', 'emptied', 'loadstart'].forEach((ev) => on(video, ev, render));
         on(video, 'play', wake);
         on(video, 'pause', () => setIdle(false));   // ★ (2026-10-21 밤) setIdle — 따라가는 쪽(전체화면 숨김 등)에도 알림
 
